@@ -18,6 +18,17 @@
 //!   тексте см. [`encode_switch_kb`] / [`decode_switch_kb`].
 //! Бот останавливается вызовом `BotHandle::stop()` или закрытием канала
 //! `reply`; при ошибках сети — лог и пауза 5 с.
+//!
+//! Проактивные уведомления (рейды, враги, алармы) координатор отправляет в
+//! тот же канал `reply` через [`push_message`] или [`BotNotifier`] (обёртка
+//! над `push_message`): префикс `tgnotify:` — текст уходит с
+//! `parse_mode: HTML` ([`telegram::send_html`]); заголовок и тело перед этим
+//! экранируются функцией [`escape_html`] (см. [`format_notification`]).
+//! `/start` и `/help` перехватываются самим ботом (транспорт не требует
+//! состояния приложения) и отвечают приветствием/справкой; остальные тексты
+//! (включая кнопки reply-клавиатуры «Онлайн и Время», «Команда», «Умная
+//! электрика», «Враги онлайн», «Коды камер») пересылаются координатору как
+//! есть.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -76,6 +87,112 @@ pub fn callback_ack_text(data: &str) -> &'static str {
     }
 }
 
+/// Proactive notification: sends `text` into the bot's `reply` channel as a
+/// plain message (delivered to the allowed chat via [`telegram::send`]).
+///
+/// Returns `false` if the bot loop is gone (channel closed) — the caller can
+/// treat that as "not delivered". For titled notifications (рейды, враги,
+/// алармы) prefer [`BotNotifier::send`], which adds bold formatting.
+pub fn push_message(reply_tx: &UnboundedSender<String>, text: &str) -> bool {
+    reply_tx.send(text.to_string()).is_ok()
+}
+
+/// Escapes `s` for Telegram's `parse_mode: HTML`: `&`, `<` and `>` become
+/// entities; newlines and all other characters pass through untouched.
+pub fn escape_html(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+/// Formats a proactive notification as HTML for `parse_mode: HTML`:
+/// the title in bold, an empty line, then the body. Both parts are escaped
+/// with [`escape_html`], so arbitrary text (player names, ids) is safe.
+pub fn format_notification(title: &str, body: &str) -> String {
+    format!("<b>{}</b>\n\n{}", escape_html(title), escape_html(body))
+}
+
+/// Reply-channel prefix marking a preformatted HTML notification
+/// (see [`format_notification`]); the bot strips it and sends the rest
+/// with `parse_mode: HTML` via [`telegram::send_html`].
+pub const NOTIFY_PREFIX: &str = "tgnotify:";
+
+/// Thin handle for proactive notifications from the coordinator (GUI thread,
+/// sync context): queues a formatted message into the bot's `reply` channel;
+/// the bot loop performs the actual network send.
+///
+/// Cheap to clone; `send` never blocks (the channel is unbounded) and returns
+/// `false` only when the bot loop is gone.
+#[derive(Clone)]
+pub struct BotNotifier {
+    tx: UnboundedSender<String>,
+}
+
+impl BotNotifier {
+    /// Wraps the bot's `reply` channel (the same sender the coordinator
+    /// already keeps as `bot_reply_tx`).
+    pub fn new(tx: UnboundedSender<String>) -> Self {
+        Self { tx }
+    }
+
+    /// Queues a notification with a bold `title` and `body` (HTML-escaped;
+    /// newlines in `body` are preserved). Returns `false` if the bot loop is
+    /// gone.
+    ///
+    /// Rate limiting / deduplication is the caller's job (see
+    /// `crate::alerts::rules::RateLimiter` in the coordinator).
+    pub fn send(&self, title: &str, body: &str) -> bool {
+        push_message(
+            &self.tx,
+            &format!("{NOTIFY_PREFIX}{}", format_notification(title, body)),
+        )
+    }
+}
+
+/// Greeting sent by the bot itself on `/start` (together with the main
+/// reply keyboard). `name` is the sender's display name, may be empty.
+pub fn greeting_text(name: &str) -> String {
+    let who = if name.trim().is_empty() {
+        String::new()
+    } else {
+        format!(", {}!", name.trim())
+    };
+    format!(
+        "Привет{who} 👋\n\n\
+         Я — бот RustCopilotPro: слежу за сервером, уведомляю о рейдах и врагах, \
+         управляю умной электрикой.\n\n\
+         Команды:\n\
+         • /status — статус серверов и онлайн\n\
+         • /time — игровое время\n\
+         • /players — кто из команды онлайн\n\
+         • /help — справка\n\n\
+         Кнопки клавиатуры: «Онлайн и Время», «Команда», «Умная электрика», \
+         «Враги онлайн», «Коды камер»."
+    )
+}
+
+/// Help text sent by the bot itself on `/help`.
+pub fn help_text() -> String {
+    "🤖 Команды бота RustCopilotPro:\n\
+     • /status — статус серверов и онлайн\n\
+     • /time — игровое время\n\
+     • /players — кто из команды онлайн\n\
+     • «Онлайн и Время» — время и онлайн одним сообщением\n\
+     • «Команда» — состав команды и их статус\n\
+     • «Умная электрика» — управление переключателями\n\
+     • «Враги онлайн» — статус отслеживаемых врагов\n\
+     • «Коды камер» — CCTV-коды монументов\n\n\
+     Кнопки ✅ ВКЛ / ВЫКЛ у переключателей управляют устройствами."
+        .to_string()
+}
+
+/// Normalizes a command text: trims it and drops the `@botname` suffix
+/// Telegram appends in group chats (`/start@MyBot` → `/start`).
+fn normalize_command(text: &str) -> &str {
+    let trimmed = text.trim();
+    trimmed.split('@').next().unwrap_or(trimmed)
+}
+
 /// Encodes smart-switch entries into a `reply`-channel string:
 /// `kbdsw:{id};{on};{id};{on};...`, where `on` is `"1"` or `"0"`.
 ///
@@ -116,9 +233,11 @@ pub fn decode_switch_kb(s: &str) -> Vec<(String, bool)> {
 /// - Long-polls `getUpdates` with a 25 s timeout every iteration.
 /// - Drops updates from chats other than `allowed_chat_id` (an empty
 ///   `allowed_chat_id` allows all chats) while still advancing the offset.
-/// - Forwards each accepted message text through `cmd_tx`.
-/// - Sends every text received from `reply` back to the allowed chat via
-///   [`telegram::send`].
+/// - Answers `/start` (greeting + main keyboard) and `/help` itself; forwards
+///   every other accepted message text through `cmd_tx`.
+/// - Sends every text received from `reply` back to the allowed chat:
+///   `tgnotify:`-prefixed via [`telegram::send_html`] (HTML, preformatted),
+///   plain text via [`telegram::send`].
 ///
 /// The loop ends when `BotHandle::stop()` is called or the `reply` channel
 /// is closed by the sender.
@@ -184,6 +303,29 @@ pub fn spawn_bot(
                                     }
                                     continue;
                                 }
+                                // /start and /help are answered by the bot
+                                // itself (no app state needed); everything
+                                // else goes to the coordinator as-is.
+                                let base = normalize_command(&update.text).to_lowercase();
+                                let handled = match base.as_str() {
+                                    "/start" | "start" => Some(greeting_text(&update.from_name)),
+                                    "/help" | "help" => Some(help_text()),
+                                    _ => None,
+                                };
+                                if let Some(text) = handled {
+                                    if let Err(e) = telegram::send_with_markup(
+                                        &client,
+                                        &bot_token,
+                                        &allowed_chat_id,
+                                        &text,
+                                        &telegram::main_keyboard(),
+                                    )
+                                    .await
+                                    {
+                                        tracing::warn!("failed to send bot self-reply: {e:#}");
+                                    }
+                                    continue;
+                                }
                                 if cmd_tx.send(update.text).is_err() {
                                     tracing::warn!("command channel closed, telegram bot stopping");
                                     break;
@@ -205,7 +347,11 @@ pub fn spawn_bot(
                         tracing::warn!("telegram bot has no allowed chat configured, dropping reply");
                         continue;
                     }
-                    let result = if let Some(payload) = reply_text.strip_prefix("kbdsw:") {
+                    let result = if let Some(rest) = reply_text.strip_prefix(NOTIFY_PREFIX) {
+                        // Preformatted proactive notification (HTML, see
+                        // `format_notification` / `BotNotifier`).
+                        telegram::send_html(&client, &bot_token, &allowed_chat_id, rest).await
+                    } else if let Some(payload) = reply_text.strip_prefix("kbdsw:") {
                         // Smart-switch inline keyboard, entries decoded from
                         // the payload (see `encode_switch_kb`).
                         let entries = decode_switch_kb(payload);
@@ -249,7 +395,11 @@ pub fn spawn_bot(
 
 #[cfg(test)]
 mod tests {
-    use super::{callback_ack_text, decode_switch_kb, encode_switch_kb, next_offset};
+    use super::{
+        callback_ack_text, decode_switch_kb, encode_switch_kb, escape_html,
+        format_notification, greeting_text, help_text, next_offset, normalize_command,
+        push_message, BotNotifier, NOTIFY_PREFIX,
+    };
 
     #[test]
     fn next_offset_is_zero_without_updates() {
@@ -297,5 +447,81 @@ mod tests {
         assert_eq!(callback_ack_text("sw_on_17"), "ВКЛЮЧЕНО");
         assert_eq!(callback_ack_text("sw_off_17"), "ВЫКЛЮЧЕНО");
         assert_eq!(callback_ack_text("anything_else"), "Принято");
+    }
+
+    #[test]
+    fn escape_html_escapes_markup_characters() {
+        assert_eq!(escape_html("a&b<c>d"), "a&amp;b&lt;c&gt;d");
+        // Newlines pass through (body formatting relies on them).
+        assert_eq!(escape_html("line1\nline2"), "line1\nline2");
+        assert_eq!(escape_html("plain"), "plain");
+    }
+
+    #[test]
+    fn notification_is_bold_title_plus_escaped_body() {
+        let msg = format_notification("Рейд!", "Маркер <17>\na&b");
+        assert_eq!(msg, "<b>Рейд!</b>\n\nМаркер &lt;17&gt;\na&amp;b");
+    }
+
+    #[test]
+    fn notifier_queues_prefixed_html_notification() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+        let notifier = BotNotifier::new(tx);
+        assert!(notifier.send("Враги онлайн", "Vasya зашёл на сервер"));
+        let queued = rx.try_recv().expect("message queued");
+        assert_eq!(
+            queued,
+            format!("{NOTIFY_PREFIX}<b>Враги онлайн</b>\n\nVasya зашёл на сервер")
+        );
+    }
+
+    #[test]
+    fn push_message_delivers_text() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+        assert!(push_message(&tx, "/status"));
+        assert_eq!(rx.try_recv().expect("delivered"), "/status");
+        // Closed channel (bot loop gone) is reported, not panicked.
+        drop(rx);
+        assert!(!push_message(&tx, "lost"));
+    }
+
+    #[test]
+    fn normalize_command_trims_and_strips_bot_name() {
+        assert_eq!(normalize_command("/start"), "/start");
+        assert_eq!(normalize_command("  /help "), "/help");
+        assert_eq!(normalize_command("/start@RustCopilotProBot"), "/start");
+        assert_eq!(normalize_command("Онлайн и Время"), "Онлайн и Время");
+    }
+
+    #[test]
+    fn greeting_greets_by_name_and_lists_commands() {
+        let g = greeting_text("Иван");
+        assert!(g.starts_with("Привет, Иван! 👋"));
+        assert!(g.contains("/status"));
+        assert!(g.contains("/time"));
+        assert!(g.contains("/players"));
+        assert!(g.contains("/help"));
+        assert!(g.contains("Онлайн и Время"));
+    }
+
+    #[test]
+    fn greeting_works_without_name() {
+        assert!(greeting_text("").starts_with("Привет 👋"));
+        assert!(greeting_text("   ").starts_with("Привет 👋"));
+    }
+
+    #[test]
+    fn help_lists_keyboard_sections() {
+        let h = help_text();
+        for section in [
+            "Онлайн и Время",
+            "Команда",
+            "Умная электрика",
+            "Враги онлайн",
+            "Коды камер",
+        ] {
+            assert!(h.contains(section), "help must mention «{section}»");
+        }
+        assert!(h.contains("/status"));
     }
 }

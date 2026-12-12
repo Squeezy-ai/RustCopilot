@@ -128,3 +128,29 @@
   события `CameOnline` / `ServerChanged` / `WentOffline`; первое добавление —
   без события, при ошибке сети состояние сохраняется. Логика сравнения —
   чистая функция `diff_states` (тестируется без сети).
+
+## `bot.rs` + `alerts/telegram.rs` — Telegram-бот
+
+- `spawn_bot(token, allowed_chat_id, cmd_tx, reply_rx, runtime) -> BotHandle` —
+  long-poll `getUpdates` (25 с), текст из разрешённого чата → `cmd_tx`,
+  callback-кнопки (`sw_on_{id}` / `sw_off_{id}`) — тоже; счётчик
+  `commands_received()`. Ответы координатора уходят через канал `reply`:
+  обычный текст — `telegram::send`, `kbd:` — с reply-клавиатурой
+  `main_keyboard()`, `kbdsw:{id};1;…` — inline-клавиатура переключателей
+  (`encode_switch_kb` / `decode_switch_kb`), `tgnotify:` — уведомление с
+  `parse_mode: HTML` (`telegram::send_html`).
+- `/start` и `/help` бот отвечает сам (транспорт без состояния приложения):
+  `greeting_text(name)` — приветствие + main_keyboard, `help_text()` —
+  справка на русском; `normalize_command` срезает `@botname` в группах.
+  Остальные тексты (включая кнопки «Онлайн и Время», «Команда», «Умная
+  электрика», «Враги онлайн», «Коды камер») пересылаются координатору как есть.
+- Проактивные уведомления: `push_message(&reply_tx, text)` — тонкая обёртка
+  над отправкой в канал `reply`; `BotNotifier::new(reply_tx)` (Clone) с
+  методом `send(title, body)` — форматирует `<b>заголовок</b>\n\nтело`
+  (`format_notification`, экранирование HTML — `escape_html`), добавляет
+  префикс `tgnotify:` и кладёт в канал; сетевую отправку делает цикл бота.
+  Rate-limit/dedup перед отправкой — забота координатора
+  (`alerts::rules::RateLimiter` / `Deduper` + `hash_key`).
+- `telegram.rs`: `send`, `send_markdown` (MarkdownV2), `send_html` (HTML),
+  `send_with_markup`, `answer_callback`, `get_updates` + `parse_update`
+  (сообщения и callback-запросы), `main_keyboard()`, `switch_keyboard()`.

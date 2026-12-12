@@ -28,6 +28,37 @@ impl Theme {
         }
     }
 
+    /// Акцентный цвет (кнопки, выделение).
+    pub fn accent(&self) -> Color32 {
+        self.colors().0
+    }
+
+    /// Цвет карточек (чуть светлее панели).
+    pub fn card(&self) -> Color32 {
+        match self.name.as_str() {
+            "PRO Dark" => Color32::from_rgb(28, 32, 42),
+            "Light" => Color32::from_rgb(255, 255, 255),
+            _ => self.colors().2.gamma_multiply(1.3),
+        }
+    }
+
+    /// Цвет боковой панели (чуть темнее панели).
+    pub fn side(&self) -> Color32 {
+        match self.name.as_str() {
+            "PRO Dark" => Color32::from_rgb(18, 20, 26),
+            "Light" => Color32::from_rgb(222, 219, 213),
+            _ => self.colors().2.gamma_multiply(0.8),
+        }
+    }
+
+    /// Цвет обводки карточек.
+    pub fn card_stroke(&self) -> Color32 {
+        match self.name.as_str() {
+            "Light" => Color32::from_rgb(210, 206, 198),
+            _ => Color32::from_rgb(42, 48, 62),
+        }
+    }
+
     pub fn apply(&self, ctx: &egui::Context) {
         let (accent, _bg, panel) = self.colors();
         let mut v = if self.name == "Light" { Visuals::light() } else { Visuals::dark() };

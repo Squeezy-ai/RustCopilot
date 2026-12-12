@@ -31,6 +31,25 @@ pub async fn send_markdown(bot_token: &str, chat_id: &str, text: &str) -> anyhow
     post(&client, bot_token, "sendMessage", body).await
 }
 
+/// Sends `text` to `chat_id` with `parse_mode: HTML`.
+///
+/// The text is passed through as-is: HTML escaping (`&`, `<`, `>` — see
+/// `crate::bot::escape_html`) is the caller's responsibility. Reuses the
+/// caller's `reqwest::Client` (the bot loop already holds one).
+pub async fn send_html(
+    client: &reqwest::Client,
+    bot_token: &str,
+    chat_id: &str,
+    text: &str,
+) -> anyhow::Result<()> {
+    let body = json!({
+        "chat_id": chat_id,
+        "text": text,
+        "parse_mode": "HTML",
+    });
+    post(client, bot_token, "sendMessage", body).await
+}
+
 /// Sends `text` to `chat_id` with a custom `reply_markup` (a Telegram
 /// keyboard object built by [`main_keyboard`] or [`switch_keyboard`]).
 pub async fn send_with_markup(
