@@ -1,4 +1,4 @@
-﻿use crate::alerts::rules::Deduper;
+use crate::alerts::rules::Deduper;
 use crate::alerts::{AlertBus, Toast};
 use crate::assistant::Assistant;
 use crate::bot;
@@ -19,31 +19,31 @@ use std::collections::HashMap;
 use std::sync::mpsc;
 use std::time::Duration;
 
-/// ÐÐ°Ð²Ð¸Ð³Ð°Ñ†Ð¸Ñ ÑÐ°Ð¹Ð´Ð±Ð°Ñ€Ð°: (Ð¸ÐºÐ¾Ð½ÐºÐ°, Ð¿Ð¾Ð´Ð¿Ð¸ÑÑŒ). Ð˜Ð½Ð´ÐµÐºÑ = Ð½Ð¾Ð¼ÐµÑ€ Ð²ÐºÐ»Ð°Ð´ÐºÐ¸.
+/// Навигация сайдбара: (иконка, подпись). Индекс = номер вкладки.
 const NAV: &[(&str, &str)] = &[
-    ("ðŸ”Œ", "ÐŸÐ¾Ð´ÐºÐ»ÑŽÑ‡ÐµÐ½Ð¸Ðµ Ð¸ Ð‘Ð¾Ñ‚"),
-    ("ðŸ—º", "Ð˜Ð½Ñ‚ÐµÑ€Ð°ÐºÑ‚Ð¸Ð²Ð½Ð°Ñ ÐºÐ°Ñ€Ñ‚Ð°"),
-    ("ðŸ‘¥", "Ð¢Ñ€ÐµÐºÐµÑ€ Ð¸Ð³Ñ€Ð¾ÐºÐ¾Ð²"),
-    ("ðŸ’¬", "ÐšÐ¾Ð¼Ð°Ð½Ð´Ð½Ñ‹Ð¹ Ñ‡Ð°Ñ‚"),
-    ("âš¡", "Ð£Ð¼Ð½Ð°Ñ ÑÐ»ÐµÐºÑ‚Ñ€Ð¸ÐºÐ°"),
-    ("ðŸ””", "Ð¡Ð¾Ð±Ñ‹Ñ‚Ð¸Ñ"),
-    ("ðŸŽ¯", "Ð’Ñ€Ð°Ð³Ð¸ Ð¾Ð½Ð»Ð°Ð¹Ð½"),
-    ("ðŸ§¬", "Ð¡ÐºÑ€ÐµÑ‰Ð¸Ð²Ð°Ð½Ð¸Ðµ Ð³ÐµÐ½Ð¾Ð²"),
-    ("ðŸ”‹", "ÐšÐ°Ð»ÑŒÐºÑƒÐ»ÑÑ‚Ð¾Ñ€ ÑÐ»ÐµÐºÑ‚Ñ€Ð¸ÐºÐ¸"),
-    ("â³", "ÐšÐ°Ð»ÑŒÐºÑƒÐ»ÑÑ‚Ð¾Ñ€ Ð³Ð½Ð¸ÐµÐ½Ð¸Ñ"),
-    ("â™»", "ÐŸÐµÑ€ÐµÑ€Ð°Ð±Ð¾Ñ‚Ñ‡Ð¸Ðº"),
-    ("ðŸ“–", "Ð¡Ð¿Ñ€Ð°Ð²Ð¾Ñ‡Ð½Ð¸Ðº Ð¿Ñ€ÐµÐ´Ð¼ÐµÑ‚Ð¾Ð²"),
-    ("ðŸ“·", "ÐšÐ°Ð¼ÐµÑ€Ñ‹ Ð½Ð°Ð±Ð»ÑŽÐ´ÐµÐ½Ð¸Ñ"),
-    ("ðŸ¤–", "ÐÑÑÐ¸ÑÑ‚ÐµÐ½Ñ‚"),
+    ("🔌", "Подключение и Бот"),
+    ("🗺", "Интерактивная карта"),
+    ("👥", "Трекер игроков"),
+    ("💬", "Командный чат"),
+    ("⚡", "Умная электрика"),
+    ("🔔", "События"),
+    ("🎯", "Враги онлайн"),
+    ("🧬", "Скрещивание генов"),
+    ("🔋", "Калькулятор электрики"),
+    ("⏳", "Калькулятор гниения"),
+    ("♻", "Переработчик"),
+    ("📖", "Справочник предметов"),
+    ("📷", "Камеры наблюдения"),
+    ("🤖", "Ассистент"),
 ];
 
-/// ÐšÐ¾Ð¼Ð°Ð½Ð´Ñ‹ UI -> Ñ„Ð¾Ð½Ð¾Ð²Ñ‹Ð¹ Ð²Ð¾Ñ‚Ñ‡ÐµÑ€ Ð²Ñ€Ð°Ð³Ð¾Ð².
+/// Команды UI -> фоновый вотчер врагов.
 enum EnemyCmd {
     Track(u64),
     Untrack(u64),
 }
 
-/// Ð¡Ð¾Ð¾Ð±Ñ‰ÐµÐ½Ð¸Ñ Ñ„Ð¾Ð½Ð¾Ð²Ð¾Ð³Ð¾ Ð²Ð¾Ñ‚Ñ‡ÐµÑ€Ð° Ð²Ñ€Ð°Ð³Ð¾Ð² -> UI.
+/// Сообщения фонового вотчера врагов -> UI.
 enum EnemyMsg {
     Resolved(crate::enemies::EnemyStatus),
     Event(crate::enemies::EnemyEvent),
@@ -230,7 +230,7 @@ impl RustCopilotApp {
                 .filter(|(n, _)| ["Auto Turret", "SAM Site", "Ceiling Light", "CCTV Camera", "Storage Monitor"].contains(n))
                 .map(|(n, w)| (n.to_string(), w, 0i32))
                 .collect(),
-            power_sources: vec![("Ð’ÐµÑ‚Ñ€Ð¾Ð³ÐµÐ½ÐµÑ€Ð°Ñ‚Ð¾Ñ€".to_string(), 1)],
+            power_sources: vec![("Ветрогенератор".to_string(), 1)],
             power_battery: 0,
             power_count: 0,
             cameras: Default::default(),
@@ -260,8 +260,8 @@ impl RustCopilotApp {
         app
     }
 
-    /// Ð¤Ð¾Ð½Ð¾Ð²Ñ‹Ð¹ Ð²Ð¾Ñ‚Ñ‡ÐµÑ€ Ð²Ñ€Ð°Ð³Ð¾Ð²: Ð´ÐµÑ€Ð¶Ð¸Ñ‚ EnemyWatcher Ð¸ Ñ€Ð°Ð· Ð² Ð¼Ð¸Ð½ÑƒÑ‚Ñƒ Ð¾Ð¿Ñ€Ð°ÑˆÐ¸Ð²Ð°ÐµÑ‚
-    /// Steam XML (fallback BattleMetrics), ÑÐ¾Ð±Ñ‹Ñ‚Ð¸Ñ ÑˆÐ»Ñ‘Ñ‚ Ð² UI-ÐºÐ°Ð½Ð°Ð».
+    /// Фоновый вотчер врагов: держит EnemyWatcher и раз в минуту опрашивает
+    /// Steam XML (fallback BattleMetrics), события шлёт в UI-канал.
     fn start_enemy_watcher(&mut self) {
         let (msg_tx, msg_rx) = tokio::sync::mpsc::unbounded_channel::<EnemyMsg>();
         let (cmd_tx, mut cmd_rx) = tokio::sync::mpsc::unbounded_channel::<EnemyCmd>();
@@ -333,11 +333,11 @@ impl RustCopilotApp {
             crate::chat_commands::ChatCommand::Time => self
                 .with_state_named(server, |s| {
                     s.time.as_ref().map(|t| {
-                        format!("Ð¡ÐµÐ¹Ñ‡Ð°Ñ {:.1} (Ñ€Ð°ÑÑÐ²ÐµÑ‚ {}, Ð·Ð°ÐºÐ°Ñ‚ {})", t.time, t.sunrise, t.sunset)
+                        format!("Сейчас {:.1} (рассвет {}, закат {})", t.time, t.sunrise, t.sunset)
                     })
                 })
                 .flatten()
-                .unwrap_or_else(|| "ÐÐµÑ‚ Ð´Ð°Ð½Ð½Ñ‹Ñ… Ð¾ Ð²Ñ€ÐµÐ¼ÐµÐ½Ð¸ (Ð½ÐµÑ‚ Ð¿Ð¾Ð´ÐºÐ»ÑŽÑ‡ÐµÐ½Ð¸Ñ)".into()),
+                .unwrap_or_else(|| "Нет данных о времени (нет подключения)".into()),
             crate::chat_commands::ChatCommand::Team => self
                 .with_state_named(server, |s| {
                     s.team.as_ref().map(|team| {
@@ -348,28 +348,28 @@ impl RustCopilotApp {
                             .map(|m| m.name.as_str())
                             .collect();
                         format!(
-                            "ÐžÐ½Ð»Ð°Ð¹Ð½ ÐºÐ¾Ð¼Ð°Ð½Ð´Ñ‹ ({}/{}): {}",
+                            "Онлайн команды ({}/{}): {}",
                             online.len(),
                             team.members.len(),
-                            if online.is_empty() { "â€”".to_string() } else { online.join(", ") }
+                            if online.is_empty() { "—".to_string() } else { online.join(", ") }
                         )
                     })
                 })
                 .flatten()
-                .unwrap_or_else(|| "ÐÐµÑ‚ Ð´Ð°Ð½Ð½Ñ‹Ñ… Ð¾ ÐºÐ¾Ð¼Ð°Ð½Ð´Ðµ".into()),
+                .unwrap_or_else(|| "Нет данных о команде".into()),
             crate::chat_commands::ChatCommand::Pop => self
                 .with_state_named(server, |s| {
-                    s.info.as_ref().map(|i| format!("Ð˜Ð³Ñ€Ð¾ÐºÐ¾Ð² Ð½Ð° ÑÐµÑ€Ð²ÐµÑ€Ðµ: {}/{}", i.players, i.max_players))
+                    s.info.as_ref().map(|i| format!("Игроков на сервере: {}/{}", i.players, i.max_players))
                 })
                 .flatten()
-                .unwrap_or_else(|| "ÐÐµÑ‚ Ð´Ð°Ð½Ð½Ñ‹Ñ… Ð¾ ÑÐµÑ€Ð²ÐµÑ€Ðµ".into()),
+                .unwrap_or_else(|| "Нет данных о сервере".into()),
             crate::chat_commands::ChatCommand::Help => {
-                "ÐšÐ¾Ð¼Ð°Ð½Ð´Ñ‹: !time, !team, !pop, !timer 5m".to_string()
+                "Команды: !time, !team, !pop, !timer 5m".to_string()
             }
             crate::chat_commands::ChatCommand::Timer { seconds } => {
-                let name = format!("[{server}] â° Ð¢Ð°Ð¹Ð¼ÐµÑ€ Ð¸ÑÑ‚Ñ‘Ðº");
+                let name = format!("[{server}] ⏰ Таймер истёк");
                 self.timers.add_custom(name, seconds / 60.0);
-                format!("Ð¢Ð°Ð¹Ð¼ÐµÑ€ Ð½Ð° {} Ð·Ð°Ð¿ÑƒÑ‰ÐµÐ½", fmt_seconds(seconds))
+                format!("Таймер на {} запущен", fmt_seconds(seconds))
             }
         };
         if let Some(h) = self.manager.servers.iter().find(|h| h.name() == server) {
@@ -390,7 +390,7 @@ impl RustCopilotApp {
             })
             .map(|t| {
                 let rest = t.name.trim_start_matches('[');
-                let (server, label) = rest.split_once("] ").unwrap_or((rest, "â° Ð¢Ð°Ð¹Ð¼ÐµÑ€ Ð¸ÑÑ‚Ñ‘Ðº"));
+                let (server, label) = rest.split_once("] ").unwrap_or((rest, "⏰ Таймер истёк"));
                 (server.to_string(), label.to_string(), t.id.clone())
             })
             .collect();
@@ -441,7 +441,7 @@ impl RustCopilotApp {
                     let st = h.state.read().unwrap();
                     let conn = if st.connected { "online" } else { "offline" };
                     let players = st.info.as_ref().map(|i| format!("{}/{}", i.players, i.max_players)).unwrap_or_else(|| "?".into());
-                    msg.push_str(&format!("â€¢ {} â€” {}, players: {}\n", h.name(), conn, players));
+                    msg.push_str(&format!("• {} — {}, players: {}\n", h.name(), conn, players));
                 }
                 reply(self, msg);
             }
@@ -463,15 +463,15 @@ impl RustCopilotApp {
                         let mut msg = String::from("Team:\n");
                         for m in &team.members {
                             let status = if !m.is_online { "offline" } else if m.is_alive { "online" } else { "dead" };
-                            msg.push_str(&format!("â€¢ {} ({status})\n", m.name));
+                            msg.push_str(&format!("• {} ({status})\n", m.name));
                         }
                         reply(self, msg);
                     }
                     None => reply(self, "No team info".into()),
                 }
             }
-            // ÐšÐ½Ð¾Ð¿ÐºÐ¸ Ð³Ð»Ð°Ð²Ð½Ð¾Ð³Ð¾ Ð¼ÐµÐ½ÑŽ ÐºÐ»Ð°Ð²Ð¸Ð°Ñ‚ÑƒÑ€Ñ‹ (Ð¿ÐµÑ€ÐµÐ½ÐµÑÐµÐ½Ñ‹ Ð¸Ð· ÑÑ‚Ð°Ñ€Ð¾Ð¹ Ð²ÐµÑ€ÑÐ¸Ð¸).
-            "Ð¾Ð½Ð»Ð°Ð¹Ð½ Ð¸ Ð²Ñ€ÐµÐ¼Ñ" => {
+            // Кнопки главного меню клавиатуры (перенесены из старой версии).
+            "онлайн и время" => {
                 let mut msg = String::new();
                 if let Some(h) = self.manager.servers.get(self.server_idx) {
                     let st = h.state.read().unwrap();
@@ -481,44 +481,44 @@ impl RustCopilotApp {
                                 team.members.iter().filter(|m| m.is_online).count()
                             });
                             msg.push_str(&format!(
-                                "ðŸ–¥ {}: {}/{}{}\n",
+                                "🖥 {}: {}/{}{}\n",
                                 h.name(),
                                 info.players,
                                 info.max_players,
-                                online_team.map(|n| format!(", Ð¾Ð½Ð»Ð°Ð¹Ð½ ÐºÐ¾Ð¼Ð°Ð½Ð´Ñ‹ {n}")).unwrap_or_default()
+                                online_team.map(|n| format!(", онлайн команды {n}")).unwrap_or_default()
                             ));
                             let hh = t.time as u32;
                             let mm = ((t.time - hh as f32) * 60.0) as u32;
                             msg.push_str(&format!(
-                                "ðŸ• Ð’Ñ€ÐµÐ¼Ñ: {hh:02}:{mm:02} (Ñ€Ð°ÑÑÐ²ÐµÑ‚ {}, Ð·Ð°ÐºÐ°Ñ‚ {})",
+                                "🕐 Время: {hh:02}:{mm:02} (рассвет {}, закат {})",
                                 t.sunrise, t.sunset
                             ));
                         }
-                        _ => msg.push_str("ÐÐµÑ‚ Ð¿Ð¾Ð´ÐºÐ»ÑŽÑ‡ÐµÐ½Ð¸Ñ Ðº ÑÐµÑ€Ð²ÐµÑ€Ñƒ"),
+                        _ => msg.push_str("Нет подключения к серверу"),
                     }
                 } else {
-                    msg.push_str("ÐÐµÑ‚ Ð¿Ð¾Ð´ÐºÐ»ÑŽÑ‡ÐµÐ½Ð¸Ñ Ðº ÑÐµÑ€Ð²ÐµÑ€Ñƒ");
+                    msg.push_str("Нет подключения к серверу");
                 }
                 reply(self, msg);
             }
-            "ÐºÐ¾Ð¼Ð°Ð½Ð´Ð°" => {
+            "команда" => {
                 let team = self.with_state(|s| s.team.clone()).flatten();
                 match team {
                     Some(team) if !team.members.is_empty() => {
-                        let mut msg = format!("ðŸ‘¥ ÐšÐ¾Ð¼Ð°Ð½Ð´Ð° ({}/{}):\n",
+                        let mut msg = format!("👥 Команда ({}/{}):\n",
                             team.members.iter().filter(|m| m.is_online).count(),
                             team.members.len());
                         for m in &team.members {
-                            let status = if !m.is_online { "âšª offline" } else if m.is_alive { "ðŸŸ¢ Ð¾Ð½Ð»Ð°Ð¹Ð½" } else { "ðŸ’€ Ð¼Ñ‘Ñ€Ñ‚Ð²" };
-                            msg.push_str(&format!("â€¢ {} â€” {status}\n", m.name));
+                            let status = if !m.is_online { "⚪ offline" } else if m.is_alive { "🟢 онлайн" } else { "💀 мёртв" };
+                            msg.push_str(&format!("• {} — {status}\n", m.name));
                         }
                         reply(self, msg);
                     }
-                    Some(_) => reply(self, "ÐÐµÑ‚ Ð´Ð°Ð½Ð½Ñ‹Ñ… Ð¾ ÐºÐ¾Ð¼Ð°Ð½Ð´Ðµ".into()),
-                    None => reply(self, "ÐÐµÑ‚ Ð´Ð°Ð½Ð½Ñ‹Ñ… Ð¾ ÐºÐ¾Ð¼Ð°Ð½Ð´Ðµ".into()),
+                    Some(_) => reply(self, "Нет данных о команде".into()),
+                    None => reply(self, "Нет данных о команде".into()),
                 }
             }
-            "ÑƒÐ¼Ð½Ð°Ñ ÑÐ»ÐµÐºÑ‚Ñ€Ð¸ÐºÐ°" => {
+            "умная электрика" => {
                 let entries: Vec<(String, bool)> = self
                     .with_state(|s| {
                         s.entities
@@ -529,37 +529,37 @@ impl RustCopilotApp {
                     })
                     .unwrap_or_default();
                 if entries.is_empty() {
-                    reply(self, "ÐÐµÑ‚ Ð¾Ñ‚ÑÐ»ÐµÐ¶Ð¸Ð²Ð°ÐµÐ¼Ñ‹Ñ… Ð²Ñ‹ÐºÐ»ÑŽÑ‡Ð°Ñ‚ÐµÐ»ÐµÐ¹. Ð”Ð¾Ð±Ð°Ð²ÑŒÑ‚Ðµ Ð¸Ñ… Ð½Ð° Ð²ÐºÐ»Ð°Ð´ÐºÐµ Â«âš¡ Ð£Ð¼Ð½Ð°Ñ ÑÐ»ÐµÐºÑ‚Ñ€Ð¸ÐºÐ°Â».".into());
+                    reply(self, "Нет отслеживаемых выключателей. Добавьте их на вкладке «⚡ Умная электрика».".into());
                 } else {
                     let kb = bot::encode_switch_kb(&entries);
                     reply(self, format!("kbdsw:{kb}"));
                 }
             }
-            "Ð²Ñ€Ð°Ð³Ð¸ Ð¾Ð½Ð»Ð°Ð¹Ð½" => {
+            "враги онлайн" => {
                 if self.enemy_tracked.is_empty() {
-                    reply(self, "Ð’Ñ€Ð°Ð³Ð¸ Ð½Ðµ Ð¾Ñ‚ÑÐ»ÐµÐ¶Ð¸Ð²Ð°ÑŽÑ‚ÑÑ".into());
+                    reply(self, "Враги не отслеживаются".into());
                 } else {
-                    let mut msg = String::from("ðŸŽ¯ Ð’Ñ€Ð°Ð³Ð¸:\n");
+                    let mut msg = String::from("🎯 Враги:\n");
                     for id in &self.enemy_tracked {
                         match self.enemy_statuses.iter().find(|s| s.steam_id == *id) {
                             Some(st) => {
                                 if st.online_state.eq_ignore_ascii_case("online") {
-                                    let server = st.server_name.as_deref().unwrap_or("ÑÐµÑ€Ð²ÐµÑ€ Ð½ÐµÐ¸Ð·Ð²ÐµÑÑ‚ÐµÐ½");
-                                    msg.push_str(&format!("â€¢ {} â€” ðŸŸ¢ Ð¾Ð½Ð»Ð°Ð¹Ð½ Ð½Ð° {server}\n", st.nickname));
+                                    let server = st.server_name.as_deref().unwrap_or("сервер неизвестен");
+                                    msg.push_str(&format!("• {} — 🟢 онлайн на {server}\n", st.nickname));
                                 } else {
-                                    msg.push_str(&format!("â€¢ {} â€” âš« Ð¾Ñ„Ñ„Ð»Ð°Ð¹Ð½\n", st.nickname));
+                                    msg.push_str(&format!("• {} — ⚫ оффлайн\n", st.nickname));
                                 }
                             }
-                            None => msg.push_str(&format!("â€¢ {id} â€” âš  Ð½Ðµ ÑƒÐ´Ð°Ð»Ð¾ÑÑŒ Ð¿Ñ€Ð¾Ð²ÐµÑ€Ð¸Ñ‚ÑŒ\n")),
+                            None => msg.push_str(&format!("• {id} — ⚠ не удалось проверить\n")),
                         }
                     }
                     reply(self, msg);
                 }
             }
-            "ÐºÐ¾Ð´Ñ‹ ÐºÐ°Ð¼ÐµÑ€" => {
-                let mut msg = String::from("ðŸ“· CCTV-ÐºÐ¾Ð´Ñ‹:\n");
+            "коды камер" => {
+                let mut msg = String::from("📷 CCTV-коды:\n");
                 for (monument, codes) in crate::knowledge::cctv_codes() {
-                    msg.push_str(&format!("â€¢ {monument}: {}\n", codes.join(", ")));
+                    msg.push_str(&format!("• {monument}: {}\n", codes.join(", ")));
                 }
                 reply(self, msg);
             }
@@ -732,7 +732,7 @@ impl RustCopilotApp {
 
     // ---------- theme helpers ----------
 
-    /// Ð¢Ñ‘Ð¼Ð½Ð°Ñ ÐºÐ°Ñ€Ñ‚Ð¾Ñ‡ÐºÐ° ÑÐ¾ ÑÐºÑ€ÑƒÐ³Ð»ÐµÐ½Ð¸ÐµÐ¼ â€” Ð±Ð°Ð·Ð¾Ð²Ñ‹Ð¹ ÑÐ»ÐµÐ¼ÐµÐ½Ñ‚ Ð²Ð½ÐµÑˆÐ½ÐµÐ³Ð¾ Ð²Ð¸Ð´Ð° PRO.
+    /// Тёмная карточка со скруглением — базовый элемент внешнего вида PRO.
     fn card<R>(theme: &Theme, ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
         egui::Frame::new()
             .fill(theme.card())
@@ -743,7 +743,7 @@ impl RustCopilotApp {
             .inner
     }
 
-    /// ÐÐºÑ†ÐµÐ½Ñ‚Ð½Ð°Ñ (Ð¾Ñ€Ð°Ð½Ð¶ÐµÐ²Ð°Ñ) ÐºÐ½Ð¾Ð¿ÐºÐ° ÐºÐ°Ðº Ð² ÑÑ‚Ð°Ñ€Ð¾Ð¹ Ð²ÐµÑ€ÑÐ¸Ð¸.
+    /// Акцентная (оранжевая) кнопка как в старой версии.
     fn primary_button(&self, ui: &mut egui::Ui, text: &str) -> egui::Response {
         ui.add(
             egui::Button::new(RichText::new(text).color(Color32::WHITE).strong())
@@ -752,7 +752,7 @@ impl RustCopilotApp {
         )
     }
 
-    /// Ð‘Ð¾ÐºÐ¾Ð²Ð°Ñ Ð¿Ð°Ð½ÐµÐ»ÑŒ Ð½Ð°Ð²Ð¸Ð³Ð°Ñ†Ð¸Ð¸ Ñ Ð¸ÐºÐ¾Ð½ÐºÐ°Ð¼Ð¸ (ÑÑ‚Ð¸Ð»ÑŒ ÑÑ‚Ð°Ñ€Ð¾Ð¹ Ð²ÐµÑ€ÑÐ¸Ð¸).
+    /// Боковая панель навигации с иконками (стиль старой версии).
     fn sidebar(&mut self, ui: &mut egui::Ui) {
         egui::Panel::left("sidebar")
             .resizable(false)
@@ -760,12 +760,12 @@ impl RustCopilotApp {
             .show(ui, |ui| {
                 ui.add_space(4.0);
                 ui.set_min_width(210.0);
-                ui.label(RichText::new("ðŸ¦€ RustCopilotPro").strong().size(17.0));
+                ui.label(RichText::new("🦀 RustCopilotPro").strong().size(17.0));
                 ui.add_space(8.0);
 
-                // Ð’Ñ‹Ð±Ð¾Ñ€ ÑÐµÑ€Ð²ÐµÑ€Ð° + Ð¸Ð³Ñ€Ð¾Ð²Ð¾Ðµ Ð²Ñ€ÐµÐ¼Ñ + Ð¾ÑˆÐ¸Ð±ÐºÐ¸ ÑÐ²ÑÐ·Ð¸
+                // Выбор сервера + игровое время + ошибки связи
                 if self.manager.servers.is_empty() {
-                    ui.label(RichText::new("ÐÐµÑ‚ ÑÐµÑ€Ð²ÐµÑ€Ð¾Ð² â€” Ð¾Ñ‚ÐºÑ€Ð¾Ð¹Ñ‚Ðµ Â«ðŸ”Œ ÐŸÐ¾Ð´ÐºÐ»ÑŽÑ‡ÐµÐ½Ð¸Ðµ Ð¸ Ð‘Ð¾Ñ‚Â»").small().weak());
+                    ui.label(RichText::new("Нет серверов — откройте «🔌 Подключение и Бот»").small().weak());
                 } else {
                     let names: Vec<String> = self
                         .manager
@@ -786,7 +786,7 @@ impl RustCopilotApp {
                                     ui.selectable_value(&mut self.server_idx, i, n.clone());
                                 }
                             });
-                        if ui.button("â†»").clicked() {
+                        if ui.button("↻").clicked() {
                             if let Some(h) = self.manager.servers.get(self.server_idx) {
                                 h.send(Command::RefreshMarkers);
                                 h.send(Command::RefreshTeam);
@@ -796,7 +796,7 @@ impl RustCopilotApp {
                     if let Some(t) = self.with_state(|s| s.time.as_ref().map(|t| t.time)).flatten() {
                         let hh = t as u32;
                         let mm = ((t - hh as f32) * 60.0) as u32;
-                        ui.label(RichText::new(format!("ðŸ• {hh:02}:{mm:02}")).small().weak());
+                        ui.label(RichText::new(format!("🕐 {hh:02}:{mm:02}")).small().weak());
                     }
                     if let Some(err) = self.with_state(|s| s.last_error.clone()).flatten() {
                         ui.label(
@@ -833,10 +833,10 @@ impl RustCopilotApp {
                         Color32::from_rgb(220, 80, 80)
                     };
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("â—").color(dot));
-                        ui.label(if connected { "ÐŸÐ¾Ð´ÐºÐ»ÑŽÑ‡ÐµÐ½Ð¾ Ðº Rust+" } else { "ÐžÑ‚ÐºÐ»ÑŽÑ‡ÐµÐ½Ð¾ Ð¾Ñ‚ Rust+" });
+                        ui.label(RichText::new("●").color(dot));
+                        ui.label(if connected { "Подключено к Rust+" } else { "Отключено от Rust+" });
                     });
-                    if ui.button("â›¶ Ð¡Ð¼ÐµÐ½Ð¸Ñ‚ÑŒ Ñ€ÐµÐ¶Ð¸Ð¼ Ð¾ÐºÐ½Ð°").clicked() {
+                    if ui.button("⛶ Сменить режим окна").clicked() {
                         let fs = ui.input(|i| i.viewport().fullscreen.unwrap_or(false));
                         ui.ctx().send_viewport_cmd(egui::ViewportCommand::Fullscreen(!fs));
                     }
@@ -845,7 +845,7 @@ impl RustCopilotApp {
     }
 
     fn top_bar(&mut self, ui: &mut egui::Ui) {
-        // Ð’ÐµÑ€Ñ…Ð½Ð¸Ð¹ Ð±Ð°Ñ€ ÑƒÐ±Ñ€Ð°Ð½: Ð²Ñ‹Ð±Ð¾Ñ€ ÑÐµÑ€Ð²ÐµÑ€Ð° Ð¸ ÑÑ‚Ð°Ñ‚ÑƒÑ Ð¿ÐµÑ€ÐµÐµÑ…Ð°Ð»Ð¸ Ð² ÑÐ°Ð¹Ð´Ð±Ð°Ñ€.
+        // Верхний бар убран: выбор сервера и статус переехали в сайдбар.
         let _ = (self, ui);
     }
 
@@ -1058,7 +1058,7 @@ impl RustCopilotApp {
         ui.add_space(12.0);
         ui.horizontal(|ui| {
             ui.heading("Tracked players");
-            ui.add(egui::TextEdit::singleline(&mut self.tracker_query).desired_width(180.0).hint_text("ðŸ” search"));
+            ui.add(egui::TextEdit::singleline(&mut self.tracker_query).desired_width(180.0).hint_text("🔍 search"));
             egui::ComboBox::from_id_salt("tracker_sort")
                 .selected_text(if self.tracker_sort_by_last_seen { "by last seen" } else { "by steam id" })
                 .show_ui(ui, |ui| {
@@ -1162,12 +1162,12 @@ impl RustCopilotApp {
                     }
                 }
             }
-            if ui.button("ðŸ“± TG: Ð³Ð»Ð°Ð²Ð½Ð¾Ðµ Ð¼ÐµÐ½ÑŽ").clicked() {
+            if ui.button("📱 TG: главное меню").clicked() {
                 if let Some(tx) = &self.bot_reply_tx {
-                    tx.send("kbd:Ð£Ð¼Ð½Ð°Ñ ÑÐ»ÐµÐºÑ‚Ñ€Ð¸ÐºÐ°".to_string()).ok();
+                    tx.send("kbd:Умная электрика".to_string()).ok();
                 }
             }
-            if ui.button("ðŸ“± TG: Ð²Ñ‹ÐºÐ»ÑŽÑ‡Ð°Ñ‚ÐµÐ»Ð¸").clicked() {
+            if ui.button("📱 TG: выключатели").clicked() {
                 let entries: Vec<(String, bool)> = guard
                     .entities
                     .iter()
@@ -1193,7 +1193,7 @@ impl RustCopilotApp {
                         }
                     }
                     if let Some(exp) = e.has_protection {
-                        ui.label(if exp { "ðŸ›¡ protected" } else { "âš  no protection" });
+                        ui.label(if exp { "🛡 protected" } else { "⚠ no protection" });
                     }
                     if let Some(t) = e.protection_expiry {
                         let until = chrono::DateTime::from_timestamp(t as i64, 0)
@@ -1201,7 +1201,7 @@ impl RustCopilotApp {
                             .unwrap_or_default();
                         ui.label(format!("cabinet until {until}"));
                     }
-                    if ui.small_button("âœ–").clicked() {
+                    if ui.small_button("✖").clicked() {
                         to_remove = Some(e.entity_id);
                     }
                 });
@@ -1209,7 +1209,7 @@ impl RustCopilotApp {
                     ui.indent(e.entity_id, |ui| {
                         for (item_id, qty) in &e.items {
                             let name = items::item_name(*item_id).unwrap_or("item");
-                            ui.label(format!("{name} (#{item_id}): Ã—{qty}"));
+                            ui.label(format!("{name} (#{item_id}): ×{qty}"));
                         }
                     });
                 }
@@ -1256,11 +1256,11 @@ impl RustCopilotApp {
                     let left_s = match left {
                         Some(l) if l.num_seconds() >= 0 => format!("{}:{:02}", l.num_minutes(), l.num_seconds() % 60),
                         Some(_) => "done".into(),
-                        None => "â€”".into(),
+                        None => "—".into(),
                     };
-                    ui.label(format!("{} â€” {}", t.kind.label(), t.name));
+                    ui.label(format!("{} — {}", t.kind.label(), t.name));
                     ui.strong(left_s);
-                    if t.kind != TimerKind::Custom && ui.small_button("âœ–").clicked() {
+                    if t.kind != TimerKind::Custom && ui.small_button("✖").clicked() {
                         to_remove = Some(t.id.clone());
                     }
                 });
@@ -1307,7 +1307,7 @@ impl RustCopilotApp {
                     nb[i] = parse(n).unwrap_or_default();
                 }
                 match genetics::cross(&own, [&nb[0], &nb[1], &nb[2], &nb[3]]) {
-                    Ok(res) => self.gene_result = format!("{}  â€”  {}", res, genetics::gene_summary(&res)),
+                    Ok(res) => self.gene_result = format!("{}  —  {}", res, genetics::gene_summary(&res)),
                     Err(e) => self.gene_result = format!("error: {e}"),
                 }
             }
@@ -1322,7 +1322,7 @@ impl RustCopilotApp {
                     nb[i] = parse(n).unwrap_or_default();
                 }
                 match genetics::best_parent(&own, [&nb[0], &nb[1], &nb[2], &nb[3]], self.gene_target) {
-                    Some(p) => self.gene_result = format!("place {p}  â†’  {} {}s", genetics::cross(&own, [&p, &nb[1], &nb[2], &nb[3]]).map(|r| r.chars().filter(|c| *c == self.gene_target).count()).unwrap_or(0), self.gene_target),
+                    Some(p) => self.gene_result = format!("place {p}  →  {} {}s", genetics::cross(&own, [&p, &nb[1], &nb[2], &nb[3]]).map(|r| r.chars().filter(|c| *c == self.gene_target).count()).unwrap_or(0), self.gene_target),
                     None => self.gene_result = "no valid parent found (check inputs)".into(),
                 }
             }
@@ -1337,12 +1337,12 @@ impl RustCopilotApp {
 
     fn show_power(&mut self, ui: &mut egui::Ui) {
         ui.heading("Power calculator (rW / rWm)");
-        ui.label("ÐŸÐ¾Ñ€Ñ‚ ÐºÐ°Ð»ÑŒÐºÑƒÐ»ÑÑ‚Ð¾Ñ€Ð° ÑÐ»ÐµÐºÑ‚Ñ€Ð¸ÐºÐ¸ Ð¸Ð· RustAssist: Ð¿Ð¾Ñ‚Ñ€ÐµÐ±Ð¸Ñ‚ÐµÐ»Ð¸, Ð¸ÑÑ‚Ð¾Ñ‡Ð½Ð¸ÐºÐ¸, Ð±Ð°Ñ‚Ð°Ñ€ÐµÐ¸.");
+        ui.label("Порт калькулятора электрики из RustAssist: потребители, источники, батареи.");
         ui.separator();
         egui::Grid::new("power_loads").striped(true).show(ui, |ui| {
-            ui.strong("ÐŸÐ¾Ñ‚Ñ€ÐµÐ±Ð¸Ñ‚ÐµÐ»ÑŒ");
+            ui.strong("Потребитель");
             ui.strong("rW");
-            ui.strong("ÐšÐ¾Ð»-Ð²Ð¾");
+            ui.strong("Кол-во");
             ui.end_row();
             for (name, watts, count) in self.power_loads.iter_mut() {
                 ui.label(name.as_str());
@@ -1351,7 +1351,7 @@ impl RustCopilotApp {
                 ui.end_row();
             }
         });
-        if ui.small_button("+ Ð¿Ð¾Ñ‚Ñ€ÐµÐ±Ð¸Ñ‚ÐµÐ»ÑŒ").clicked() {
+        if ui.small_button("+ потребитель").clicked() {
             if let Some((n, w)) = crate::power::consumers()
                 .into_iter()
                 .find(|(n, _)| !self.power_loads.iter().any(|(name, _, _)| name == n))
@@ -1362,8 +1362,8 @@ impl RustCopilotApp {
 
         ui.add_space(8.0);
         egui::Grid::new("power_sources").show(ui, |ui| {
-            ui.strong("Ð˜ÑÑ‚Ð¾Ñ‡Ð½Ð¸Ðº");
-            ui.strong("ÐšÐ¾Ð»-Ð²Ð¾");
+            ui.strong("Источник");
+            ui.strong("Кол-во");
             ui.end_row();
             let sources = crate::power::SOURCES;
             let mut del: Option<usize> = None;
@@ -1376,7 +1376,7 @@ impl RustCopilotApp {
                         }
                     });
                 ui.add(egui::DragValue::new(count).range(0..=20));
-                if ui.small_button("âœ–").clicked() {
+                if ui.small_button("✖").clicked() {
                     del = Some(i);
                 }
                 ui.end_row();
@@ -1385,13 +1385,13 @@ impl RustCopilotApp {
                 self.power_sources.remove(i);
             }
         });
-        if ui.small_button("+ Ð¸ÑÑ‚Ð¾Ñ‡Ð½Ð¸Ðº").clicked() {
+        if ui.small_button("+ источник").clicked() {
             self.power_sources.push((crate::power::SOURCES[0].0.to_string(), 1));
         }
 
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            ui.label("Ð‘Ð°Ñ‚Ð°Ñ€ÐµÑ:");
+            ui.label("Батарея:");
             let batteries = crate::power::BATTERIES;
             egui::ComboBox::from_id_salt("pbatt")
                 .selected_text(batteries[self.power_battery.min(batteries.len() - 1)].0)
@@ -1400,7 +1400,7 @@ impl RustCopilotApp {
                         ui.selectable_value(&mut self.power_battery, i, *name);
                     }
                 });
-            ui.add(egui::DragValue::new(&mut self.power_count).range(0..=10).suffix(" ÑˆÑ‚"));
+            ui.add(egui::DragValue::new(&mut self.power_count).range(0..=10).suffix(" шт"));
         });
 
         ui.separator();
@@ -1409,14 +1409,14 @@ impl RustCopilotApp {
         let sources = self.power_sources.clone();
         let res = crate::power::calculate(&loads, &sources, battery, self.power_count);
         egui::Grid::new("power_res").show(ui, |ui| {
-            ui.label("ÐŸÐ¾Ñ‚Ñ€ÐµÐ±Ð»ÐµÐ½Ð¸Ðµ:"); ui.label(format!("{:.1} rW", res.consumption)); ui.end_row();
-            ui.label("Ð“ÐµÐ½ÐµÑ€Ð°Ñ†Ð¸Ñ:"); ui.label(format!("{:.1} rW", res.generation)); ui.end_row();
-            ui.label("Ð˜Ð·Ð»Ð¸ÑˆÐµÐº:"); ui.label(RichText::new(format!("{:.1} rW", res.surplus)).color(if res.surplus >= 0.0 { Color32::from_rgb(120, 255, 120) } else { Color32::from_rgb(255, 120, 120) })); ui.end_row();
-            ui.label("ÐÐ¼ÐºÐ¾ÑÑ‚ÑŒ Ð±Ð°Ñ‚Ð°Ñ€ÐµÐ¹:"); ui.label(format!("{:.0} rWm", res.capacity)); ui.end_row();
-            ui.label("ÐÐ²Ñ‚Ð¾Ð½Ð¾Ð¼Ð½Ð¾ÑÑ‚ÑŒ:"); ui.label(if res.runtime_hours > 0.0 { format!("{:.1} Ñ‡", res.runtime_hours) } else { "â€”".into() }); ui.end_row();
+            ui.label("Потребление:"); ui.label(format!("{:.1} rW", res.consumption)); ui.end_row();
+            ui.label("Генерация:"); ui.label(format!("{:.1} rW", res.generation)); ui.end_row();
+            ui.label("Излишек:"); ui.label(RichText::new(format!("{:.1} rW", res.surplus)).color(if res.surplus >= 0.0 { Color32::from_rgb(120, 255, 120) } else { Color32::from_rgb(255, 120, 120) })); ui.end_row();
+            ui.label("Ёмкость батарей:"); ui.label(format!("{:.0} rWm", res.capacity)); ui.end_row();
+            ui.label("Автономность:"); ui.label(if res.runtime_hours > 0.0 { format!("{:.1} ч", res.runtime_hours) } else { "—".into() }); ui.end_row();
         });
         for w in &res.warnings {
-            ui.label(RichText::new(format!("âš  {w}")).color(Color32::from_rgb(255, 200, 90)));
+            ui.label(RichText::new(format!("⚠ {w}")).color(Color32::from_rgb(255, 200, 90)));
         }
     }
 
@@ -1424,18 +1424,18 @@ impl RustCopilotApp {
 
     fn show_decay(&mut self, ui: &mut egui::Ui) {
         let buildings = crate::knowledge::buildings();
-        ui.heading("â³ ÐšÐ°Ð»ÑŒÐºÑƒÐ»ÑÑ‚Ð¾Ñ€ Ð³Ð½Ð¸ÐµÐ½Ð¸Ñ");
+        ui.heading("⏳ Калькулятор гниения");
         ui.separator();
         Self::card(&self.theme, ui, |ui| {
             egui::Grid::new("decay_sel_grid").show(ui, |ui| {
-                ui.label("ÐŸÐ¾ÑÑ‚Ñ€Ð¾Ð¹ÐºÐ°:");
+                ui.label("Постройка:");
                 egui::ComboBox::from_id_salt("decay_building")
                     .selected_text(buildings[self.decay_sel.min(buildings.len() - 1)].name)
                     .show_index(ui, &mut self.decay_sel, buildings.len(), |i| {
                         buildings[i].name.to_string()
                     });
                 ui.end_row();
-                ui.label("Ð¢ÐµÐºÑƒÑ‰Ð¸Ð¹ HP:");
+                ui.label("Текущий HP:");
                 ui.add(
                     egui::DragValue::new(&mut self.decay_hp)
                         .speed(10.0)
@@ -1445,17 +1445,17 @@ impl RustCopilotApp {
             });
             let b = &buildings[self.decay_sel.min(buildings.len() - 1)];
             ui.add_space(6.0);
-            ui.label(format!("ÐŸÐ¾Ð»Ð½Ñ‹Ð¹ HP: {}", b.hp));
-            ui.label(format!("Ð ÐµÐ¹Ð´-Ñ€Ð°ÑÑ…Ð¾Ð´: {}", b.raid));
+            ui.label(format!("Полный HP: {}", b.hp));
+            ui.label(format!("Рейд-расход: {}", b.raid));
             if b.decay_hours == 0 {
-                ui.label("Ð”Ð°Ð½Ð½Ñ‹Ñ… Ð¾ Ñ€Ð°ÑÐ¿Ð°Ð´Ðµ Ð½ÐµÑ‚.");
+                ui.label("Данных о распаде нет.");
             } else {
                 let hp = if self.decay_hp > b.hp as f64 { b.hp as f64 } else { self.decay_hp };
                 match crate::knowledge::decay_remaining(hp, b.hp as f64, b.decay_hours) {
                     Some(hours) => {
                         ui.add_space(4.0);
                         ui.label(
-                            RichText::new(format!("Ð”Ð¾ Ñ€Ð°Ð·Ñ€ÑƒÑˆÐµÐ½Ð¸Ñ: â‰ˆ {hours:.1} Ñ‡"))
+                            RichText::new(format!("До разрушения: ≈ {hours:.1} ч"))
                                 .strong()
                                 .color(self.theme.accent()),
                         );
@@ -1465,7 +1465,7 @@ impl RustCopilotApp {
                         );
                     }
                     None => {
-                        ui.label("Ð’Ð²ÐµÐ´Ð¸Ñ‚Ðµ Ñ‚ÐµÐºÑƒÑ‰Ð¸Ð¹ HP.");
+                        ui.label("Введите текущий HP.");
                     }
                 }
             }
@@ -1476,10 +1476,10 @@ impl RustCopilotApp {
 
     fn show_recycler(&mut self, ui: &mut egui::Ui) {
         let accent = self.theme.accent();
-        ui.heading("â™» ÐŸÐµÑ€ÐµÑ€Ð°Ð±Ð¾Ñ‚Ñ‡Ð¸Ðº");
+        ui.heading("♻ Переработчик");
         ui.separator();
         Self::card(&self.theme, ui, |ui| {
-            ui.label("Ð§Ñ‚Ð¾ Ð¿Ð¾Ð»ÑƒÑ‡Ð¸Ñ‚ÑÑ Ð½Ð° Ð¿ÐµÑ€ÐµÑ€Ð°Ð±Ð¾Ñ‚Ñ‡Ð¸ÐºÐµ (Ð´Ð°Ð½Ð½Ñ‹Ðµ ÑÑ‚Ð°Ñ€Ð¾Ð¹ Ð²ÐµÑ€ÑÐ¸Ð¸, Ð¼Ð½Ð¾Ð¶Ð¸Ñ‚ÐµÐ»ÑŒ ÑÐµÐ¹Ñ„-Ð·Ð¾Ð½Ñ‹ 0.8).");
+            ui.label("Что получится на переработчике (данные старой версии, множитель сейф-зоны 0.8).");
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 egui::ComboBox::from_id_salt("recycler_item2")
@@ -1491,10 +1491,10 @@ impl RustCopilotApp {
                         |i| crate::recycler::RECYCLER_DB[i].0.to_string(),
                     );
                 ui.add(egui::DragValue::new(&mut self.recycler_count).range(1..=100_000));
-                ui.checkbox(&mut self.recycler_safe, "ÑÐµÐ¹Ñ„-Ð·Ð¾Ð½Ð° (x0.8)");
+                ui.checkbox(&mut self.recycler_safe, "сейф-зона (x0.8)");
                 if ui
                     .add(
-                        egui::Button::new(RichText::new("ÐŸÐ¾ÑÑ‡Ð¸Ñ‚Ð°Ñ‚ÑŒ").color(Color32::WHITE).strong())
+                        egui::Button::new(RichText::new("Посчитать").color(Color32::WHITE).strong())
                             .fill(accent)
                             .corner_radius(6.0),
                     )
@@ -1507,16 +1507,16 @@ impl RustCopilotApp {
             });
             if let Some(res) = &self.recycler_out {
                 ui.add_space(6.0);
-                let mut parts = vec![format!("{} ÑÐºÑ€Ð°Ð¿Ð°", res.scrap)];
+                let mut parts = vec![format!("{} скрапа", res.scrap)];
                 for (name, n) in &res.items {
                     parts.push(format!("{name} x{n}"));
                 }
-                ui.label(RichText::new(format!("â†’ {}", parts.join(", "))).strong());
+                ui.label(RichText::new(format!("→ {}", parts.join(", "))).strong());
             }
         });
         ui.add_space(8.0);
         Self::card(&self.theme, ui, |ui| {
-            ui.strong("Ð‘Ð°Ð·Ð° Ð¿ÐµÑ€ÐµÑ€Ð°Ð±Ð¾Ñ‚Ñ‡Ð¸ÐºÐ° (Ð·Ð° 1 ÑˆÑ‚)");
+            ui.strong("База переработчика (за 1 шт)");
             ui.separator();
             egui::Grid::new("recycler_db_grid").striped(true).show(ui, |ui| {
                 for (item, outputs) in crate::recycler::RECYCLER_DB {
@@ -1538,14 +1538,14 @@ impl RustCopilotApp {
 
     fn show_knowledge(&mut self, ui: &mut egui::Ui) {
         use crate::knowledge::Confidence;
-        ui.heading("Ð‘Ð°Ð·Ð° Ð·Ð½Ð°Ð½Ð¸Ð¹ (Ð¸Ð· ÑÑ‚Ð°Ñ€Ð¾Ð¹ Ð²ÐµÑ€ÑÐ¸Ð¸)");
+        ui.heading("База знаний (из старой версии)");
         ui.separator();
         egui::ScrollArea::vertical().show(ui, |ui| {
-            egui::CollapsingHeader::new("ðŸ”¨ ÐšÑ€Ð°Ñ„Ñ‚").default_open(false).show(ui, |ui| {
+            egui::CollapsingHeader::new("🔨 Крафт").default_open(false).show(ui, |ui| {
                 egui::Grid::new("craft_grid").striped(true).show(ui, |ui| {
-                    ui.strong("ÐŸÑ€ÐµÐ´Ð¼ÐµÑ‚");
-                    ui.strong("Ð ÐµÑ†ÐµÐ¿Ñ‚");
-                    ui.strong("Ð“Ð´Ðµ Ð½Ð°Ð¹Ñ‚Ð¸ / Ð¿Ñ€Ð¸Ð¼ÐµÑ‡Ð°Ð½Ð¸Ðµ");
+                    ui.strong("Предмет");
+                    ui.strong("Рецепт");
+                    ui.strong("Где найти / примечание");
                     ui.end_row();
                     for c in crate::knowledge::crafts() {
                         ui.strong(c.name);
@@ -1556,36 +1556,36 @@ impl RustCopilotApp {
                 });
             });
 
-            egui::CollapsingHeader::new("ðŸ  ÐŸÐ¾ÑÑ‚Ñ€Ð¾Ð¹ÐºÐ¸ (HP / Ñ€ÐµÐ¹Ð´ / Ð³Ð½Ð¸ÐµÐ½Ð¸Ðµ)")
+            egui::CollapsingHeader::new("🏠 Постройки (HP / рейд / гниение)")
                 .default_open(true)
                 .show(ui, |ui| {
                     egui::Grid::new("build_grid").striped(true).show(ui, |ui| {
-                        ui.strong("ÐŸÐ¾ÑÑ‚Ñ€Ð¾Ð¹ÐºÐ°");
+                        ui.strong("Постройка");
                         ui.strong("HP");
-                        ui.strong("Ð ÐµÐ¹Ð´");
-                        ui.strong("Ð Ð°ÑÐ¿Ð°Ð´ Ð¾Ñ‚ Ð¿Ð¾Ð»Ð½Ð¾Ð³Ð¾ HP");
+                        ui.strong("Рейд");
+                        ui.strong("Распад от полного HP");
                         ui.end_row();
                         for b in crate::knowledge::buildings() {
                             ui.label(b.name);
                             ui.label(format!("{}", b.hp));
                             ui.label(b.raid);
                             ui.label(if b.decay_hours == 0 {
-                                "â€”".to_string()
+                                "—".to_string()
                             } else {
-                                format!("{} Ñ‡", b.decay_hours)
+                                format!("{} ч", b.decay_hours)
                             });
                             ui.end_row();
                         }
                     });
                 });
 
-            egui::CollapsingHeader::new("âš™ï¸ ÐšÐ¾Ð¼Ð¿Ð¾Ð½ÐµÐ½Ñ‚Ñ‹").default_open(false).show(ui, |ui| {
-                ui.label("âœ“ â€” Ð´Ð°Ð½Ð½Ñ‹Ðµ ÑÑ‚Ð°Ñ€Ð¾Ð¹ Ð²ÐµÑ€ÑÐ¸Ð¸, â‰ˆ â€” Ð¿Ñ€Ð¸Ð±Ð»Ð¸Ð·Ð¸Ñ‚ÐµÐ»ÑŒÐ½Ð¾, ÑÐ²ÐµÑ€Ð¸Ñ‚ÑŒ Ñ Ð²Ð¸ÐºÐ¸.");
+            egui::CollapsingHeader::new("⚙️ Компоненты").default_open(false).show(ui, |ui| {
+                ui.label("✓ — данные старой версии, ≈ — приблизительно, сверить с вики.");
                 egui::Grid::new("comp_grid").striped(true).show(ui, |ui| {
-                    ui.strong("ÐšÐ¾Ð¼Ð¿Ð¾Ð½ÐµÐ½Ñ‚");
-                    ui.strong("ÐŸÐµÑ€ÐµÑ€Ð°Ð±Ð¾Ñ‚ÐºÐ°");
-                    ui.strong("Ð“Ð´Ðµ Ð½Ð°Ð¹Ñ‚Ð¸");
-                    ui.strong("Ð”Ð»Ñ Ñ‡ÐµÐ³Ð¾");
+                    ui.strong("Компонент");
+                    ui.strong("Переработка");
+                    ui.strong("Где найти");
+                    ui.strong("Для чего");
                     ui.strong("");
                     ui.end_row();
                     for c in crate::knowledge::components() {
@@ -1594,18 +1594,18 @@ impl RustCopilotApp {
                         ui.label(RichText::new(c.where_find).weak());
                         ui.label(RichText::new(c.used_for).weak());
                         ui.label(match c.confidence {
-                            Confidence::Verified => "âœ“",
-                            Confidence::Approximate => "â‰ˆ",
+                            Confidence::Verified => "✓",
+                            Confidence::Approximate => "≈",
                         });
                         ui.end_row();
                     }
                 });
             });
 
-            egui::CollapsingHeader::new("â™»ï¸ ÐŸÐµÑ€ÐµÑ€Ð°Ð±Ð¾Ñ‚Ñ‡Ð¸Ðº")
+            egui::CollapsingHeader::new("♻️ Переработчик")
                 .default_open(false)
                 .show(ui, |ui| {
-                    ui.label("ÐŸÐµÑ€ÐµÐµÑ…Ð°Ð» Ð² Ð¾Ñ‚Ð´ÐµÐ»ÑŒÐ½ÑƒÑŽ Ð²ÐºÐ»Ð°Ð´ÐºÑƒ Â«â™» ÐŸÐµÑ€ÐµÑ€Ð°Ð±Ð¾Ñ‚Ñ‡Ð¸ÐºÂ».");
+                    ui.label("Переехал в отдельную вкладку «♻ Переработчик».");
                 });
         });
     }
@@ -1613,27 +1613,27 @@ impl RustCopilotApp {
     // ---------- enemies ----------
 
     fn show_enemies(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Ð’Ñ€Ð°Ð³Ð¸ Ð¾Ð½Ð»Ð°Ð¹Ð½");
-        ui.label("SteamID64 Ð¸Ð»Ð¸ ÑÑÑ‹Ð»ÐºÐ° BattleMetrics â€” Ð¿Ñ€Ð¾Ð²ÐµÑ€ÐºÐ° Ñ€Ð°Ð· Ð² Ð¼Ð¸Ð½ÑƒÑ‚Ñƒ (Steam XML, fallback BattleMetrics).");
+        ui.heading("Враги онлайн");
+        ui.label("SteamID64 или ссылка BattleMetrics — проверка раз в минуту (Steam XML, fallback BattleMetrics).");
         ui.separator();
         ui.horizontal(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut self.enemy_input)
                     .desired_width(280.0)
-                    .hint_text("SteamID64 Ð¸Ð»Ð¸ https://battlemetrics.com/players/..."),
+                    .hint_text("SteamID64 или https://battlemetrics.com/players/..."),
             );
-            if ui.button("âž• Ð”Ð¾Ð±Ð°Ð²Ð¸Ñ‚ÑŒ").clicked() {
+            if ui.button("➕ Добавить").clicked() {
                 match crate::enemies::parse_player_input(&self.enemy_input) {
                     Some(id) => {
                         if self.enemy_tracked.contains(&id) {
-                            self.log(format!("enemies: {id} ÑƒÐ¶Ðµ Ð¾Ñ‚ÑÐ»ÐµÐ¶Ð¸Ð²Ð°ÐµÑ‚ÑÑ"));
+                            self.log(format!("enemies: {id} уже отслеживается"));
                         } else if let Some(tx) = &self.enemy_tx {
                             self.enemy_tracked.push(id);
                             tx.send(EnemyCmd::Track(id)).ok();
                             self.enemy_input.clear();
                         }
                     }
-                    None => self.log("enemies: Ð½Ðµ ÑƒÐ´Ð°Ð»Ð¾ÑÑŒ Ñ€Ð°Ð·Ð¾Ð±Ñ€Ð°Ñ‚ÑŒ Ð²Ð²Ð¾Ð´"),
+                    None => self.log("enemies: не удалось разобрать ввод"),
                 }
             }
         });
@@ -1645,17 +1645,17 @@ impl RustCopilotApp {
                 ui.horizontal(|ui| {
                     match self.enemy_statuses.iter().find(|s| s.steam_id == *id) {
                         Some(st) => {
-                            let dot = if st.online_state.eq_ignore_ascii_case("online") { "ðŸŸ¢" } else { "ðŸ”´" };
+                            let dot = if st.online_state.eq_ignore_ascii_case("online") { "🟢" } else { "🔴" };
                             ui.label(format!("{dot} {} ({})", st.nickname, st.online_state));
                             if let Some(sv) = &st.server_name {
                                 ui.label(RichText::new(sv).weak());
                             }
                         }
                         None => {
-                            ui.label(format!("â€¦ {id} (Ð·Ð°Ð³Ñ€ÑƒÐ·ÐºÐ°)"));
+                            ui.label(format!("… {id} (загрузка)"));
                         }
                     }
-                    if ui.small_button("âœ–").clicked() {
+                    if ui.small_button("✖").clicked() {
                         del = Some(*id);
                     }
                 });
@@ -1670,7 +1670,7 @@ impl RustCopilotApp {
         });
     }
 
-    /// Ð Ð°Ð·Ð±Ð¸Ñ€Ð°ÐµÑ‚ ÑÐ¾Ð¾Ð±Ñ‰ÐµÐ½Ð¸Ñ Ñ„Ð¾Ð½Ð¾Ð²Ð¾Ð³Ð¾ Ð²Ð¾Ñ‚Ñ‡ÐµÑ€Ð° Ð²Ñ€Ð°Ð³Ð¾Ð².
+    /// Разбирает сообщения фонового вотчера врагов.
     fn pump_enemies(&mut self) {
         let mut msgs = Vec::new();
         if let Some(rx) = &mut self.enemy_rx {
@@ -1690,13 +1690,13 @@ impl RustCopilotApp {
                 EnemyMsg::Event(ev) => {
                     let (title, text) = match &ev {
                         crate::enemies::EnemyEvent::CameOnline { steam_id, nickname } => {
-                            ("Ð²Ñ€Ð°Ð³ Ð² ÑÐµÑ‚Ð¸", format!("Ð’Ñ€Ð°Ð³ {nickname} ({steam_id}) Ð·Ð°ÑˆÑ‘Ð» Ð² ÑÐµÑ‚ÑŒ"))
+                            ("враг в сети", format!("Враг {nickname} ({steam_id}) зашёл в сеть"))
                         }
                         crate::enemies::EnemyEvent::ServerChanged { steam_id, nickname, server } => {
-                            ("Ð²Ñ€Ð°Ð³ ÑÐ¼ÐµÐ½Ð¸Ð» ÑÐµÑ€Ð²ÐµÑ€", format!("Ð’Ñ€Ð°Ð³ {nickname} ({steam_id}) ÑÐ¼ÐµÐ½Ð¸Ð» ÑÐµÑ€Ð²ÐµÑ€: {server}"))
+                            ("враг сменил сервер", format!("Враг {nickname} ({steam_id}) сменил сервер: {server}"))
                         }
                         crate::enemies::EnemyEvent::WentOffline { steam_id, nickname } => {
-                            ("Ð²Ñ€Ð°Ð³ Ð¾Ñ„Ñ„Ð»Ð°Ð¹Ð½", format!("Ð’Ñ€Ð°Ð³ {nickname} ({steam_id}) ÑƒÑˆÑ‘Ð» Ð² Ð¾Ñ„Ñ„Ð»Ð°Ð¹Ð½"))
+                            ("враг оффлайн", format!("Враг {nickname} ({steam_id}) ушёл в оффлайн"))
                         }
                     };
                     self.log(format!("enemies: {title}"));
@@ -1704,7 +1704,7 @@ impl RustCopilotApp {
                         .alert(&format!("RustCopilotPro: {title}"), &text);
                 }
                 EnemyMsg::Failed(id) => {
-                    self.log(format!("enemies: Ð½Ðµ ÑƒÐ´Ð°Ð»Ð¾ÑÑŒ Ð¿Ð¾Ð»ÑƒÑ‡Ð¸Ñ‚ÑŒ Ð´Ð°Ð½Ð½Ñ‹Ðµ Ð´Ð»Ñ {id}"));
+                    self.log(format!("enemies: не удалось получить данные для {id}"));
                 }
             }
         }
@@ -1714,19 +1714,19 @@ impl RustCopilotApp {
 
     fn show_cameras(&mut self, ui: &mut egui::Ui) {
         ui.heading("CCTV camera codes");
-        ui.label("ÐšÐ¾Ð´Ñ‹ Ð·Ð°Ð²Ð¸ÑÑÑ‚ Ð¾Ñ‚ ÑÐµÑ€Ð²ÐµÑ€Ð° Ð¸ Ð²Ð°Ð¹Ð¿Ð° â€” Ð²ÐµÐ´Ð¸Ñ‚Ðµ Ð¸Ñ… Ð·Ð´ÐµÑÑŒ.");
+        ui.label("Коды зависят от сервера и вайпа — ведите их здесь.");
         ui.separator();
-        egui::CollapsingHeader::new("ðŸ“– ÐšÐ¾Ð´Ñ‹ ÐºÐ°Ð¼ÐµÑ€ Ð¸Ð· Ð±Ð°Ð·Ñ‹ (ÑÑ‚Ð°Ñ€Ð°Ñ Ð²ÐµÑ€ÑÐ¸Ñ)")
+        egui::CollapsingHeader::new("📖 Коды камер из базы (старая версия)")
             .default_open(true)
             .show(ui, |ui| {
                 for (monument, codes) in crate::knowledge::cctv_codes() {
-                    ui.label(format!("{monument} â€” {}", codes.join(", ")));
+                    ui.label(format!("{monument} — {}", codes.join(", ")));
                 }
             });
         ui.separator();
         ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.camera_name).desired_width(150.0).hint_text("Ð½Ð°Ð·Ð²Ð°Ð½Ð¸Ðµ"));
-            ui.add(egui::TextEdit::singleline(&mut self.camera_code).desired_width(120.0).hint_text("ÐºÐ¾Ð´"));
+            ui.add(egui::TextEdit::singleline(&mut self.camera_name).desired_width(150.0).hint_text("название"));
+            ui.add(egui::TextEdit::singleline(&mut self.camera_code).desired_width(120.0).hint_text("код"));
             if ui.button("Add").clicked() && !self.camera_name.trim().is_empty() {
                 self.cameras.add(self.camera_name.trim(), self.camera_code.trim());
                 self.camera_name.clear();
@@ -1739,8 +1739,8 @@ impl RustCopilotApp {
             let mut del: Option<String> = None;
             for e in &self.cameras.entries {
                 ui.horizontal(|ui| {
-                    ui.label(format!("ðŸ“¹ {} â€” {}", e.name, e.code));
-                    if ui.small_button("âœ–").clicked() {
+                    ui.label(format!("📹 {} — {}", e.name, e.code));
+                    if ui.small_button("✖").clicked() {
                         del = Some(e.id.clone());
                     }
                 });
@@ -1801,11 +1801,11 @@ impl RustCopilotApp {
     // ---------- settings ----------
 
     fn show_settings(&mut self, ui: &mut egui::Ui) {
-        // ÐŸÑ€ÐµÐ´Ð²Ñ‹Ñ‡Ð¸ÑÐ»ÐµÐ½Ð½Ñ‹Ðµ ÑÑ‚Ð°Ñ‚ÑƒÑÑ‹ Ð¸ Ñ„Ð»Ð°Ð³Ð¸ ÐºÐ½Ð¾Ð¿Ð¾Ðº (Ð·Ð°Ð¼Ñ‹ÐºÐ°Ð½Ð¸Ñ ÐºÐ°Ñ€Ñ‚Ð¾Ñ‡ÐµÐº Ð½Ðµ Ð¼Ð¾Ð³ÑƒÑ‚ Ð·Ð²Ð°Ñ‚ÑŒ Ð¼ÐµÑ‚Ð¾Ð´Ñ‹ self).
+        // Предвычисленные статусы и флаги кнопок (замыкания карточек не могут звать методы self).
         let bot_status: (String, Color32) = match (&self.bot_handle, self.bot_handle.as_ref().map(|b| b.is_running())) {
-            (Some(h), Some(true)) => (format!("ðŸ¤– Ð‘Ð¾Ñ‚ Ñ€Ð°Ð±Ð¾Ñ‚Ð°ÐµÑ‚, ÐºÐ¾Ð¼Ð°Ð½Ð´ Ð¿Ñ€Ð¸Ð½ÑÑ‚Ð¾: {}", h.commands_received()), Color32::from_rgb(120, 255, 120)),
-            (Some(_), _) => ("ðŸ¤– Ð‘Ð¾Ñ‚ Ð¾ÑÑ‚Ð°Ð½Ð¾Ð²Ð»ÐµÐ½".to_string(), Color32::from_rgb(255, 120, 120)),
-            (None, _) => ("ðŸ¤– Ð‘Ð¾Ñ‚ Ð²Ñ‹ÐºÐ»ÑŽÑ‡ÐµÐ½ (ÑƒÐºÐ°Ð¶Ð¸Ñ‚Ðµ Ñ‚Ð¾ÐºÐµÐ½ Ð½Ð¸Ð¶Ðµ)".to_string(), Color32::GRAY),
+            (Some(h), Some(true)) => (format!("🤖 Бот работает, команд принято: {}", h.commands_received()), Color32::from_rgb(120, 255, 120)),
+            (Some(_), _) => ("🤖 Бот остановлен".to_string(), Color32::from_rgb(255, 120, 120)),
+            (None, _) => ("🤖 Бот выключен (укажите токен ниже)".to_string(), Color32::GRAY),
         };
         let mut save_clicked = false;
         let mut test_alert = false;
@@ -1814,21 +1814,21 @@ impl RustCopilotApp {
         egui::ScrollArea::vertical().show(ui, |ui| {
             ui.add_space(2.0);
             ui.horizontal(|ui| {
-                // ---------- Ð»ÐµÐ²Ð°Ñ ÐºÐ¾Ð»Ð¾Ð½ÐºÐ° ----------
+                // ---------- левая колонка ----------
                 ui.vertical(|ui| {
                     Self::card(&self.theme, ui, |ui| {
                         ui.set_min_width(430.0);
-                        ui.label(RichText::new("ðŸ–¥ ÐŸÐ°Ñ€Ð°Ð¼ÐµÑ‚Ñ€Ñ‹ ÑÐµÑ€Ð²ÐµÑ€Ð°").strong().size(15.0));
+                        ui.label(RichText::new("🖥 Параметры сервера").strong().size(15.0));
                         ui.add_space(8.0);
 
                         for (i, s) in self.cfg.servers.iter_mut().enumerate() {
                             egui::CollapsingHeader::new(
-                                RichText::new(format!("{} {}", if s.enabled { "ðŸŸ¢" } else { "âšª" }, s.name)).strong(),
+                                RichText::new(format!("{} {}", if s.enabled { "🟢" } else { "⚪" }, s.name)).strong(),
                             )
                             .id_salt(format!("srv_{i}"))
                             .show(ui, |ui| {
                                 ui.vertical(|ui| {
-                                    ui.label(RichText::new("ÐÐ°Ð·Ð²Ð°Ð½Ð¸Ðµ").weak());
+                                    ui.label(RichText::new("Название").weak());
                                     ui.add(egui::TextEdit::singleline(&mut s.name).desired_width(340.0));
                                 });
                                 ui.vertical(|ui| {
@@ -1836,7 +1836,7 @@ impl RustCopilotApp {
                                     ui.add(egui::TextEdit::singleline(&mut s.server_id).desired_width(340.0));
                                 });
                                 ui.vertical(|ui| {
-                                    ui.label(RichText::new("Player Token (Ð¸Ð· Rust+)").weak());
+                                    ui.label(RichText::new("Player Token (из Rust+)").weak());
                                     let mut tok = s.player_token.to_string();
                                     ui.add(egui::TextEdit::singleline(&mut tok).desired_width(340.0));
                                     if let Ok(v) = tok.trim().parse() {
@@ -1844,7 +1844,7 @@ impl RustCopilotApp {
                                     }
                                 });
                                 ui.vertical(|ui| {
-                                    ui.label(RichText::new("Ð’Ð°Ñˆ SteamID64").weak());
+                                    ui.label(RichText::new("Ваш SteamID64").weak());
                                     let mut sid = s.steam_id.to_string();
                                     ui.add(egui::TextEdit::singleline(&mut sid).desired_width(340.0));
                                     if let Ok(v) = sid.trim().parse() {
@@ -1853,13 +1853,13 @@ impl RustCopilotApp {
                                 });
                                 ui.horizontal(|ui| {
                                     ui.vertical(|ui| {
-                                        ui.label(RichText::new("ÐŸÑ€ÑÐ¼Ð¾Ð¹ IP (Ð½ÐµÐ¾Ð±ÑÐ·Ð°Ñ‚ÐµÐ»ÑŒÐ½Ð¾)").weak());
+                                        ui.label(RichText::new("Прямой IP (необязательно)").weak());
                                         let mut ip = s.ip.clone().unwrap_or_default();
-                                        ui.add(egui::TextEdit::singleline(&mut ip).desired_width(180.0).hint_text("Ð¿ÑƒÑÑ‚Ð¾ = relay"));
+                                        ui.add(egui::TextEdit::singleline(&mut ip).desired_width(180.0).hint_text("пусто = relay"));
                                         s.ip = if ip.trim().is_empty() { None } else { Some(ip.trim().to_string()) };
                                     });
                                     ui.vertical(|ui| {
-                                        ui.label(RichText::new("ÐŸÐ¾Ñ€Ñ‚ Ð¿Ñ€Ð¸Ð»Ð¾Ð¶ÐµÐ½Ð¸Ñ (app.port)").weak());
+                                        ui.label(RichText::new("Порт приложения (app.port)").weak());
                                         let mut port = s.port.unwrap_or(28082).to_string();
                                         ui.add(egui::TextEdit::singleline(&mut port).desired_width(120.0));
                                         if let Ok(v) = port.trim().parse() {
@@ -1867,23 +1867,23 @@ impl RustCopilotApp {
                                         }
                                     });
                                 });
-                                ui.checkbox(&mut s.enabled, "Ð²ÐºÐ»ÑŽÑ‡Ñ‘Ð½");
-                                ui.checkbox(&mut s.demo, "ðŸŽ® demo (Ð±ÐµÐ· ÑÐµÑ‚Ð¸, ÑÐ¸Ð½Ñ‚ÐµÑ‚Ð¸Ñ‡ÐµÑÐºÐ¸Ðµ Ð´Ð°Ð½Ð½Ñ‹Ðµ)");
+                                ui.checkbox(&mut s.enabled, "включён");
+                                ui.checkbox(&mut s.demo, "🎮 demo (без сети, синтетические данные)");
                             });
                         }
                         ui.add_space(4.0);
                         ui.horizontal(|ui| {
-                            if ui.button("+ Ð”Ð¾Ð±Ð°Ð²Ð¸Ñ‚ÑŒ ÑÐµÑ€Ð²ÐµÑ€").clicked() {
+                            if ui.button("+ Добавить сервер").clicked() {
                                 self.cfg.servers.push(ServerProfile {
                                     id: uuid::Uuid::new_v4().to_string(),
-                                    name: format!("Ð¡ÐµÑ€Ð²ÐµÑ€ {}", self.cfg.servers.len() + 1),
+                                    name: format!("Сервер {}", self.cfg.servers.len() + 1),
                                     ..Default::default()
                                 });
                             }
-                            if ui.button("ðŸŽ® Ð”ÐµÐ¼Ð¾-ÑÐµÑ€Ð²ÐµÑ€").clicked() {
+                            if ui.button("🎮 Демо-сервер").clicked() {
                                 self.cfg.servers.push(ServerProfile {
                                     id: uuid::Uuid::new_v4().to_string(),
-                                    name: format!("Ð”ÐµÐ¼Ð¾ {}", self.cfg.servers.len() + 1),
+                                    name: format!("Демо {}", self.cfg.servers.len() + 1),
                                     demo: true,
                                     ..Default::default()
                                 });
@@ -1905,7 +1905,7 @@ impl RustCopilotApp {
                         ui.add_space(8.0);
                         if ui
                             .add(
-                                egui::Button::new(RichText::new("ÐŸÐ¾Ð´ÐºÐ»ÑŽÑ‡Ð¸Ñ‚ÑŒÑÑ Ð¸ ÑÐ¾Ñ…Ñ€Ð°Ð½Ð¸Ñ‚ÑŒ").color(Color32::WHITE).strong())
+                                egui::Button::new(RichText::new("Подключиться и сохранить").color(Color32::WHITE).strong())
                                     .fill(self.theme.accent())
                                     .corner_radius(6.0),
                             )
@@ -1916,11 +1916,11 @@ impl RustCopilotApp {
                     });
                 });
 
-                // ---------- Ð¿Ñ€Ð°Ð²Ð°Ñ ÐºÐ¾Ð»Ð¾Ð½ÐºÐ° ----------
+                // ---------- правая колонка ----------
                 ui.vertical(|ui| {
                     Self::card(&self.theme, ui, |ui| {
                         ui.set_min_width(430.0);
-                        ui.label(RichText::new("ðŸ”” Ð£Ð²ÐµÐ´Ð¾Ð¼Ð»ÐµÐ½Ð¸Ñ Ð² Discord Ð¸ Ð¡Ð¸Ð³Ð½Ð°Ð»Ð¸Ð·Ð°Ñ†Ð¸Ð¸").strong().size(15.0));
+                        ui.label(RichText::new("🔔 Уведомления в Discord и Сигнализации").strong().size(15.0));
                         ui.add_space(8.0);
                         let n = &mut self.cfg.notifications;
                         ui.vertical(|ui| {
@@ -1928,22 +1928,22 @@ impl RustCopilotApp {
                             ui.add(egui::TextEdit::singleline(&mut n.discord_webhook).desired_width(340.0).hint_text("https://discord.com..."));
                         });
                         ui.add_space(6.0);
-                        ui.checkbox(&mut n.popup_enabled, "Ð’ÑÐ¿Ð»Ñ‹Ð²Ð°ÑŽÑ‰Ð¸Ðµ Ð¾ÐºÐ½Ð° Ð² Ð¿Ñ€Ð¸Ð»Ð¾Ð¶ÐµÐ½Ð¸Ð¸");
-                        ui.checkbox(&mut n.sound_enabled, "Ð—Ð²ÑƒÐº");
-                        ui.checkbox(&mut n.on_raid, "ÐÐ»ÐµÑ€Ñ‚ Ð¿Ñ€Ð¸ Ð²Ð·Ñ€Ñ‹Ð²Ð°Ñ… (Ñ€ÐµÐ¹Ð´Ñ‹)");
-                        ui.checkbox(&mut n.on_alarm, "ÐÐ»ÐµÑ€Ñ‚ Ð¾Ñ‚ ÑƒÐ¼Ð½Ñ‹Ñ… ÑÐ¸Ð³Ð½Ð°Ð»Ð¸Ð·Ð°Ñ†Ð¸Ð¹");
-                        ui.checkbox(&mut n.on_tracker, "ÐÐ»ÐµÑ€Ñ‚ Ð¾Ð± Ð¸Ð·Ð¼ÐµÐ½ÐµÐ½Ð¸ÑÑ… Ñ‚Ñ€ÐµÐºÐµÑ€Ð°");
+                        ui.checkbox(&mut n.popup_enabled, "Всплывающие окна в приложении");
+                        ui.checkbox(&mut n.sound_enabled, "Звук");
+                        ui.checkbox(&mut n.on_raid, "Алерт при взрывах (рейды)");
+                        ui.checkbox(&mut n.on_alarm, "Алерт от умных сигнализаций");
+                        ui.checkbox(&mut n.on_tracker, "Алерт об изменениях трекера");
                         ui.add_space(8.0);
                         ui.horizontal(|ui| {
-                            if ui.button("ÐŸÑ€Ð¾Ð²ÐµÑ€Ð¸Ñ‚ÑŒ Discord").clicked() {
+                            if ui.button("Проверить Discord").clicked() {
                                 test_discord = true;
                             }
-                            if ui.button("Ð¢ÐµÑÑ‚ Ð°Ð»ÐµÑ€Ñ‚Ð°").clicked() {
+                            if ui.button("Тест алерта").clicked() {
                                 test_alert = true;
                             }
                         });
                         ui.add_space(8.0);
-                        // Ð˜Ð½Ñ„Ð¾Ñ€Ð¼Ð°Ñ†Ð¸Ð¾Ð½Ð½Ñ‹Ð¹ Ð±Ð¾ÐºÑ Ñ Ð¾Ñ€Ð°Ð½Ð¶ÐµÐ²Ð¾Ð¹ Ð¿Ð¾Ð»Ð¾ÑÐ¾Ð¹ ÑÐ»ÐµÐ²Ð° (ÐºÐ°Ðº Ð² ÑÑ‚Ð°Ñ€Ð¾Ð¹ Ð²ÐµÑ€ÑÐ¸Ð¸)
+                        // Информационный бокс с оранжевой полосой слева (как в старой версии)
                         let accent = self.theme.accent();
                         let resp = egui::Frame::new()
                             .fill(self.theme.side())
@@ -1951,7 +1951,7 @@ impl RustCopilotApp {
                             .inner_margin(8.0)
                             .show(ui, |ui| {
                                 ui.set_min_width(ui.available_width() - 8.0);
-                                ui.label(RichText::new("Ð£Ð²ÐµÐ´Ð¾Ð¼Ð»ÐµÐ½Ð¸Ñ Ð¾ Ñ€ÐµÐ¹Ð´Ðµ Ð¸ Ð·Ð°Ñ…Ð¾Ð´Ðµ Ð²Ñ€Ð°Ð³Ð¾Ð² Ð¿Ñ€Ð¸Ð´ÑƒÑ‚ Ð² Ð²Ð°Ñˆ ÐºÐ°Ð½Ð°Ð» Discord.").size(12.5));
+                                ui.label(RichText::new("Уведомления о рейде и заходе врагов придут в ваш канал Discord.").size(12.5));
                             });
                         ui.painter().rect_filled(
                             Rect::from_min_size(resp.response.rect.left_top(), egui::vec2(3.0, resp.response.rect.height())),
@@ -1963,7 +1963,7 @@ impl RustCopilotApp {
                     ui.add_space(8.0);
                     Self::card(&self.theme, ui, |ui| {
                         ui.set_min_width(430.0);
-                        ui.label(RichText::new("ðŸ¤– ÐÑÑÐ¸ÑÑ‚ÐµÐ½Ñ‚ (OpenAI-ÑÐ¾Ð²Ð¼ÐµÑÑ‚Ð¸Ð¼Ñ‹Ð¹ API)").strong().size(15.0));
+                        ui.label(RichText::new("🤖 Ассистент (OpenAI-совместимый API)").strong().size(15.0));
                         ui.add_space(8.0);
                         let a = &mut self.cfg.ai;
                         ui.vertical(|ui| {
@@ -1971,11 +1971,11 @@ impl RustCopilotApp {
                             ui.add(egui::TextEdit::singleline(&mut a.base_url).desired_width(340.0));
                         });
                         ui.vertical(|ui| {
-                            ui.label(RichText::new("ÐœÐ¾Ð´ÐµÐ»ÑŒ").weak());
+                            ui.label(RichText::new("Модель").weak());
                             ui.add(egui::TextEdit::singleline(&mut a.model).desired_width(340.0));
                         });
                         ui.vertical(|ui| {
-                            ui.label(RichText::new("API key (Ð½ÐµÐ¾Ð±ÑÐ·Ð°Ñ‚ÐµÐ»ÑŒÐ½Ð¾)").weak());
+                            ui.label(RichText::new("API key (необязательно)").weak());
                             ui.add(egui::TextEdit::singleline(&mut a.api_key).desired_width(340.0).password(true));
                         });
                     });
@@ -1983,10 +1983,10 @@ impl RustCopilotApp {
                     ui.add_space(8.0);
                     Self::card(&self.theme, ui, |ui| {
                         ui.set_min_width(430.0);
-                        ui.label(RichText::new("ðŸŽ¨ Ð˜Ð½Ñ‚ÐµÑ€Ñ„ÐµÐ¹Ñ").strong().size(15.0));
+                        ui.label(RichText::new("🎨 Интерфейс").strong().size(15.0));
                         ui.add_space(8.0);
                         ui.horizontal(|ui| {
-                            ui.label("Ð¢ÐµÐ¼Ð°:");
+                            ui.label("Тема:");
                             egui::ComboBox::from_id_salt("theme_sel")
                                 .selected_text(&self.cfg.ui.theme)
                                 .show_ui(ui, |ui| {
@@ -1995,14 +1995,14 @@ impl RustCopilotApp {
                                     }
                                 });
                         });
-                        ui.add(egui::Slider::new(&mut self.cfg.ui.font_scale, 0.8..=1.6).text("ÐœÐ°ÑÑˆÑ‚Ð°Ð± ÑˆÑ€Ð¸Ñ„Ñ‚Ð°"));
+                        ui.add(egui::Slider::new(&mut self.cfg.ui.font_scale, 0.8..=1.6).text("Масштаб шрифта"));
                     });
                 });
             });
         });
 
         if test_alert {
-            self.alerts.alert("RustCopilotPro", "Ð¢ÐµÑÑ‚Ð¾Ð²Ð¾Ðµ ÑƒÐ²ÐµÐ´Ð¾Ð¼Ð»ÐµÐ½Ð¸Ðµ");
+            self.alerts.alert("RustCopilotPro", "Тестовое уведомление");
         }
         if test_discord {
             self.send_discord_summary();
@@ -2023,15 +2023,14 @@ impl RustCopilotApp {
             let profiles = self.cfg.servers.clone();
             self.manager.restart(&profiles);
             self.start_bot();
-            self.log("Ð½Ð°ÑÑ‚Ñ€Ð¾Ð¹ÐºÐ¸ ÑÐ¾Ñ…Ñ€Ð°Ð½ÐµÐ½Ñ‹, Ð¿Ð¾Ð´ÐºÐ»ÑŽÑ‡ÐµÐ½Ð¸Ñ Ð¿ÐµÑ€ÐµÐ·Ð°Ð¿ÑƒÑ‰ÐµÐ½Ñ‹");
+            self.log("настройки сохранены, подключения перезапущены");
         }
     }
-
     /// Server summary embed to the configured Discord webhook (old PRO feature).
     fn send_discord_summary(&mut self) {
         let webhook = self.cfg.notifications.discord_webhook.trim().to_string();
         if webhook.is_empty() {
-            self.log("discord: webhook Ð½Ðµ Ð·Ð°Ð´Ð°Ð½");
+            self.log("discord: webhook не задан");
             return;
         }
         let mut descr = String::new();
@@ -2045,7 +2044,7 @@ impl RustCopilotApp {
             let time = st
                 .time
                 .as_ref()
-                .map(|t| format!("{:.1}Ñ‡", t.time))
+                .map(|t| format!("{:.1}ч", t.time))
                 .unwrap_or_else(|| "?".into());
             let mates: Vec<String> = st
                 .team
@@ -2059,20 +2058,20 @@ impl RustCopilotApp {
                 })
                 .unwrap_or_default();
             descr.push_str(&format!(
-                "**Ð¡ÐµÑ€Ð²ÐµÑ€:** {}\n**ÐžÐ½Ð»Ð°Ð¹Ð½:** {} (Ð¾Ñ‡ÐµÑ€ÐµÐ´ÑŒ: {})\n**Ð˜Ð³Ñ€Ð¾Ð²Ð¾Ðµ Ð²Ñ€ÐµÐ¼Ñ:** {}\n**Ð¢Ð¸Ð¼Ð¼ÐµÐ¹Ñ‚Ñ‹ Ð² ÑÐµÑ‚Ð¸:** {}\n\n",
+                "**Сервер:** {}\n**Онлайн:** {} (очередь: {})\n**Игровое время:** {}\n**Тиммейты в сети:** {}\n\n",
                 h.name(),
                 online,
                 queue,
                 time,
-                if mates.is_empty() { "Ð½Ð¸ÐºÐ¾Ð³Ð¾".to_string() } else { mates.join(", ") }
+                if mates.is_empty() { "никого".to_string() } else { mates.join(", ") }
             ));
         }
         let embed = crate::alerts::discord::DiscordEmbed {
-            title: "ðŸª„ Ð¡Ð²Ð¾Ð´ÐºÐ° Ð¿Ð¾ ÑÐµÑ€Ð²ÐµÑ€Ñƒ Rust".into(),
+            title: "🪄 Сводка по серверу Rust".into(),
             description: descr,
             color: crate::alerts::discord::COLOR_INFO,
         };
-        self.log("discord: ÑÐ²Ð¾Ð´ÐºÐ° Ð¾Ñ‚Ð¿Ñ€Ð°Ð²Ð»ÑÐµÑ‚ÑÑ");
+        self.log("discord: сводка отправляется");
         self.runtime.spawn(async move {
             if let Err(e) = crate::alerts::discord::send_embed(&webhook, &embed).await {
                 tracing::warn!("discord summary failed: {e}");
