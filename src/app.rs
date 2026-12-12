@@ -745,15 +745,66 @@ impl RustCopilotApp {
 
     // ---------- theme helpers ----------
 
-    /// Тёмная карточка со скруглением — базовый элемент внешнего вида PRO.
+    /// Карточка как в старом PRO: #1e222b, обводка #2a2f3d, радиус 10, отступ 18.
     fn card<R>(theme: &Theme, ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
         egui::Frame::new()
             .fill(theme.card())
-            .corner_radius(8.0)
-            .inner_margin(12.0)
+            .corner_radius(10.0)
+            .inner_margin(18.0)
             .stroke(egui::Stroke::new(1.0, theme.card_stroke()))
             .show(ui, |ui| add(ui))
             .inner
+    }
+
+    /// Тёмный результат-бокс с оранжевой полосой слева (класс `.result-box`).
+    fn result_box(theme: &Theme, ui: &mut egui::Ui, content: impl Into<String>) {
+        let accent = theme.accent();
+        let bg = match theme.name.as_str() {
+            "Light" => Color32::from_rgb(245, 243, 238),
+            _ => Color32::from_rgb(15, 17, 21), // #0f1115
+        };
+        let resp = egui::Frame::new()
+            .fill(bg)
+            .corner_radius(6.0)
+            .inner_margin(14.0)
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width() - 4.0);
+                ui.label(
+                    RichText::new(content.into())
+                        .font(egui::FontId::monospace(13.0)),
+                );
+            });
+        let r = resp.response.rect;
+        ui.painter()
+            .rect_filled(Rect::from_min_size(r.left_top(), egui::vec2(3.0, r.height())), 1.0, accent);
+    }
+
+    /// Тёмная строка-элемент списка (класс `.device-item` / `.cctv-item`).
+    fn dark_item(theme: &Theme, ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+        let bg = match theme.name.as_str() {
+            "Light" => Color32::from_rgb(245, 243, 238),
+            _ => Color32::from_rgb(15, 17, 21), // #0f1115
+        };
+        egui::Frame::new()
+            .fill(bg)
+            .corner_radius(6.0)
+            .inner_margin(egui::Margin::symmetric(10, 8))
+            .stroke(egui::Stroke::new(1.0, theme.card_stroke()))
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width() - 4.0);
+                add(ui);
+            });
+        ui.add_space(6.0);
+    }
+
+    /// Второстепенная кнопка (класс `.secondary`): панельный фон, обводка.
+    fn secondary_button(&self, ui: &mut egui::Ui, text: &str) -> egui::Response {
+        ui.add(
+            egui::Button::new(RichText::new(text).color(Color32::WHITE))
+                .fill(self.theme.side())
+                .stroke(egui::Stroke::new(1.0, self.theme.card_stroke()))
+                .corner_radius(6.0),
+        )
     }
 
     /// Акцентная (оранжевая) кнопка как в старой версии.
@@ -769,12 +820,16 @@ impl RustCopilotApp {
     fn sidebar(&mut self, ui: &mut egui::Ui) {
         egui::Panel::left("sidebar")
             .resizable(false)
-            .frame(egui::Frame::new().fill(self.theme.side()).inner_margin(egui::Margin::same(8)))
+            .frame(
+                egui::Frame::new()
+                    .fill(self.theme.side())
+                    .inner_margin(egui::Margin { left: 12, right: 12, top: 18, bottom: 18 })
+                    .stroke(egui::Stroke::new(1.0, self.theme.card_stroke())),
+            )
             .show(ui, |ui| {
-                ui.add_space(4.0);
-                ui.set_min_width(210.0);
-                ui.label(RichText::new("🦀 RustCopilotPro").strong().size(17.0));
-                ui.add_space(8.0);
+                ui.set_width(221.0); // 221 + 2*12 = 245 как в старом PRO
+                ui.label(RichText::new("🦀 RustCopilotPro").strong().size(20.0).color(Color32::WHITE));
+                ui.add_space(20.0);
 
                 // Выбор сервера + игровое время + ошибки связи
                 if self.manager.servers.is_empty() {
@@ -823,33 +878,55 @@ impl RustCopilotApp {
 
                 for (i, (icon, label)) in NAV.iter().enumerate() {
                     let selected = self.tab == i;
-                    let text = RichText::new(format!("{icon}  {label}")).color(if selected {
-                        Color32::WHITE
-                    } else {
-                        ui.visuals().text_color()
-                    });
+                    let text = RichText::new(format!("{icon}  {label}"))
+                        .size(13.5)
+                        .color(if selected { Color32::WHITE } else { self.theme.muted() });
                     let btn = egui::Button::new(text)
                         .fill(if selected { self.theme.accent() } else { Color32::TRANSPARENT })
-                        .corner_radius(6.0)
-                        .min_size(egui::vec2(ui.available_width(), 26.0));
+                        .corner_radius(8.0)
+                        .min_size(egui::vec2(ui.available_width(), 30.0));
                     if ui.add(btn).clicked() {
                         self.tab = i;
                     }
+                    ui.add_space(4.0);
                 }
 
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
-                    ui.add_space(6.0);
+                    ui.add_space(8.0);
+                    // Статус-бокс как в старом PRO: карточка с точкой соединения.
                     let connected = self.with_state(|s| s.connected).unwrap_or(false);
                     let dot = if connected {
-                        Color32::from_rgb(80, 220, 100)
+                        Color32::from_rgb(46, 204, 113) // #2ecc71
                     } else {
-                        Color32::from_rgb(220, 80, 80)
+                        Color32::from_rgb(231, 76, 60) // #e74c3c
                     };
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new("●").color(dot));
-                        ui.label(if connected { "Подключено к Rust+" } else { "Отключено от Rust+" });
-                    });
-                    if ui.button("⛶ Сменить режим окна").clicked() {
+                    egui::Frame::new()
+                        .fill(self.theme.card())
+                        .corner_radius(8.0)
+                        .inner_margin(12.0)
+                        .stroke(egui::Stroke::new(1.0, self.theme.card_stroke()))
+                        .show(ui, |ui| {
+                            ui.set_min_width(ui.available_width() - 4.0);
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("●").color(dot).size(12.0));
+                                ui.label(
+                                    RichText::new(if connected { "Подключено к Rust+" } else { "Отключено от Rust+" })
+                                        .size(12.0),
+                                );
+                            });
+                        });
+                    ui.add_space(8.0);
+                    // Кнопка смены режима окна (secondary с обводкой).
+                    if ui
+                        .add(
+                            egui::Button::new(RichText::new("🔄 Сменить режим окна").color(Color32::WHITE).size(12.5))
+                                .fill(Color32::TRANSPARENT)
+                                .stroke(egui::Stroke::new(1.0, self.theme.card_stroke()))
+                                .corner_radius(8.0)
+                                .min_size(egui::vec2(ui.available_width(), 30.0)),
+                        )
+                        .clicked()
+                    {
                         let fs = ui.input(|i| i.viewport().fullscreen.unwrap_or(false));
                         ui.ctx().send_viewport_cmd(egui::ViewportCommand::Fullscreen(!fs));
                     }
@@ -1117,29 +1194,47 @@ impl RustCopilotApp {
     // ---------- chat ----------
 
     fn show_chat(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Team chat");
+        ui.heading("💬 Командный чат");
         ui.separator();
         let Some(state) = self.state() else { return };
         let guard = state.read().unwrap();
-        egui::ScrollArea::vertical()
-            .stick_to_bottom(true)
-            .max_height(ui.available_height() - 60.0)
+        // Чат-бокс на самом тёмном фоне, как в старом PRO.
+        let chat_bg = match self.theme.name.as_str() {
+            "Light" => Color32::from_rgb(245, 243, 238),
+            _ => Color32::from_rgb(15, 17, 21), // #0f1115
+        };
+        egui::Frame::new()
+            .fill(chat_bg)
+            .corner_radius(6.0)
+            .inner_margin(12.0)
+            .stroke(egui::Stroke::new(1.0, self.theme.card_stroke()))
             .show(ui, |ui| {
-                for m in &guard.chat {
-                    let time = chrono::DateTime::from_timestamp(m.time as i64, 0)
-                        .map(|d| d.with_timezone(&chrono::Local).format("%H:%M").to_string())
-                        .unwrap_or_default();
-                    ui.label(RichText::new(format!("[{time}] {}", m.name)).strong().color(Color32::from_rgb(255, 190, 120)));
-                    ui.label(&m.message);
-                    ui.add_space(2.0);
-                }
+                egui::ScrollArea::vertical()
+                    .stick_to_bottom(true)
+                    .max_height(ui.available_height() - 100.0)
+                    .show(ui, |ui| {
+                        for m in &guard.chat {
+                            let time = chrono::DateTime::from_timestamp(m.time as i64, 0)
+                                .map(|d| d.with_timezone(&chrono::Local).format("%H:%M").to_string())
+                                .unwrap_or_default();
+                            ui.label(RichText::new(format!("[{time}] {}", m.name)).strong().color(Color32::from_rgb(255, 190, 120)));
+                            ui.label(&m.message);
+                            ui.add_space(2.0);
+                        }
+                    });
             });
-        ui.separator();
+        ui.add_space(8.0);
         let mut send_clicked = false;
         egui::Grid::new("chat_input").show(ui, |ui| {
-            let width = ui.available_width() - 80.0;
-            ui.add_sized([width, 22.0], egui::TextEdit::singleline(&mut self.chat_draft));
-            send_clicked = ui.button("Send").clicked();
+            let width = ui.available_width() - 110.0;
+            ui.add_sized([width, 26.0], egui::TextEdit::singleline(&mut self.chat_draft).hint_text("Сообщение команде…"));
+            send_clicked = ui
+                .add(
+                    egui::Button::new(RichText::new("Отправить").color(Color32::WHITE).strong())
+                        .fill(self.theme.accent())
+                        .corner_radius(6.0),
+                )
+                .clicked();
             ui.end_row();
         });
         if send_clicked {
@@ -1156,7 +1251,7 @@ impl RustCopilotApp {
     // ---------- devices ----------
 
     fn show_devices(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Smart devices (electricity)");
+        ui.heading("⚡ Умная электрика");
         ui.separator();
         let Some(state) = self.state() else { return };
         let mut guard = state.write().unwrap();
@@ -1198,35 +1293,36 @@ impl RustCopilotApp {
         let mut cmds: Vec<(u32, bool)> = Vec::new();
         egui::ScrollArea::vertical().show(ui, |ui| {
             for e in &mut guard.entities {
-                ui.horizontal(|ui| {
-                    ui.label(format!("#{}", e.entity_id));
-                    if let Some(mut v) = e.value {
-                        if ui.checkbox(&mut v, "on").changed() {
-                            cmds.push((e.entity_id, v));
+                Self::dark_item(&self.theme, ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(format!("#{}", e.entity_id));
+                        if let Some(mut v) = e.value {
+                            if ui.checkbox(&mut v, "on").changed() {
+                                cmds.push((e.entity_id, v));
+                            }
                         }
-                    }
-                    if let Some(exp) = e.has_protection {
-                        ui.label(if exp { "🛡 protected" } else { "⚠ no protection" });
-                    }
-                    if let Some(t) = e.protection_expiry {
-                        let until = chrono::DateTime::from_timestamp(t as i64, 0)
-                            .map(|d| d.with_timezone(&chrono::Local).format("%m-%d %H:%M").to_string())
-                            .unwrap_or_default();
-                        ui.label(format!("cabinet until {until}"));
-                    }
-                    if ui.small_button("✖").clicked() {
-                        to_remove = Some(e.entity_id);
-                    }
-                });
-                if !e.items.is_empty() {
-                    ui.indent(e.entity_id, |ui| {
-                        for (item_id, qty) in &e.items {
-                            let name = items::item_name(*item_id).unwrap_or("item");
-                            ui.label(format!("{name} (#{item_id}): ×{qty}"));
+                        if let Some(exp) = e.has_protection {
+                            ui.label(if exp { "🛡 protected" } else { "⚠ no protection" });
+                        }
+                        if let Some(t) = e.protection_expiry {
+                            let until = chrono::DateTime::from_timestamp(t as i64, 0)
+                                .map(|d| d.with_timezone(&chrono::Local).format("%m-%d %H:%M").to_string())
+                                .unwrap_or_default();
+                            ui.label(format!("cabinet until {until}"));
+                        }
+                        if ui.small_button("✖").clicked() {
+                            to_remove = Some(e.entity_id);
                         }
                     });
-                }
-                ui.separator();
+                    if !e.items.is_empty() {
+                        ui.indent(e.entity_id, |ui| {
+                            for (item_id, qty) in &e.items {
+                                let name = items::item_name(*item_id).unwrap_or("item");
+                                ui.label(format!("{name} (#{item_id}): ×{qty}"));
+                            }
+                        });
+                    }
+                });
             }
         });
         if let Some(id) = to_remove {
@@ -1296,8 +1392,8 @@ impl RustCopilotApp {
     // ---------- genetics ----------
 
     fn show_genetics(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Genetics calculator");
-        ui.label("Genes: Y (yield), G (growth), H (hardiness), X (empty), W (water). Six per plant.");
+        ui.heading("🧬 Скрещивание генов");
+        ui.label("Гены: Y (урожай), G (рост), H ( стойкость), X (пусто), W (вода). По шесть на растение.");
         ui.separator();
 
         let parse = |s: &mut String| -> Option<String> { Some(s.to_uppercase()) };
@@ -1342,7 +1438,7 @@ impl RustCopilotApp {
         });
         ui.add_space(8.0);
         if !self.gene_result.is_empty() {
-            ui.label(RichText::new(&self.gene_result).monospace().size(16.0));
+            Self::result_box(&self.theme, ui, self.gene_result.clone());
         }
     }
 
@@ -1467,11 +1563,7 @@ impl RustCopilotApp {
                 match crate::knowledge::decay_remaining(hp, b.hp as f64, b.decay_hours) {
                     Some(hours) => {
                         ui.add_space(4.0);
-                        ui.label(
-                            RichText::new(format!("До разрушения: ≈ {hours:.1} ч"))
-                                .strong()
-                                .color(self.theme.accent()),
-                        );
+                        Self::result_box(&self.theme, ui, format!("До разрушения: ≈ {hours:.1} ч"));
                         ui.add(
                             egui::ProgressBar::new(((hours / b.decay_hours as f64).clamp(0.0, 1.0)) as f32)
                                 .show_percentage(),
@@ -1524,7 +1616,7 @@ impl RustCopilotApp {
                 for (name, n) in &res.items {
                     parts.push(format!("{name} x{n}"));
                 }
-                ui.label(RichText::new(format!("→ {}", parts.join(", "))).strong());
+                Self::result_box(&self.theme, ui, format!("→ {}", parts.join(", ")));
             }
         });
         ui.add_space(8.0);
@@ -1822,22 +1914,24 @@ impl RustCopilotApp {
         egui::ScrollArea::vertical().show(ui, |ui| {
             let mut del: Option<u64> = None;
             for id in &self.enemy_tracked {
-                ui.horizontal(|ui| {
-                    match self.enemy_statuses.iter().find(|s| s.steam_id == *id) {
-                        Some(st) => {
-                            let dot = if st.online_state.eq_ignore_ascii_case("online") { "🟢" } else { "🔴" };
-                            ui.label(format!("{dot} {} ({})", st.nickname, st.online_state));
-                            if let Some(sv) = &st.server_name {
-                                ui.label(RichText::new(sv).weak());
+                Self::dark_item(&self.theme, ui, |ui| {
+                    ui.horizontal(|ui| {
+                        match self.enemy_statuses.iter().find(|s| s.steam_id == *id) {
+                            Some(st) => {
+                                let dot = if st.online_state.eq_ignore_ascii_case("online") { "🟢" } else { "🔴" };
+                                ui.label(format!("{dot} {} ({})", st.nickname, st.online_state));
+                                if let Some(sv) = &st.server_name {
+                                    ui.label(RichText::new(sv).weak());
+                                }
+                            }
+                            None => {
+                                ui.label(format!("… {id} (загрузка)"));
                             }
                         }
-                        None => {
-                            ui.label(format!("… {id} (загрузка)"));
+                        if ui.small_button("✖").clicked() {
+                            del = Some(*id);
                         }
-                    }
-                    if ui.small_button("✖").clicked() {
-                        del = Some(*id);
-                    }
+                    });
                 });
             }
             if let Some(id) = del {
@@ -1893,7 +1987,7 @@ impl RustCopilotApp {
     // ---------- camera codes ----------
 
     fn show_cameras(&mut self, ui: &mut egui::Ui) {
-        ui.heading("CCTV camera codes");
+        ui.heading("📷 Камеры наблюдения");
         ui.label("Коды зависят от сервера и вайпа — ведите их здесь.");
         ui.separator();
         egui::CollapsingHeader::new("📖 Коды камер из базы (старая версия)")
@@ -1918,11 +2012,13 @@ impl RustCopilotApp {
         egui::ScrollArea::vertical().show(ui, |ui| {
             let mut del: Option<String> = None;
             for e in &self.cameras.entries {
-                ui.horizontal(|ui| {
-                    ui.label(format!("📹 {} — {}", e.name, e.code));
-                    if ui.small_button("✖").clicked() {
-                        del = Some(e.id.clone());
-                    }
+                Self::dark_item(&self.theme, ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(format!("📹 {} — {}", e.name, e.code));
+                        if ui.small_button("✖").clicked() {
+                            del = Some(e.id.clone());
+                        }
+                    });
                 });
             }
             if let Some(id) = del {

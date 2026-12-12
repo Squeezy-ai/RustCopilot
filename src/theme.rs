@@ -36,7 +36,7 @@ impl Theme {
     /// Цвет карточек (чуть светлее панели).
     pub fn card(&self) -> Color32 {
         match self.name.as_str() {
-            "PRO Dark" => Color32::from_rgb(28, 32, 42),
+            "PRO Dark" => Color32::from_rgb(30, 34, 43),  // #1e222b
             "Light" => Color32::from_rgb(255, 255, 255),
             _ => self.colors().2.gamma_multiply(1.3),
         }
@@ -45,7 +45,7 @@ impl Theme {
     /// Цвет боковой панели (чуть темнее панели).
     pub fn side(&self) -> Color32 {
         match self.name.as_str() {
-            "PRO Dark" => Color32::from_rgb(18, 20, 26),
+            "PRO Dark" => Color32::from_rgb(22, 25, 32), // #161920
             "Light" => Color32::from_rgb(222, 219, 213),
             _ => self.colors().2.gamma_multiply(0.8),
         }
@@ -55,7 +55,15 @@ impl Theme {
     pub fn card_stroke(&self) -> Color32 {
         match self.name.as_str() {
             "Light" => Color32::from_rgb(210, 206, 198),
-            _ => Color32::from_rgb(42, 48, 62),
+            _ => Color32::from_rgb(42, 47, 61), // #2a2f3d
+        }
+    }
+
+    /// Приглушённый текст (labels).
+    pub fn muted(&self) -> Color32 {
+        match self.name.as_str() {
+            "Light" => Color32::from_rgb(90, 90, 96),
+            _ => Color32::from_rgb(139, 146, 165), // #8b92a5
         }
     }
 
@@ -70,17 +78,17 @@ impl Theme {
         v.widgets.hovered.bg_fill = accent.gamma_multiply(0.30);
         v.widgets.active.bg_fill = accent.gamma_multiply(0.55);
         v.widgets.inactive.bg_fill = accent.gamma_multiply(0.16);
-        // Поля ввода: почти чёрный фон и мягкая обводка (как в старой версии).
+        // Поля ввода: фон основного фона и обводка #2a2f3d, фокус — акцент.
         v.extreme_bg_color = match self.name.as_str() {
             "Light" => Color32::from_rgb(250, 249, 246),
-            _ => Color32::from_rgb(10, 12, 17),
+            _ => Color32::from_rgb(15, 17, 21), // #0f1115
         };
         let input_stroke = match self.name.as_str() {
             "Light" => Color32::from_rgb(210, 206, 198),
-            _ => Color32::from_rgb(45, 51, 66),
+            _ => Color32::from_rgb(42, 47, 61), // #2a2f3d
         };
         v.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, input_stroke);
-        v.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, accent.gamma_multiply(0.7));
+        v.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, accent);
         for w in [
             &mut v.widgets.noninteractive,
             &mut v.widgets.inactive,
@@ -88,7 +96,7 @@ impl Theme {
             &mut v.widgets.active,
             &mut v.widgets.open,
         ] {
-            w.corner_radius = egui::CornerRadius::same(5);
+            w.corner_radius = egui::CornerRadius::same(6);
         }
         v.hyperlink_color = accent;
         v.override_text_color = None;
