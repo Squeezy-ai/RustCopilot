@@ -18,6 +18,7 @@ mod servers;
 mod theme;
 mod timers;
 mod tracker;
+mod tweaks;
 
 use anyhow::Context;
 

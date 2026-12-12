@@ -32,6 +32,7 @@ const NAV: &[(&str, &str)] = &[
     ("🔋", "Калькулятор электрики"),
     ("⏳", "Калькулятор гниения"),
     ("♻", "Переработчик"),
+    ("🎮", "Игровые твики"),
     ("📖", "Справочник предметов"),
     ("📷", "Камеры наблюдения"),
     ("🤖", "Ассистент"),
@@ -137,6 +138,12 @@ pub struct RustCopilotApp {
     // decay tab
     decay_sel: usize,
     decay_hp: f64,
+    // game tweaks tab
+    tweaks_cfg: crate::tweaks::TweakCfg,
+    tweaks_path: std::path::PathBuf,
+    tweaks_cfg_file: Option<std::path::PathBuf>,
+    tweaks_text: Option<String>,
+    tweaks_status: String,
 
     // enemies tab
     enemy_input: String,
@@ -243,6 +250,11 @@ impl RustCopilotApp {
             recycler_out: None,
             decay_sel: 0,
             decay_hp: 1000.0,
+            tweaks_cfg: crate::tweaks::TweakCfg::load(&Config::data_dir().join("tweaks.json")),
+            tweaks_path: Config::data_dir().join("tweaks.json"),
+            tweaks_cfg_file: None,
+            tweaks_text: None,
+            tweaks_status: String::new(),
             enemy_input: String::new(),
             enemy_tracked: Vec::new(),
             enemy_statuses: Vec::new(),
@@ -612,8 +624,9 @@ impl eframe::App for RustCopilotApp {
                 8 => self.show_power(ui),
                 9 => self.show_decay(ui),
                 10 => self.show_recycler(ui),
-                11 => self.show_knowledge(ui),
-                12 => self.show_cameras(ui),
+                11 => self.show_tweaks(ui),
+                12 => self.show_knowledge(ui),
+                13 => self.show_cameras(ui),
                 _ => self.show_assistant(ui),
             }
         });
@@ -1532,6 +1545,173 @@ impl RustCopilotApp {
                 }
             });
         });
+    }
+
+    // ---------- game tweaks ----------
+
+    /// Путь до client.cfg: ручной путь из настроек твиков или автопоиск.
+    fn tweaks_resolve(&mut self) -> Option<std::path::PathBuf> {
+        if self.tweaks_cfg_file.is_some() {
+            return self.tweaks_cfg_file.clone();
+        }
+        let manual = self
+            .tweaks_cfg
+            .rust_dir
+            .as_ref()
+            .map(|d| std::path::PathBuf::from(d).join("cfg").join("client.cfg"))
+            .filter(|p| p.exists());
+        let found = manual.or_else(crate::tweaks::find_rust_cfg);
+        self.tweaks_cfg_file = found.clone();
+        found
+    }
+
+    fn show_tweaks(&mut self, ui: &mut egui::Ui) {
+        ui.heading("🎮 Игровые твики");
+        ui.label("Официальные клиентские настройки Rust (client.cfg): слышнее шаги, лучше видно ночью. Игра перезапустится с новыми настройками при следующем входе.");
+        ui.separator();
+
+        let Some(cfg_path) = self.tweaks_resolve() else {
+            ui.label(RichText::new("client.cfg не найден. Укажи папку Rust вручную:").color(Color32::YELLOW));
+            ui.horizontal(|ui| {
+                let mut dir = self.tweaks_cfg.rust_dir.clone().unwrap_or_default();
+                if ui.add(egui::TextEdit::singleline(&mut dir).desired_width(420.0).hint_text(r"D:\SteamLibrary\steamapps\common\Rust")).changed() {
+                    self.tweaks_cfg.rust_dir = if dir.trim().is_empty() { None } else { Some(dir.trim().to_string()) };
+                    self.tweaks_cfg_file = None;
+                    self.tweaks_text = None;
+                    let _ = self.tweaks_cfg.save(&self.tweaks_path);
+                }
+            });
+            return;
+        };
+
+        if self.tweaks_text.is_none() {
+            match std::fs::read_to_string(&cfg_path) {
+                Ok(t) => self.tweaks_text = Some(t),
+                Err(e) => self.tweaks_status = format!("не удалось прочитать {}: {e}", cfg_path.display()),
+            }
+        }
+        if self.tweaks_text.is_none() {
+            ui.label(RichText::new(&self.tweaks_status).color(Color32::from_rgb(255, 120, 120)));
+            return;
+        }
+        // Работаем с локальной копией, чтобы низ панели мог занимать self целиком.
+        let mut text_owned = self.tweaks_text.clone().unwrap_or_default();
+        let text = &mut text_owned;
+
+        Self::card(&self.theme, ui, |ui| {
+            ui.label(RichText::new("🔊 Звук — слышнее шаги").strong().size(15.0));
+            ui.add_space(6.0);
+            ui.label(RichText::new("Шаги — это игровые звуки: поднимаем их громкость и убираем приглушение за стенами.").weak());
+            ui.add_space(4.0);
+            for (key, label, hint) in [
+                ("audio.game", "Громкость игры (шаги, выстрелы)", "по умолчанию 0.76"),
+                ("audio.master", "Общая громкость", "по умолчанию 0.5"),
+                ("audio.voices", "Громкость голосов команды", "по умолчанию 1"),
+            ] {
+                let mut v = crate::tweaks::get_f32(text, key).unwrap_or(1.0);
+                ui.horizontal(|ui| {
+                    ui.label(label);
+                    ui.add(egui::Slider::new(&mut v, 0.0..=2.0).show_value(true));
+                });
+                ui.label(RichText::new(hint).weak().small());
+                *text = crate::tweaks::set_value(text, key, &format!("{v:.2}"));
+            }
+            ui.add_space(4.0);
+            for (key, label) in [
+                ("audio.advancedocclusion", "Без приглушения звука за препятствиями (шаги слышнее)"),
+                ("audio.roofrain", "Звук дождя по крыше"),
+                ("audio.musicvolume_zero", "Выключить музыку в игре"),
+            ] {
+                let mut on = if key == "audio.musicvolume_zero" {
+                    crate::tweaks::get_f32(text, "audio.musicvolume").unwrap_or(1.0) > 0.0
+                } else {
+                    crate::tweaks::get_bool(text, key)
+                };
+                if ui.checkbox(&mut on, label).changed() {
+                    match key {
+                        "audio.musicvolume_zero" => *text = crate::tweaks::set_value(text, "audio.musicvolume", if on { "0" } else { "0.5" }),
+                        "audio.advancedocclusion" => *text = crate::tweaks::set_value(text, key, if on { "True" } else { "False" }),
+                        _ => *text = crate::tweaks::set_value(text, key, if on { "True" } else { "False" }),
+                    }
+                }
+            }
+        });
+        ui.add_space(8.0);
+
+        Self::card(&self.theme, ui, |ui| {
+            ui.label(RichText::new("🌙 Видимость — лучше видно ночью").strong().size(15.0));
+            ui.add_space(6.0);
+            ui.label(RichText::new("Отключаем эффекты, которые затемняют картинку: Ambient Occlusion, bloom, виньетку, световые столбы.").weak());
+            ui.add_space(4.0);
+            for (key, label) in [
+                ("effects.ao", "Ambient Occlusion (затемнение углов)"),
+                ("effects.bloom", "Bloom (пересветы от источников света)"),
+                ("effects.shafts", "Световые столбы (god rays)"),
+                ("effects.vignet", "Виньетка (затемнение краёв экрана)"),
+                ("effects.lensdirt", "Грязь на объективе"),
+                ("effects.motionblur", "Motion blur (смазывание при движении)"),
+                ("effects.hurtoverlay", "Красная пелена при ранении"),
+                ("graphics.volumetric_clouds", "Объёмные облака"),
+            ] {
+                let display = if key == "graphics.volumetric_clouds" {
+                    crate::tweaks::get_value(text, key).map(|v| v == "1").unwrap_or(false)
+                } else {
+                    crate::tweaks::get_bool(text, key)
+                };
+                let mut cur = display;
+                if ui.checkbox(&mut cur, format!("{label} — выкл.")).changed() {
+                    let newv = !cur;
+                    let sval: String = if key == "graphics.volumetric_clouds" {
+                        if newv { "1" } else { "0" }.to_string()
+                    } else if newv {
+                        "True".to_string()
+                    } else {
+                        "False".to_string()
+                    };
+                    *text = crate::tweaks::set_value(text, key, &sval);
+                }
+            }
+            ui.add_space(4.0);
+            let mut sharpen = crate::tweaks::get_bool(text, "effects.sharpen");
+            if ui.checkbox(&mut sharpen, "Резкость (контуры виднее, но картинка жёстче)").changed() {
+                *text = crate::tweaks::set_value(text, "effects.sharpen", if sharpen { "True" } else { "False" });
+            }
+        });
+        ui.add_space(8.0);
+
+        ui.horizontal(|ui| {
+            if self.primary_button(ui, "💾 Применить").clicked() {
+                match crate::tweaks::backup_once(&cfg_path).and_then(|_| {
+                    std::fs::write(&cfg_path, text.as_str())
+                        .map_err(|e| anyhow::anyhow!("write {}: {e}", cfg_path.display()))
+                }) {
+                    Ok(_) => {
+                        self.tweaks_status = format!("сохранено: {}", cfg_path.display());
+                        self.log(format!("tweaks: сохранён {}", cfg_path.display()));
+                    }
+                    Err(e) => self.tweaks_status = format!("ошибка: {e}"),
+                }
+            }
+            if ui.button("↩ Вернуть бэкап").clicked() {
+                match crate::tweaks::restore_backup(&cfg_path) {
+                    Ok(true) => {
+                        self.tweaks_text = std::fs::read_to_string(&cfg_path).ok();
+                        self.tweaks_status = "настройки восстановлены из бэкапа".into();
+                    }
+                    Ok(false) => self.tweaks_status = "бэкап ещё не создавался".into(),
+                    Err(e) => self.tweaks_status = format!("ошибка: {e}"),
+                }
+            }
+            if ui.button("🔄 Перечитать").clicked() {
+                self.tweaks_text = std::fs::read_to_string(&cfg_path).ok();
+            }
+            if !self.tweaks_status.is_empty() {
+                ui.label(RichText::new(&self.tweaks_status).weak());
+            }
+        });
+        // Копия с правками возвращается в состояние приложения.
+        self.tweaks_text = Some(text_owned);
+        ui.label(RichText::new(format!("Файл: {}", cfg_path.display())).weak().small());
     }
 
     // ---------- knowledge ----------
