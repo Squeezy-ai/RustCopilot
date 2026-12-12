@@ -1,0 +1,118 @@
+use anyhow::Context;
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ServerProfile {
+    pub id: String,
+    pub name: String,
+    /// Rust+ pairing: server id from Facepunch companion
+    pub server_id: String,
+    /// Rust+ pairing: player token (int32)
+    pub player_token: i32,
+    /// SteamID64 of the paired account
+    pub steam_id: u64,
+    #[serde(default = "default_enabled")]
+    pub enabled: bool,
+}
+
+fn default_enabled() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct TelegramCfg {
+    pub bot_token: String,
+    pub chat_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct NotificationsCfg {
+    #[serde(default)]
+    pub telegram: TelegramCfg,
+    /// Full Discord webhook URL
+    pub discord_webhook: String,
+    pub sound_enabled: bool,
+    pub popup_enabled: bool,
+    /// Alert on explosion (raid) markers
+    pub on_raid: bool,
+    /// Alert on alarm/smart-device triggers
+    pub on_alarm: bool,
+    /// Alert when a tracked player changes status
+    pub on_tracker: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct AiCfg {
+    /// OpenAI-compatible base URL, e.g. https://openrouter.ai/api/v1
+    pub base_url: String,
+    pub model: String,
+    #[serde(default)]
+    pub api_key: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UiCfg {
+    pub theme: String,
+    pub font_scale: f32,
+}
+
+impl Default for UiCfg {
+    fn default() -> Self {
+        Self {
+            theme: "Rust Orange".into(),
+            font_scale: 1.0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct Config {
+    #[serde(default)]
+    pub servers: Vec<ServerProfile>,
+    #[serde(default)]
+    pub notifications: NotificationsCfg,
+    #[serde(default)]
+    pub ai: AiCfg,
+    #[serde(default)]
+    pub ui: UiCfg,
+}
+
+impl Config {
+    pub fn dir() -> PathBuf {
+        let base = directories::ProjectDirs::from("app", "rustcopilotpro", "RustCopilotPro")
+            .map(|d| d.config_dir().to_path_buf())
+            .unwrap_or_else(|| PathBuf::from("."));
+        base
+    }
+
+    pub fn path() -> PathBuf {
+        Self::dir().join("config.toml")
+    }
+
+    pub fn data_dir() -> PathBuf {
+        directories::ProjectDirs::from("app", "rustcopilotpro", "RustCopilotPro")
+            .map(|d| d.data_dir().to_path_buf())
+            .unwrap_or_else(|| PathBuf::from("."))
+    }
+
+    pub fn load() -> anyhow::Result<Self> {
+        let path = Self::path();
+        if !path.exists() {
+            let cfg = Config::default();
+            cfg.save()?;
+            return Ok(cfg);
+        }
+        let raw = std::fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
+        let cfg: Config = toml::from_str(&raw).with_context(|| format!("parse {}", path.display()))?;
+        Ok(cfg)
+    }
+
+    pub fn save(&self) -> anyhow::Result<()> {
+        let dir = Self::dir();
+        std::fs::create_dir_all(&dir)?;
+        let raw = toml::to_string_pretty(self)?;
+        std::fs::write(Self::path(), raw)?;
+        Ok(())
+    }
+}

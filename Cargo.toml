@@ -1,0 +1,37 @@
+[package]
+name = "rustcopilotpro"
+version = "0.1.0"
+edition = "2021"
+description = "RustCopilotPro - companion app for the game Rust: live map, player tracker, smart electricity, alerts, timers, genetics calculator"
+default-run = "rustcopilotpro"
+
+[dependencies]
+eframe = "0.38"
+egui = "0.38"
+image = "0.25"
+
+tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "sync", "time", "net"] }
+tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
+futures-util = "0.3"
+prost = "0.14"
+
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "webpki-roots"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "1"
+
+rodio = "0.23"
+directories = "6"
+chrono = { version = "0.4", features = ["serde"] }
+anyhow = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1", features = ["v4"] }
+
+[build-dependencies]
+prost-build = "0.14"
+protoc-bin-vendored = "3"
+
+[profile.release]
+opt-level = 2
+lto = "thin"
