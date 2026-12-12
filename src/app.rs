@@ -1659,7 +1659,8 @@ impl RustCopilotApp {
 
     fn show_tweaks(&mut self, ui: &mut egui::Ui) {
         ui.heading("🎮 Игровые твики");
-        ui.label("Официальные клиентские настройки Rust (client.cfg): слышнее шаги, лучше видно ночью. Игра перезапустится с новыми настройками при следующем входе.");
+        ui.label("Официальные клиентские настройки Rust (client.cfg): слышнее шаги, лучше видно ночью.");
+        ui.label(RichText::new("Важно: закройте Rust, нажмите «💾 Применить», затем запустите игру — настройки читаются при старте. Запущенная игра перезапишет client.cfg при выходе.").color(Color32::from_rgb(255, 200, 90)).size(12.5));
         ui.separator();
 
         let Some(cfg_path) = self.tweaks_resolve() else {
@@ -2097,7 +2098,57 @@ impl RustCopilotApp {
                         ui.label(RichText::new("🖥 Параметры сервера").strong().size(15.0));
                         ui.add_space(8.0);
 
-                        for (i, s) in self.cfg.servers.iter_mut().enumerate() {
+                        // Как в старом PRO: прямые поля подключения для первого сервера.
+                        if self.cfg.servers.is_empty() {
+                            self.cfg.servers.push(ServerProfile {
+                                id: uuid::Uuid::new_v4().to_string(),
+                                name: "Сервер 1".into(),
+                                ..Default::default()
+                            });
+                        }
+                        // Порт, SteamID и токен — прямые поля как в старом PRO.
+                        {
+                            let s = &mut self.cfg.servers[0];
+                            ui.vertical(|ui| {
+                                ui.label(RichText::new("Порт приложения (app.port)").weak());
+                                let mut port = s.port.unwrap_or(28082).to_string();
+                                ui.add(egui::TextEdit::singleline(&mut port).desired_width(340.0));
+                                if let Ok(v) = port.trim().parse() {
+                                    s.port = Some(v);
+                                }
+                            });
+                            ui.vertical(|ui| {
+                                ui.label(RichText::new("Ваш SteamID64").weak());
+                                let mut sid = s.steam_id.to_string();
+                                ui.add(egui::TextEdit::singleline(&mut sid).desired_width(340.0));
+                                if let Ok(v) = sid.trim().parse() {
+                                    s.steam_id = v;
+                                }
+                            });
+                            ui.vertical(|ui| {
+                                ui.label(RichText::new("Player Token (из Rust+)").weak());
+                                let mut tok = s.player_token.to_string();
+                                ui.add(egui::TextEdit::singleline(&mut tok).desired_width(340.0));
+                                if let Ok(v) = tok.trim().parse() {
+                                    s.player_token = v;
+                                }
+                            });
+                        }
+                        // IP из локального буфера ввода (чтобы поле не очищалось при печати).
+                        {
+                            let s = &mut self.cfg.servers[0];
+                            let mut ip = s.ip.clone().unwrap_or_default();
+                            ui.vertical(|ui| {
+                                ui.label(RichText::new("IP сервера").weak());
+                                ui.add(egui::TextEdit::singleline(&mut ip).desired_width(340.0).hint_text("185.189.255.10"));
+                            });
+                            s.ip = if ip.trim().is_empty() { None } else { Some(ip.trim().to_string()) };
+                        }
+                        ui.label(RichText::new("Порт 28082 и токен — из игры: Rust+ → Settings → Server. SteamID64 — ваш профиль Steam.").weak().small());
+                        ui.add_space(4.0);
+
+                        // Дополнительные серверы (если добавлены вручную).
+                        for (i, s) in self.cfg.servers.iter_mut().enumerate().skip(1) {
                             egui::CollapsingHeader::new(
                                 RichText::new(format!("{} {}", if s.enabled { "🟢" } else { "⚪" }, s.name)).strong(),
                             )
@@ -2149,7 +2200,7 @@ impl RustCopilotApp {
                         }
                         ui.add_space(4.0);
                         ui.horizontal(|ui| {
-                            if ui.button("+ Добавить сервер").clicked() {
+                            if ui.button("+ Ещё сервер").clicked() {
                                 self.cfg.servers.push(ServerProfile {
                                     id: uuid::Uuid::new_v4().to_string(),
                                     name: format!("Сервер {}", self.cfg.servers.len() + 1),
