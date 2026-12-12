@@ -70,6 +70,26 @@ impl Theme {
         v.widgets.hovered.bg_fill = accent.gamma_multiply(0.30);
         v.widgets.active.bg_fill = accent.gamma_multiply(0.55);
         v.widgets.inactive.bg_fill = accent.gamma_multiply(0.16);
+        // Поля ввода: почти чёрный фон и мягкая обводка (как в старой версии).
+        v.extreme_bg_color = match self.name.as_str() {
+            "Light" => Color32::from_rgb(250, 249, 246),
+            _ => Color32::from_rgb(10, 12, 17),
+        };
+        let input_stroke = match self.name.as_str() {
+            "Light" => Color32::from_rgb(210, 206, 198),
+            _ => Color32::from_rgb(45, 51, 66),
+        };
+        v.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, input_stroke);
+        v.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, accent.gamma_multiply(0.7));
+        for w in [
+            &mut v.widgets.noninteractive,
+            &mut v.widgets.inactive,
+            &mut v.widgets.hovered,
+            &mut v.widgets.active,
+            &mut v.widgets.open,
+        ] {
+            w.corner_radius = egui::CornerRadius::same(5);
+        }
         v.hyperlink_color = accent;
         v.override_text_color = None;
 
