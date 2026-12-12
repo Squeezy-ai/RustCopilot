@@ -19,7 +19,20 @@ use std::collections::HashMap;
 use std::sync::mpsc;
 use std::time::Duration;
 
-const TABS: &[&str] = &["Map", "Team", "Chat", "Devices", "Events", "Genetics", "Assistant", "Settings"];
+const TABS: &[&str] = &["Map", "Team", "Chat", "Devices", "Events", "Genetics", "Power", "Knowledge", "Enemies", "Cameras", "Assistant", "Settings"];
+
+/// Команды UI -> фоновый вотчер врагов.
+enum EnemyCmd {
+    Track(u64),
+    Untrack(u64),
+}
+
+/// Сообщения фонового вотчера врагов -> UI.
+enum EnemyMsg {
+    Resolved(crate::enemies::EnemyStatus),
+    Event(crate::enemies::EnemyEvent),
+    Failed(u64),
+}
 
 fn tracker_event_text(ev: &TrackerEvent) -> String {
     match ev {
@@ -27,6 +40,22 @@ fn tracker_event_text(ev: &TrackerEvent) -> String {
         TrackerEvent::WentOffline { name, .. } => format!("{name} went offline"),
         TrackerEvent::Died { name, .. } => format!("{name} died"),
     }
+}
+
+fn fmt_seconds(seconds: f64) -> String {
+    if seconds >= 3600.0 {
+        let h = (seconds / 3600.0).floor() as u32;
+        let m = ((seconds % 3600.0) / 60.0).round() as u32;
+        if m > 0 { format!("{h}h {m}m") } else { format!("{h}h") }
+    } else if seconds >= 60.0 {
+        format!("{:.0}m", seconds / 60.0)
+    } else {
+        format!("{seconds:.0}s")
+    }
+}
+
+fn batteries_name(idx: usize) -> &'static str {
+    crate::power::BATTERIES[idx.min(crate::power::BATTERIES.len() - 1)].0
 }
 
 pub struct RustCopilotApp {
@@ -72,6 +101,30 @@ pub struct RustCopilotApp {
     chat_draft: String,
     tracker_query: String,
     tracker_sort_by_last_seen: bool,
+
+    // power calculator: counts per consumer/source, battery choice
+    power_loads: Vec<(String, f64, i32)>,
+    power_sources: Vec<(String, i32)>,
+    power_battery: usize,
+    power_count: i32,
+
+    cameras: crate::cameras::CameraBook,
+    cameras_path: std::path::PathBuf,
+    camera_name: String,
+    camera_code: String,
+
+    // knowledge tab
+    recycler_idx: usize,
+    recycler_count: u32,
+    recycler_safe: bool,
+    recycler_out: Option<crate::recycler::RecycleResult>,
+
+    // enemies tab
+    enemy_input: String,
+    enemy_tracked: Vec<u64>,
+    enemy_statuses: Vec<crate::enemies::EnemyStatus>,
+    enemy_tx: Option<tokio::sync::mpsc::UnboundedSender<EnemyCmd>>,
+    enemy_rx: Option<tokio::sync::mpsc::UnboundedReceiver<EnemyMsg>>,
     toasts: Vec<Toast>,
 
     // telegram bot
@@ -153,6 +206,27 @@ impl RustCopilotApp {
             chat_draft: String::new(),
             tracker_query: String::new(),
             tracker_sort_by_last_seen: false,
+            power_loads: crate::power::consumers()
+                .into_iter()
+                .filter(|(n, _)| ["Auto Turret", "SAM Site", "Ceiling Light", "CCTV Camera", "Storage Monitor"].contains(n))
+                .map(|(n, w)| (n.to_string(), w, 0i32))
+                .collect(),
+            power_sources: vec![("Ветрогенератор".to_string(), 1)],
+            power_battery: 0,
+            power_count: 0,
+            cameras: Default::default(),
+            cameras_path: Config::data_dir().join("cameras.json"),
+            camera_name: String::new(),
+            camera_code: String::new(),
+            recycler_idx: 0,
+            recycler_count: 1,
+            recycler_safe: false,
+            recycler_out: None,
+            enemy_input: String::new(),
+            enemy_tracked: Vec::new(),
+            enemy_statuses: Vec::new(),
+            enemy_tx: None,
+            enemy_rx: None,
             toasts: Vec::new(),
             bot_handle: None,
             bot_cmd_rx: None,
@@ -161,7 +235,44 @@ impl RustCopilotApp {
             rate: crate::alerts::rules::RateLimiter::new(),
         };
         app.start_bot();
+        app.start_enemy_watcher();
         app
+    }
+
+    /// Фоновый вотчер врагов: держит EnemyWatcher и раз в минуту опрашивает
+    /// Steam XML (fallback BattleMetrics), события шлёт в UI-канал.
+    fn start_enemy_watcher(&mut self) {
+        let (msg_tx, msg_rx) = tokio::sync::mpsc::unbounded_channel::<EnemyMsg>();
+        let (cmd_tx, mut cmd_rx) = tokio::sync::mpsc::unbounded_channel::<EnemyCmd>();
+        self.runtime.handle().spawn(async move {
+            let mut watcher = crate::enemies::EnemyWatcher::default();
+            let mut interval = tokio::time::interval(std::time::Duration::from_secs(60));
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                tokio::select! {
+                    cmd = cmd_rx.recv() => match cmd {
+                        None => break,
+                        Some(EnemyCmd::Track(id)) => match crate::enemies::resolve(id).await {
+                            Ok(status) => {
+                                watcher.track(id);
+                                let _ = msg_tx.send(EnemyMsg::Resolved(status));
+                            }
+                            Err(_) => {
+                                let _ = msg_tx.send(EnemyMsg::Failed(id));
+                            }
+                        },
+                        Some(EnemyCmd::Untrack(id)) => watcher.untrack(id),
+                    },
+                    _ = interval.tick() => {
+                        for ev in watcher.poll_once().await {
+                            let _ = msg_tx.send(EnemyMsg::Event(ev));
+                        }
+                    }
+                }
+            }
+        });
+        self.enemy_tx = Some(cmd_tx);
+        self.enemy_rx = Some(msg_rx);
     }
 
     fn start_bot(&mut self) {
@@ -191,8 +302,111 @@ impl RustCopilotApp {
         }
     }
 
+    /// In-game chat bot (ported from RustAssist): team members type
+    /// `!time`, `!team`, `!pop`, `!timer 5m` in the team chat.
+    fn handle_ingame_command(&mut self, server: &str, text: &str) {
+        let Some(cmd) = crate::chat_commands::parse(text, '!') else {
+            return;
+        };
+        let reply = match cmd {
+            crate::chat_commands::ChatCommand::Time => self
+                .with_state_named(server, |s| {
+                    s.time.as_ref().map(|t| {
+                        format!("Сейчас {:.1} (рассвет {}, закат {})", t.time, t.sunrise, t.sunset)
+                    })
+                })
+                .flatten()
+                .unwrap_or_else(|| "Нет данных о времени (нет подключения)".into()),
+            crate::chat_commands::ChatCommand::Team => self
+                .with_state_named(server, |s| {
+                    s.team.as_ref().map(|team| {
+                        let online: Vec<&str> = team
+                            .members
+                            .iter()
+                            .filter(|m| m.is_online)
+                            .map(|m| m.name.as_str())
+                            .collect();
+                        format!(
+                            "Онлайн команды ({}/{}): {}",
+                            online.len(),
+                            team.members.len(),
+                            if online.is_empty() { "—".to_string() } else { online.join(", ") }
+                        )
+                    })
+                })
+                .flatten()
+                .unwrap_or_else(|| "Нет данных о команде".into()),
+            crate::chat_commands::ChatCommand::Pop => self
+                .with_state_named(server, |s| {
+                    s.info.as_ref().map(|i| format!("Игроков на сервере: {}/{}", i.players, i.max_players))
+                })
+                .flatten()
+                .unwrap_or_else(|| "Нет данных о сервере".into()),
+            crate::chat_commands::ChatCommand::Help => {
+                "Команды: !time, !team, !pop, !timer 5m".to_string()
+            }
+            crate::chat_commands::ChatCommand::Timer { seconds } => {
+                let name = format!("[{server}] ⏰ Таймер истёк");
+                self.timers.add_custom(name, seconds / 60.0);
+                format!("Таймер на {} запущен", fmt_seconds(seconds))
+            }
+        };
+        if let Some(h) = self.manager.servers.iter().find(|h| h.name() == server) {
+            h.send(Command::SendTeamMessage(reply));
+        }
+    }
+
+    /// In-game reply for expired timers created via `!timer`.
+    fn pump_timer_replies(&mut self) {
+        let now = chrono::Local::now();
+        let due: Vec<(String, String, String)> = self
+            .timers
+            .items
+            .iter()
+            .filter(|t| {
+                t.name.starts_with('[')
+                    && t.ends_at.map(|e| e < now).unwrap_or(false)
+            })
+            .map(|t| {
+                let rest = t.name.trim_start_matches('[');
+                let (server, label) = rest.split_once("] ").unwrap_or((rest, "⏰ Таймер истёк"));
+                (server.to_string(), label.to_string(), t.id.clone())
+            })
+            .collect();
+        for (server, label, id) in due {
+            self.timers.remove(&id);
+            if let Some(h) = self.manager.servers.iter().find(|h| h.name() == server) {
+                h.send(Command::SendTeamMessage(label));
+            }
+        }
+    }
+
+    fn with_state_named<R>(&self, server: &str, f: impl FnOnce(&ServerState) -> R) -> Option<R> {
+        let h = self.manager.servers.iter().find(|h| h.name() == server)?;
+        let guard = h.state.read().unwrap();
+        Some(f(&guard))
+    }
+
     fn handle_bot_command(&mut self, text: &str) {
-        let reply = |s: &mut Self, msg: String| {
+        // Telegram inline switch callbacks from the smart-electric keyboard
+        if let Some(id) = text.strip_prefix("sw_on_") {
+            if let Ok(eid) = id.parse::<u32>() {
+                if let Some(h) = self.manager.servers.get(self.server_idx) {
+                    h.send(Command::SetEntityValue { entity_id: eid, value: true });
+                    self.log(format!("tg: switch {eid} -> ON"));
+                }
+            }
+            return;
+        }
+        if let Some(id) = text.strip_prefix("sw_off_") {
+            if let Ok(eid) = id.parse::<u32>() {
+                if let Some(h) = self.manager.servers.get(self.server_idx) {
+                    h.send(Command::SetEntityValue { entity_id: eid, value: false });
+                    self.log(format!("tg: switch {eid} -> OFF"));
+                }
+            }
+            return;
+        }        let reply = |s: &mut Self, msg: String| {
             if let Some(tx) = &s.bot_reply_tx {
                 tx.send(msg).ok();
             }
@@ -264,6 +478,8 @@ impl eframe::App for RustCopilotApp {
         self.pump_events();
         self.pump_bot();
         self.pump_ai();
+        self.pump_timer_replies();
+        self.pump_enemies();
 
         self.top_bar(ui);
 
@@ -283,7 +499,11 @@ impl eframe::App for RustCopilotApp {
                 3 => self.show_devices(ui),
                 4 => self.show_events(ui),
                 5 => self.show_genetics(ui),
-                6 => self.show_assistant(ui),
+                6 => self.show_power(ui),
+                7 => self.show_knowledge(ui),
+                8 => self.show_enemies(ui),
+                9 => self.show_cameras(ui),
+                10 => self.show_assistant(ui),
                 _ => self.show_settings(ui),
             }
         });
@@ -335,14 +555,15 @@ impl RustCopilotApp {
                     }
                     self.timers.expire_finished(now);
                 }
-                Event::TeamMessage(msg) => {
+                Event::TeamMessage { server, message } => {
                     if self.cfg.notifications.popup_enabled {
                         self.toasts.push(Toast {
-                            title: format!("team: {}", msg.name),
-                            body: msg.message.clone(),
+                            title: format!("team: {}", message.name),
+                            body: message.message.clone(),
                             time: now,
                         });
                     }
+                    self.handle_ingame_command(&server, &message.message);
                 }
                 Event::EntityChanged { server, entity_id, value, .. } => {
                     if value == Some(true) && self.cfg.notifications.on_alarm {
@@ -758,9 +979,25 @@ impl RustCopilotApp {
                     }
                 }
             }
+            if ui.button("📱 TG: главное меню").clicked() {
+                if let Some(tx) = &self.bot_reply_tx {
+                    tx.send("kbd:Умная электрика".to_string()).ok();
+                }
+            }
+            if ui.button("📱 TG: выключатели").clicked() {
+                let entries: Vec<(String, bool)> = guard
+                    .entities
+                    .iter()
+                    .filter(|e| e.type_ == 1)
+                    .map(|e| (e.entity_id.to_string(), e.value.unwrap_or(false)))
+                    .collect();
+                if let Some(tx) = &self.bot_reply_tx {
+                    let kb = bot::encode_switch_kb(&entries);
+                    tx.send(format!("kbdsw:{kb}")).ok();
+                }
+            }
         });
         ui.separator();
-
         let mut to_remove: Option<u32> = None;
         let mut cmds: Vec<(u32, bool)> = Vec::new();
         egui::ScrollArea::vertical().show(ui, |ui| {
@@ -913,6 +1150,332 @@ impl RustCopilotApp {
         }
     }
 
+    // ---------- power calculator ----------
+
+    fn show_power(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Power calculator (rW / rWm)");
+        ui.label("Порт калькулятора электрики из RustAssist: потребители, источники, батареи.");
+        ui.separator();
+        egui::Grid::new("power_loads").striped(true).show(ui, |ui| {
+            ui.strong("Потребитель");
+            ui.strong("rW");
+            ui.strong("Кол-во");
+            ui.end_row();
+            for (name, watts, count) in self.power_loads.iter_mut() {
+                ui.label(name.as_str());
+                ui.label(format!("{watts}"));
+                ui.add(egui::DragValue::new(count).range(0..=100));
+                ui.end_row();
+            }
+        });
+        if ui.small_button("+ потребитель").clicked() {
+            if let Some((n, w)) = crate::power::consumers()
+                .into_iter()
+                .find(|(n, _)| !self.power_loads.iter().any(|(name, _, _)| name == n))
+            {
+                self.power_loads.push((n.to_string(), w, 1));
+            }
+        }
+
+        ui.add_space(8.0);
+        egui::Grid::new("power_sources").show(ui, |ui| {
+            ui.strong("Источник");
+            ui.strong("Кол-во");
+            ui.end_row();
+            let sources = crate::power::SOURCES;
+            let mut del: Option<usize> = None;
+            for (i, (name, count)) in self.power_sources.iter_mut().enumerate() {
+                egui::ComboBox::from_id_salt(format!("psrc_{i}"))
+                    .selected_text(name.as_str())
+                    .show_ui(ui, |ui| {
+                        for (s, _, _) in sources {
+                            ui.selectable_value(name, s.to_string(), *s);
+                        }
+                    });
+                ui.add(egui::DragValue::new(count).range(0..=20));
+                if ui.small_button("✖").clicked() {
+                    del = Some(i);
+                }
+                ui.end_row();
+            }
+            if let Some(i) = del {
+                self.power_sources.remove(i);
+            }
+        });
+        if ui.small_button("+ источник").clicked() {
+            self.power_sources.push((crate::power::SOURCES[0].0.to_string(), 1));
+        }
+
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            ui.label("Батарея:");
+            let batteries = crate::power::BATTERIES;
+            egui::ComboBox::from_id_salt("pbatt")
+                .selected_text(batteries[self.power_battery.min(batteries.len() - 1)].0)
+                .show_ui(ui, |ui| {
+                    for (i, (name, _, _)) in batteries.iter().enumerate() {
+                        ui.selectable_value(&mut self.power_battery, i, *name);
+                    }
+                });
+            ui.add(egui::DragValue::new(&mut self.power_count).range(0..=10).suffix(" шт"));
+        });
+
+        ui.separator();
+        let battery = batteries_name(self.power_battery);
+        let loads: Vec<(String, f64, i32)> = self.power_loads.clone();
+        let sources = self.power_sources.clone();
+        let res = crate::power::calculate(&loads, &sources, battery, self.power_count);
+        egui::Grid::new("power_res").show(ui, |ui| {
+            ui.label("Потребление:"); ui.label(format!("{:.1} rW", res.consumption)); ui.end_row();
+            ui.label("Генерация:"); ui.label(format!("{:.1} rW", res.generation)); ui.end_row();
+            ui.label("Излишек:"); ui.label(RichText::new(format!("{:.1} rW", res.surplus)).color(if res.surplus >= 0.0 { Color32::from_rgb(120, 255, 120) } else { Color32::from_rgb(255, 120, 120) })); ui.end_row();
+            ui.label("Ёмкость батарей:"); ui.label(format!("{:.0} rWm", res.capacity)); ui.end_row();
+            ui.label("Автономность:"); ui.label(if res.runtime_hours > 0.0 { format!("{:.1} ч", res.runtime_hours) } else { "—".into() }); ui.end_row();
+        });
+        for w in &res.warnings {
+            ui.label(RichText::new(format!("⚠ {w}")).color(Color32::from_rgb(255, 200, 90)));
+        }
+    }
+
+    // ---------- knowledge ----------
+
+    fn show_knowledge(&mut self, ui: &mut egui::Ui) {
+        use crate::knowledge::Confidence;
+        ui.heading("База знаний (из старой версии)");
+        ui.separator();
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            egui::CollapsingHeader::new("🔨 Крафт").default_open(false).show(ui, |ui| {
+                egui::Grid::new("craft_grid").striped(true).show(ui, |ui| {
+                    ui.strong("Предмет");
+                    ui.strong("Рецепт");
+                    ui.strong("Где найти / примечание");
+                    ui.end_row();
+                    for c in crate::knowledge::crafts() {
+                        ui.strong(c.name);
+                        ui.label(c.craft);
+                        ui.label(if c.extra.is_empty() { c.where_find.to_string() } else { format!("{} ({})", c.where_find, c.extra) });
+                        ui.end_row();
+                    }
+                });
+            });
+
+            egui::CollapsingHeader::new("🏠 Постройки (HP / рейд / гниение)")
+                .default_open(true)
+                .show(ui, |ui| {
+                    egui::Grid::new("build_grid").striped(true).show(ui, |ui| {
+                        ui.strong("Постройка");
+                        ui.strong("HP");
+                        ui.strong("Рейд");
+                        ui.strong("Распад от полного HP");
+                        ui.end_row();
+                        for b in crate::knowledge::buildings() {
+                            ui.label(b.name);
+                            ui.label(format!("{}", b.hp));
+                            ui.label(b.raid);
+                            ui.label(if b.decay_hours == 0 {
+                                "—".to_string()
+                            } else {
+                                format!("{} ч", b.decay_hours)
+                            });
+                            ui.end_row();
+                        }
+                    });
+                });
+
+            egui::CollapsingHeader::new("⚙️ Компоненты").default_open(false).show(ui, |ui| {
+                ui.label("✓ — данные старой версии, ≈ — приблизительно, сверить с вики.");
+                egui::Grid::new("comp_grid").striped(true).show(ui, |ui| {
+                    ui.strong("Компонент");
+                    ui.strong("Переработка");
+                    ui.strong("Где найти");
+                    ui.strong("Для чего");
+                    ui.strong("");
+                    ui.end_row();
+                    for c in crate::knowledge::components() {
+                        ui.strong(c.name);
+                        ui.label(c.recycle);
+                        ui.label(RichText::new(c.where_find).weak());
+                        ui.label(RichText::new(c.used_for).weak());
+                        ui.label(match c.confidence {
+                            Confidence::Verified => "✓",
+                            Confidence::Approximate => "≈",
+                        });
+                        ui.end_row();
+                    }
+                });
+            });
+
+            egui::CollapsingHeader::new("♻️ Переработчик").default_open(true).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    egui::ComboBox::from_id_salt("recycler_item")
+                        .selected_text(crate::recycler::RECYCLER_DB[self.recycler_idx].0)
+                        .show_index(
+                            ui,
+                            &mut self.recycler_idx,
+                            crate::recycler::RECYCLER_DB.len(),
+                            |i| crate::recycler::RECYCLER_DB[i].0.to_string(),
+                        );
+                    ui.add(egui::DragValue::new(&mut self.recycler_count).range(1..=100_000));
+                    ui.checkbox(&mut self.recycler_safe, "сейф-зона (x0.8)");
+                    if ui.button("Посчитать").clicked() {
+                        let (item, _) = crate::recycler::RECYCLER_DB[self.recycler_idx];
+                        self.recycler_out =
+                            crate::recycler::recycle(item, self.recycler_count, self.recycler_safe);
+                    }
+                });
+                if let Some(res) = &self.recycler_out {
+                    let mut parts = vec![format!("{} скрапа", res.scrap)];
+                    for (name, n) in &res.items {
+                        parts.push(format!("{name} x{n}"));
+                    }
+                    ui.label(format!("→ {}", parts.join(", ")));
+                }
+            });
+        });
+    }
+
+    // ---------- enemies ----------
+
+    fn show_enemies(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Враги онлайн");
+        ui.label("SteamID64 или ссылка BattleMetrics — проверка раз в минуту (Steam XML, fallback BattleMetrics).");
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.enemy_input)
+                    .desired_width(280.0)
+                    .hint_text("SteamID64 или https://battlemetrics.com/players/..."),
+            );
+            if ui.button("➕ Добавить").clicked() {
+                match crate::enemies::parse_player_input(&self.enemy_input) {
+                    Some(id) => {
+                        if self.enemy_tracked.contains(&id) {
+                            self.log(format!("enemies: {id} уже отслеживается"));
+                        } else if let Some(tx) = &self.enemy_tx {
+                            self.enemy_tracked.push(id);
+                            tx.send(EnemyCmd::Track(id)).ok();
+                            self.enemy_input.clear();
+                        }
+                    }
+                    None => self.log("enemies: не удалось разобрать ввод"),
+                }
+            }
+        });
+        ui.separator();
+
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            let mut del: Option<u64> = None;
+            for id in &self.enemy_tracked {
+                ui.horizontal(|ui| {
+                    match self.enemy_statuses.iter().find(|s| s.steam_id == *id) {
+                        Some(st) => {
+                            let dot = if st.online_state.eq_ignore_ascii_case("online") { "🟢" } else { "🔴" };
+                            ui.label(format!("{dot} {} ({})", st.nickname, st.online_state));
+                            if let Some(sv) = &st.server_name {
+                                ui.label(RichText::new(sv).weak());
+                            }
+                        }
+                        None => {
+                            ui.label(format!("… {id} (загрузка)"));
+                        }
+                    }
+                    if ui.small_button("✖").clicked() {
+                        del = Some(*id);
+                    }
+                });
+            }
+            if let Some(id) = del {
+                self.enemy_tracked.retain(|&t| t != id);
+                self.enemy_statuses.retain(|s| s.steam_id != id);
+                if let Some(tx) = &self.enemy_tx {
+                    tx.send(EnemyCmd::Untrack(id)).ok();
+                }
+            }
+        });
+    }
+
+    /// Разбирает сообщения фонового вотчера врагов.
+    fn pump_enemies(&mut self) {
+        let mut msgs = Vec::new();
+        if let Some(rx) = &mut self.enemy_rx {
+            while let Ok(m) = rx.try_recv() {
+                msgs.push(m);
+            }
+        }
+        for m in msgs {
+            match m {
+                EnemyMsg::Resolved(st) => {
+                    if let Some(old) = self.enemy_statuses.iter_mut().find(|s| s.steam_id == st.steam_id) {
+                        *old = st;
+                    } else {
+                        self.enemy_statuses.push(st);
+                    }
+                }
+                EnemyMsg::Event(ev) => {
+                    let (title, text) = match &ev {
+                        crate::enemies::EnemyEvent::CameOnline { steam_id, nickname } => {
+                            ("враг в сети", format!("Враг {nickname} ({steam_id}) зашёл в сеть"))
+                        }
+                        crate::enemies::EnemyEvent::ServerChanged { steam_id, nickname, server } => {
+                            ("враг сменил сервер", format!("Враг {nickname} ({steam_id}) сменил сервер: {server}"))
+                        }
+                        crate::enemies::EnemyEvent::WentOffline { steam_id, nickname } => {
+                            ("враг оффлайн", format!("Враг {nickname} ({steam_id}) ушёл в оффлайн"))
+                        }
+                    };
+                    self.log(format!("enemies: {title}"));
+                    self.alerts
+                        .alert(&format!("RustCopilotPro: {title}"), &text);
+                }
+                EnemyMsg::Failed(id) => {
+                    self.log(format!("enemies: не удалось получить данные для {id}"));
+                }
+            }
+        }
+    }
+
+    // ---------- camera codes ----------
+
+    fn show_cameras(&mut self, ui: &mut egui::Ui) {
+        ui.heading("CCTV camera codes");
+        ui.label("Коды зависят от сервера и вайпа — ведите их здесь.");
+        ui.separator();
+        egui::CollapsingHeader::new("📖 Коды камер из базы (старая версия)")
+            .default_open(true)
+            .show(ui, |ui| {
+                for (monument, codes) in crate::knowledge::cctv_codes() {
+                    ui.label(format!("{monument} — {}", codes.join(", ")));
+                }
+            });
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.add(egui::TextEdit::singleline(&mut self.camera_name).desired_width(150.0).hint_text("название"));
+            ui.add(egui::TextEdit::singleline(&mut self.camera_code).desired_width(120.0).hint_text("код"));
+            if ui.button("Add").clicked() && !self.camera_name.trim().is_empty() {
+                self.cameras.add(self.camera_name.trim(), self.camera_code.trim());
+                self.camera_name.clear();
+                self.camera_code.clear();
+                let _ = self.cameras.save(&self.cameras_path);
+            }
+        });
+        ui.separator();
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            let mut del: Option<String> = None;
+            for e in &self.cameras.entries {
+                ui.horizontal(|ui| {
+                    ui.label(format!("📹 {} — {}", e.name, e.code));
+                    if ui.small_button("✖").clicked() {
+                        del = Some(e.id.clone());
+                    }
+                });
+            }
+            if let Some(id) = del {
+                self.cameras.remove(&id);
+                let _ = self.cameras.save(&self.cameras_path);
+            }
+        });
+    }
+
     // ---------- assistant ----------
 
     fn show_assistant(&mut self, ui: &mut egui::Ui) {
@@ -976,7 +1539,7 @@ impl RustCopilotApp {
                         }
                     });
                     egui::Grid::new(format!("srv_{i}")).show(ui, |ui| {
-                        ui.label("Server ID");
+                        ui.label("Server ID (relay)");
                         ui.add(egui::TextEdit::singleline(&mut s.server_id).desired_width(260.0));
                         ui.end_row();
                         ui.label("Player token");
@@ -993,6 +1556,21 @@ impl RustCopilotApp {
                             s.steam_id = v;
                         }
                         ui.end_row();
+                        ui.label("Direct IP (optional)");
+                        let mut ip = s.ip.clone().unwrap_or_default();
+                        ui.add(egui::TextEdit::singleline(&mut ip).desired_width(260.0).hint_text("пусто = relay"));
+                        s.ip = if ip.trim().is_empty() { None } else { Some(ip.trim().to_string()) };
+                        ui.end_row();
+                        ui.label("Direct port");
+                        let mut port = s.port.unwrap_or(28082).to_string();
+                        ui.add(egui::TextEdit::singleline(&mut port).desired_width(260.0));
+                        if let Ok(v) = port.trim().parse() {
+                            s.port = Some(v);
+                        }
+                        ui.end_row();
+                        ui.label("Mode");
+                        ui.checkbox(&mut s.demo, "demo (без сети, синтетические данные)");
+                        ui.end_row();
                     });
                 });
             }
@@ -1003,6 +1581,14 @@ impl RustCopilotApp {
                 self.cfg.servers.push(ServerProfile {
                     id: uuid::Uuid::new_v4().to_string(),
                     name: format!("Server {}", self.cfg.servers.len() + 1),
+                    ..Default::default()
+                });
+            }
+            if ui.button("🎮 Add demo server").clicked() {
+                self.cfg.servers.push(ServerProfile {
+                    id: uuid::Uuid::new_v4().to_string(),
+                    name: format!("Demo {}", self.cfg.servers.len() + 1),
+                    demo: true,
                     ..Default::default()
                 });
             }
@@ -1094,7 +1680,63 @@ impl RustCopilotApp {
                 if ui.button("Test alert").clicked() {
                     self.alerts.alert("RustCopilotPro", "Test notification");
                 }
+                if ui.button("🪄 Discord-сводка").clicked() {
+                    self.send_discord_summary();
+                }
             });
+        });
+    }
+
+    /// Server summary embed to the configured Discord webhook (old PRO feature).
+    fn send_discord_summary(&mut self) {
+        let webhook = self.cfg.notifications.discord_webhook.trim().to_string();
+        if webhook.is_empty() {
+            self.log("discord: webhook не задан");
+            return;
+        }
+        let mut descr = String::new();
+        for h in &self.manager.servers {
+            let st = h.state.read().unwrap();
+            let (online, queue) = st
+                .info
+                .as_ref()
+                .map(|i| (i.players, i.queued_players))
+                .unwrap_or((0, 0));
+            let time = st
+                .time
+                .as_ref()
+                .map(|t| format!("{:.1}ч", t.time))
+                .unwrap_or_else(|| "?".into());
+            let mates: Vec<String> = st
+                .team
+                .as_ref()
+                .map(|t| {
+                    t.members
+                        .iter()
+                        .filter(|m| m.is_online)
+                        .map(|m| m.name.clone())
+                        .collect()
+                })
+                .unwrap_or_default();
+            descr.push_str(&format!(
+                "**Сервер:** {}\n**Онлайн:** {} (очередь: {})\n**Игровое время:** {}\n**Тиммейты в сети:** {}\n\n",
+                h.name(),
+                online,
+                queue,
+                time,
+                if mates.is_empty() { "никого".to_string() } else { mates.join(", ") }
+            ));
+        }
+        let embed = crate::alerts::discord::DiscordEmbed {
+            title: "🪄 Сводка по серверу Rust".into(),
+            description: descr,
+            color: crate::alerts::discord::COLOR_INFO,
+        };
+        self.log("discord: сводка отправляется");
+        self.runtime.spawn(async move {
+            if let Err(e) = crate::alerts::discord::send_embed(&webhook, &embed).await {
+                tracing::warn!("discord summary failed: {e}");
+            }
         });
     }
 

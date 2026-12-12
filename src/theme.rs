@@ -1,7 +1,7 @@
 use eframe::egui;
 use egui::{Color32, Visuals};
 
-pub const THEMES: &[&str] = &["Rust Orange", "Dark", "Nord", "Cyberpunk", "Light"];
+pub const THEMES: &[&str] = &["PRO Dark", "Rust Orange", "Dark", "Nord", "Cyberpunk", "Light"];
 
 pub struct Theme {
     pub name: String,
@@ -19,6 +19,7 @@ impl Theme {
     fn colors(&self) -> (Color32, Color32, Color32) {
         // (accent, bg, panel)
         match self.name.as_str() {
+            "PRO Dark" => (Color32::from_rgb(206, 66, 43), Color32::from_rgb(13, 15, 21), Color32::from_rgb(22, 25, 32)),
             "Nord" => (Color32::from_rgb(136, 192, 208), Color32::from_rgb(46, 52, 64), Color32::from_rgb(59, 66, 82)),
             "Cyberpunk" => (Color32::from_rgb(255, 0, 170), Color32::from_rgb(10, 8, 20), Color32::from_rgb(24, 16, 40)),
             "Light" => (Color32::from_rgb(200, 80, 20), Color32::from_rgb(245, 243, 238), Color32::from_rgb(232, 229, 224)),

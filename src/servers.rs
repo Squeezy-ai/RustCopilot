@@ -1,5 +1,5 @@
 use crate::companion::client::{run_connection, Command};
-use crate::companion::client_events::{self, Event};
+use crate::companion::client_events::Event;
 use crate::companion::{proto, ServerState};
 use crate::config::ServerProfile;
 use std::sync::{Arc, RwLock};
@@ -55,12 +55,21 @@ impl ServerManager {
         for p in profiles.iter().filter(|p| p.enabled) {
             let state = Arc::new(RwLock::new(ServerState::default()));
             let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
-            self.runtime.spawn(run_connection(
-                p.clone(),
-                state.clone(),
-                cmd_rx,
-                self.event_tx.clone(),
-            ));
+            if p.demo {
+                self.runtime.spawn(crate::companion::demo::run_demo_connection(
+                    p.clone(),
+                    state.clone(),
+                    cmd_rx,
+                    self.event_tx.clone(),
+                ));
+            } else {
+                self.runtime.spawn(run_connection(
+                    p.clone(),
+                    state.clone(),
+                    cmd_rx,
+                    self.event_tx.clone(),
+                ));
+            }
             self.servers.push(ServerHandle {
                 profile: p.clone(),
                 state,

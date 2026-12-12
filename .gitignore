@@ -2,3 +2,4 @@
 Cargo.lock.orig
 *.log
 .vibe/
+RustCopilot.exe_extracted/

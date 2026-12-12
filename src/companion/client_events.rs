@@ -6,7 +6,10 @@ pub enum Event {
     Connected(String),
     Disconnected(String),
     MarkersUpdated(Vec<AppMarker>),
-    TeamMessage(AppTeamMessage),
+    TeamMessage {
+        server: String,
+        message: AppTeamMessage,
+    },
     EntityChanged {
         server: String,
         entity_id: u32,

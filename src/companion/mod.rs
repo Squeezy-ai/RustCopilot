@@ -1,5 +1,6 @@
 pub mod client;
 pub mod client_events;
+pub mod demo;
 
 /// Generated from rustplus.proto (official Rust+ companion protocol).
 pub mod proto {

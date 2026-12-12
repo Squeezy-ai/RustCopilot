@@ -68,19 +68,32 @@ async fn session(
     rx: &mut mpsc::UnboundedReceiver<Command>,
     event_tx: &mpsc::UnboundedSender<client_events::Event>,
 ) -> anyhow::Result<()> {
-    // Connect through the Facepunch Rust+ relay (direct IP sockets were removed in Nov 2026).
-    let url = format!("wss://{RELAY_HOST}/socket/{}", profile.server_id);
+    // Connection mode: direct to the game server (legacy) when ip is set,
+    // otherwise through the Facepunch Rust+ relay (direct sockets were removed
+    // in Nov 2026 for companion-pairing accounts).
+    let (url, direct) = match profile.ip.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(ip) => {
+            let port = profile.port.unwrap_or(28082);
+            (format!("wss://{ip}:{port}"), true)
+        }
+        None => (
+            format!("wss://{RELAY_HOST}/socket/{}", profile.server_id),
+            false,
+        ),
+    };
     let mut req = url.as_str().into_client_request()?;
-    req.headers_mut().insert(
-        "Origin",
-        HeaderValue::from_static("https://app.playrust.com"),
-    );
-    // Auth travels as a second subprotocol: base64url-encoded companion token.
-    let auth = base64_url_encode(&profile.player_token.to_le_bytes());
-    req.headers_mut().insert(
-        "Sec-WebSocket-Protocol",
-        HeaderValue::from_str(&format!("rustplus.auth.v1, {auth}"))?,
-    );
+    if !direct {
+        req.headers_mut().insert(
+            "Origin",
+            HeaderValue::from_static("https://app.playrust.com"),
+        );
+        // Auth travels as a second subprotocol: base64url-encoded companion token.
+        let auth = base64_url_encode(&profile.player_token.to_le_bytes());
+        req.headers_mut().insert(
+            "Sec-WebSocket-Protocol",
+            HeaderValue::from_str(&format!("rustplus.auth.v1, {auth}"))?,
+        );
+    }
 
     let (ws, _resp) = tokio_tungstenite::connect_async(req).await?;
     let (mut sink, mut stream) = ws.split();
@@ -91,7 +104,7 @@ async fn session(
         s.last_error = None;
     }
     let _ = event_tx.send(client_events::Event::Connected(profile.name.clone()));
-    tracing::info!(server = %profile.name, "connected via relay");
+    tracing::info!(server = %profile.name, direct, "connected");
 
     let mut seq: u32 = 0;
     let mut pending: Vec<Pending> = Vec::new();
@@ -300,8 +313,8 @@ fn apply_broadcast(
         s.team = Some(tc.team_info);
     }
     if let Some(tm) = bc.team_message {
-        event_tx.send(client_events::Event::TeamMessage(tm.message.clone())).ok();
         let m = tm.message;
+        event_tx.send(client_events::Event::TeamMessage { server: profile.name.clone(), message: m.clone() }).ok();
         s.chat.push(m);
         if s.chat.len() > 500 { s.chat.remove(0); }
     }

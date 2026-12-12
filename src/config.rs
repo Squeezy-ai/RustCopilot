@@ -12,6 +12,15 @@ pub struct ServerProfile {
     pub player_token: i32,
     /// SteamID64 of the paired account
     pub steam_id: u64,
+    /// Optional direct connection (legacy mode): server IP with Rust+ port (usually 28082).
+    /// When set, the client connects straight to the game server instead of the Facepunch relay.
+    #[serde(default)]
+    pub ip: Option<String>,
+    #[serde(default)]
+    pub port: Option<u16>,
+    /// Demo profile: no network at all, synthetic data for trying the app.
+    #[serde(default)]
+    pub demo: bool,
     #[serde(default = "default_enabled")]
     pub enabled: bool,
 }
@@ -60,7 +69,7 @@ pub struct UiCfg {
 impl Default for UiCfg {
     fn default() -> Self {
         Self {
-            theme: "Rust Orange".into(),
+            theme: "PRO Dark".into(),
             font_scale: 1.0,
         }
     }

@@ -62,3 +62,69 @@
   неизвестные токены → `Other`.
 - Используется картой (подписи маркеров) и экраном устройств (названия предметов
   вместо сырых id).
+
+## `power.rs` — калькулятор электрики (порт `rustassist/tools/power.py`)
+
+- `consumers() -> Vec<(&'static str, f64)>` — справочное потребление устройств
+  в rW (Auto Turret 10, Tesla Coil 25, …).
+- `SOURCES: &[(&str, f64, &str)]` — источники (имя, макс. rW, примечание);
+  `BATTERIES: &[(&str, f64, f64)]` — батареи (имя, ёмкость rWm, отдача rW).
+- `calculate(loads, sources, battery, battery_count) -> PowerResult` —
+  потребление/генерация/ёмкость/отдача, `surplus = generation - consumption`,
+  `runtime_hours = capacity / consumption` (если оба > 0) и до трёх
+  предупреждений (отдача батарей, нехватка питания без батарей, время полной
+  зарядки) — семантика 1:1 с Python.
+
+## `cameras.rs` — записная книжка CCTV-камер
+
+- `CameraEntry { id, name, code }`, `CameraBook { entries }` (serde JSON).
+- `add(name, code) -> id` (UUID v4), `update(id, name, code)`,
+  `remove(id)` (неизвестный id — no-op), `save`/`load` (pretty JSON).
+
+## `chat_commands.rs` — команды из игрового чата (порт `core.py`)
+
+- `parse(text, prefix) -> Option<ChatCommand>` — префикс `!`, без учёта
+  регистра; алиасы: время/тим/команда/онлайн/помощь; `Timer { seconds }`
+  требует корректной длительности, иначе `None`.
+- `parse_duration(s) -> Option<f64>` — «5m», «90s», «2h», «1h30m», «1h 20m»,
+  голое число = минуты, русские единицы `с`/`м`/`ч`; мусор/нуль → `None`.
+
+## `knowledge.rs` — база знаний (из старой RustCopilot PRO)
+
+- `CraftEntry` + `crafts()` — крафты (AK, SAR, Thompson, MP5, C4, ракета,
+  разрывные, сачель, турель) с категориями и примечаниями.
+- `BuildingEntry` + `buildings()` — HP построек, расход на рейд, часы распада
+  (0 = нет данных).
+- `ComponentEntry { …, confidence }` + `components()` — компоненты, где
+  искать, выход переработки и назначение; `Confidence::{Verified,
+  Approximate}` помечает проверенные (МВК, шестерёнки) и приблизительные
+  данные (остальные — сверить с вики).
+- `monuments_ru()` — токены монументов → русские имена.
+- `cctv_codes()` — коды CCTV-камер по монументам (8 монументов, 28 кодов:
+  нефтяные вышки, бандитский лагерь, аэропорт, Сфера, электростанция,
+  столовая, ракетная шахта).
+- `decay_remaining(hp, max_hp, decay_hours) -> Option<f64>` — часы до
+  разрушения при текущем HP; `None` при `decay_hours == 0`.
+
+## `recycler.rs` — калькулятор переработчика
+
+- `RECYCLER_DB` — вход → `[(выход, кол-во)]` (данные старой версии, помечены
+  комментом «сверить с вики»).
+- `recycle(item, count, in_safe_zone)` — множитель 0.8 (сейф-зона) / 1.0
+  (монумент), дробная часть отбрасывается; `recycle_line(item, count, mult)`
+  — то же с явным множителем. Скрап попадает в `RecycleResult.scrap`,
+  остальное — в `items`. Неизвестный предмет → `None`.
+
+## `enemies.rs` — трекер врагов (порт `resolve_player_universal`)
+
+- `parse_player_input(s)` — 17-значный SteamID64 или ссылка
+  `https://battlemetrics.com/players/{id}` → `Option<u64>`.
+- `resolve(id) -> EnemyStatus` (async) — Steam XML
+  (`profiles/{id}?xml=1`, User-Agent `RustCopilot/1.0`, парс тегов без
+  regex); при неудаче и BM-подобном id — BattleMetrics JSON
+  (`?include=server`, берётся nickname/status/имя сервера). Ошибка:
+  «Игрок не найден. Проверьте SteamID64 или ссылку BattleMetrics».
+- `EnemyWatcher` — `track`/`untrack`/`tracked` + `poll_once()` (async):
+  события `CameOnline` / `ServerChanged` / `WentOffline`; первое добавление —
+  без события, при ошибке сети состояние сохраняется. Логика сравнения —
+  чистая функция `diff_states` (тестируется без сети).
