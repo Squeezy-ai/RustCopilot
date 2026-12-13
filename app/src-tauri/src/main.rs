@@ -1450,6 +1450,19 @@ fn warn_no_webview2(found_local: bool, bad_env: Option<String>) -> ! {
         std::process::exit(1);
     }
 
+    // Защита от цикла: после попытки автоустановки второй раз не спрашиваем.
+    if std::env::var_os("RUSTCOPILOT_WV2_INSTALL_DONE").is_some() {
+        unsafe {
+            MessageBoxW(
+                None,
+                w!("Установка WebView2 Runtime не помогла.\n\n1) Скачайте Evergreen Bootstrapper вручную:\nhttps://developer.microsoft.com/microsoft-edge/webview2\n2) Установите и запустите программу снова.\n\nЕсли не помогает — перезагрузите ПК после установки."),
+                w!("RustCopilotPro — WebView2 Runtime"),
+                MB_OK | MB_ICONERROR | MB_SETFOREGROUND,
+            );
+        }
+        std::process::exit(1);
+    }
+
     let q = w!("Не найден Microsoft Edge WebView2 Runtime (нужен для интерфейса программы).\n\nСкачать и установить автоматически?\n(~2 МБ, нужен интернет; Windows попросит подтвердить установку)\n\n«Нет» — открою инструкцию для ручной установки.");
     let answer = unsafe {
         MessageBoxW(
@@ -1460,9 +1473,12 @@ fn warn_no_webview2(found_local: bool, bad_env: Option<String>) -> ! {
         )
     };
     if answer == IDYES && install_webview2() {
-        // Рантайм установлен — перезапускаем программу.
+        // Рантайм установлен — перезапускаем программу (с меткой попытки,
+        // чтобы при неудаче не зациклиться на вопросе об установке).
         if let Ok(exe) = std::env::current_exe() {
-            let _ = std::process::Command::new(exe).spawn();
+            let _ = std::process::Command::new(exe)
+                .env("RUSTCOPILOT_WV2_INSTALL_DONE", "1")
+                .spawn();
         }
         std::process::exit(0);
     }
