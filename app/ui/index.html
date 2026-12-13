@@ -127,19 +127,23 @@
   input[type="checkbox"] { accent-color: var(--accent); width: auto; }
 
   /* числовые поля: убрать родной счётчик (белая коробка с треугольниками) */
-  input[type="number"] { appearance: textfield; -moz-appearance: textfield; }
+  input[type="number"] { -webkit-appearance: textfield; -moz-appearance: textfield; appearance: textfield; }
   input[type="number"]::-webkit-outer-spin-button,
-  input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; display: none; }
+  input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none !important; margin: 0 !important; display: none !important; }
   /* обёртка с кастомными кнопками −/+ */
   .num-wrap { display: flex; align-items: stretch; gap: 6px; }
   .num-wrap input { flex: 1; text-align: center; }
   .num-btn {
     width: 38px; flex-shrink: 0; padding: 0; font-size: 16px; font-weight: 800;
     background: rgba(7, 8, 11, .6); border: 1px solid var(--border); border-radius: 10px;
-    color: var(--text); cursor: pointer; transition: all .15s ease;
+    color: var(--text); cursor: pointer; transition: all .15s ease; outline: none;
   }
   .num-btn:hover { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
   .num-btn:active { transform: scale(.94); }
+  .num-btn:focus, .num-btn:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  /* убрать белый браузерный focus-ring у всех кнопок */
+  button { outline: none; }
+  button:focus:not(:focus-visible), button:focus-visible { outline: none; }
 
   /* ================= свитч-плитки ================= */
   .tw-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
