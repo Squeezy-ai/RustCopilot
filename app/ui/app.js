@@ -1124,6 +1124,14 @@ async function loadColor() {
 }
 
 // ---------- кастомные дропдауны (замена старых <select>) ----------
+// Шаг для числовых полей с кнопками −/+.
+function numStep(inp, d, min) {
+  const v = Math.max(min ?? 1, (parseFloat(inp.value) || 0) + d);
+  inp.value = v;
+  inp.dispatchEvent(new Event('input', { bubbles: true }));
+  inp.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
 function enhanceSelect(sel) {
   if (sel.dataset.enhanced) return;
   sel.dataset.enhanced = '1';

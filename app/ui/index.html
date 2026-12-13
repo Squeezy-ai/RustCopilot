@@ -126,6 +126,21 @@
   input[type="range"]::-webkit-slider-thumb:hover { transform: scale(1.2); }
   input[type="checkbox"] { accent-color: var(--accent); width: auto; }
 
+  /* числовые поля: убрать родной счётчик (белая коробка с треугольниками) */
+  input[type="number"] { appearance: textfield; -moz-appearance: textfield; }
+  input[type="number"]::-webkit-outer-spin-button,
+  input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; display: none; }
+  /* обёртка с кастомными кнопками −/+ */
+  .num-wrap { display: flex; align-items: stretch; gap: 6px; }
+  .num-wrap input { flex: 1; text-align: center; }
+  .num-btn {
+    width: 38px; flex-shrink: 0; padding: 0; font-size: 16px; font-weight: 800;
+    background: rgba(7, 8, 11, .6); border: 1px solid var(--border); border-radius: 10px;
+    color: var(--text); cursor: pointer; transition: all .15s ease;
+  }
+  .num-btn:hover { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+  .num-btn:active { transform: scale(.94); }
+
   /* ================= свитч-плитки ================= */
   .tw-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
   .switch-item {
@@ -394,7 +409,11 @@
         <option value="hqm">HQM (Armored) — макс. 2000 HP (12 часов)</option>
       </select>
       <label>Текущее здоровье (HP)</label>
-      <input id="decay_hp" type="number" placeholder="250" value="250">
+      <div class="num-wrap">
+        <button type="button" class="num-btn" onclick="numStep($('decay_hp'),-50,1)">−</button>
+        <input id="decay_hp" type="number" placeholder="250" value="250">
+        <button type="button" class="num-btn" onclick="numStep($('decay_hp'),50,1)">+</button>
+      </div>
       <button class="primary" onclick="calcDecay()">Рассчитать время разрушения</button>
       <div id="decay-result" class="result-box">Введите текущее HP постройки...</div>
     </div>
@@ -422,7 +441,11 @@
         <label>Компонент</label>
         <select id="rec_item"></select>
         <label>Количество</label>
-        <input id="rec_count" type="number" value="1" min="1">
+        <div class="num-wrap">
+          <button type="button" class="num-btn" onclick="numStep($('rec_count'),-1,1)">−</button>
+          <input id="rec_count" type="number" value="1" min="1">
+          <button type="button" class="num-btn" onclick="numStep($('rec_count'),1,1)">+</button>
+        </div>
         <div style="display:flex; gap:10px;">
           <button class="primary" onclick="addRecycleItem()">+ Добавить</button>
           <button class="secondary" onclick="clearRecycleList()">Очистить</button>
