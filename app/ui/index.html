@@ -152,7 +152,8 @@
   }
   .raid-tile:hover { border-color: rgba(255, 90, 60, .5); background: var(--accent-soft); transform: translateY(-2px); box-shadow: 0 6px 18px rgba(255, 90, 60, .12); }
   .raid-tile:active { transform: translateY(0); }
-  .raid-tile .rt-icon { font-size: 20px; }
+  .raid-tile .rt-icon { height: 26px; display: flex; align-items: center; }
+  .raid-tile .rt-icon svg, .raid-target .rd-icon svg { display: block; }
   .raid-tile .rt-name { font-size: 13px; font-weight: 700; margin-top: 6px; }
   .raid-tile .rt-cost { font-size: 11px; color: var(--muted); margin-top: 3px; }
   .raid-tile .rt-cost b { color: var(--accent); }
@@ -162,7 +163,7 @@
     transition: border-color .15s;
   }
   .raid-target:hover { border-color: var(--border); }
-  .raid-target .rd-icon { font-size: 18px; }
+  .raid-target .rd-icon { font-size: 18px; display: flex; align-items: center; }
   .raid-target .rd-name { flex: 1; font-size: 13px; font-weight: 600; }
   .raid-target .rd-sub { display: block; font-size: 11px; color: var(--muted); font-weight: 400; margin-top: 2px; }
   .raid-target .rd-count { min-width: 34px; text-align: center; font-weight: 800; font-size: 14px; }
@@ -203,11 +204,11 @@
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
   .hsel-btn::after {
-    content: ''; position: absolute; right: 13px; top: 50%; width: 8px; height: 8px;
-    border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted);
-    transform: translateY(-70%) rotate(45deg); transition: transform .2s;
+    content: ''; position: absolute; right: 14px; top: 50%; width: 8px; height: 8px; margin-top: -6px;
+    border-right: 2px solid var(--accent); border-bottom: 2px solid var(--accent);
+    transform: rotate(45deg); transition: all .2s ease;
   }
-  .hsel-wrap.open .hsel-btn::after { transform: translateY(-30%) rotate(-135deg); }
+  .hsel-wrap.open .hsel-btn::after { margin-top: -3px; transform: rotate(-135deg); }
   .hsel-btn:hover, .hsel-wrap.open .hsel-btn { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
   .hsel-panel {
     position: absolute; top: calc(100% + 6px); left: 0; right: 0; z-index: 60;

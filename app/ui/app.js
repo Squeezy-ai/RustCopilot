@@ -122,18 +122,90 @@ async function detectServer() {
 }
 
 // ---------- рейд-калькулятор ----------
+// SVG-иконки конструкций (у каждой свой вид: двери, стены, турель, TC).
+const svgDoor = (fill, line, handle) =>
+  `<svg width="26" height="26" viewBox="0 0 24 24" fill="none">
+    <rect x="5.5" y="2.5" width="13" height="19" rx="1.6" fill="${fill}" stroke="${line}" stroke-width="1.1"/>
+    <line x1="9.4" y1="3.2" x2="9.4" y2="20.8" stroke="${line}" stroke-width="1"/>
+    <line x1="13.2" y1="3.2" x2="13.2" y2="20.8" stroke="${line}" stroke-width="1"/>
+    <circle cx="16.2" cy="12.3" r="1.25" fill="${handle}"/>
+  </svg>`;
+const svgGarage = () =>
+  `<svg width="26" height="26" viewBox="0 0 24 24" fill="none">
+    <rect x="3.5" y="4.5" width="17" height="15" rx="1.6" fill="#aeb6c4" stroke="#6f7889" stroke-width="1.1"/>
+    <line x1="4" y1="8.4" x2="20" y2="8.4" stroke="#7d8595" stroke-width="1.1"/>
+    <line x1="4" y1="12" x2="20" y2="12" stroke="#7d8595" stroke-width="1.1"/>
+    <line x1="4" y1="15.6" x2="20" y2="15.6" stroke="#7d8595" stroke-width="1.1"/>
+  </svg>`;
+const svgArmoredDoor = () =>
+  `<svg width="26" height="26" viewBox="0 0 24 24" fill="none">
+    <rect x="5.5" y="2.5" width="13" height="19" rx="1.6" fill="#b5453a" stroke="#7e2b24" stroke-width="1.1"/>
+    <path d="M7.2 15 L12 10.2 L16.8 15" stroke="#f2e9e4" stroke-width="1.7" fill="none" stroke-linecap="round"/>
+    <path d="M7.2 19 L12 14.2 L16.8 19" stroke="#f2e9e4" stroke-width="1.7" fill="none" stroke-linecap="round" opacity=".55"/>
+  </svg>`;
+const svgWall = (fill, line) =>
+  `<svg width="26" height="26" viewBox="0 0 24 24" fill="none">
+    <rect x="4" y="3" width="16" height="18" rx="1.4" fill="${fill}" stroke="${line}" stroke-width="1.1"/>
+    <line x1="4.2" y1="9" x2="19.8" y2="9" stroke="${line}" stroke-width="1"/>
+    <line x1="4.2" y1="15" x2="19.8" y2="15" stroke="${line}" stroke-width="1"/>
+    <line x1="12" y1="3.2" x2="12" y2="8.8" stroke="${line}" stroke-width="1"/>
+    <line x1="8" y1="9.2" x2="8" y2="14.8" stroke="${line}" stroke-width="1"/>
+    <line x1="16" y1="9.2" x2="16" y2="14.8" stroke="${line}" stroke-width="1"/>
+    <line x1="12" y1="15.2" x2="12" y2="20.8" stroke="${line}" stroke-width="1"/>
+  </svg>`;
+const svgMetalWall = () =>
+  `<svg width="26" height="26" viewBox="0 0 24 24" fill="none">
+    <rect x="4" y="3" width="16" height="18" rx="1.4" fill="#98a1b0" stroke="#5f6878" stroke-width="1.1"/>
+    <rect x="4" y="3" width="16" height="5" rx="1.4" fill="#aab3c2"/>
+    <line x1="4.2" y1="11.5" x2="19.8" y2="11.5" stroke="#7d8595" stroke-width="1"/>
+    <line x1="4.2" y1="17" x2="19.8" y2="17" stroke="#7d8595" stroke-width="1"/>
+    <circle cx="7" cy="5.5" r=".9" fill="#5f6878"/><circle cx="17" cy="5.5" r=".9" fill="#5f6878"/>
+    <circle cx="7" cy="14" r=".9" fill="#5f6878"/><circle cx="17" cy="14" r=".9" fill="#5f6878"/>
+    <circle cx="7" cy="19.5" r=".9" fill="#5f6878"/><circle cx="17" cy="19.5" r=".9" fill="#5f6878"/>
+  </svg>`;
+const svgHqmWall = () =>
+  `<svg width="26" height="26" viewBox="0 0 24 24" fill="none">
+    <rect x="4" y="3" width="16" height="18" rx="1.4" fill="#6e4a4a" stroke="#472e2e" stroke-width="1.1"/>
+    <path d="M5 9 L8 6 L11 9 L14 6 L17 9 L20 6" stroke="#e8d8c8" stroke-width="1.4" fill="none" opacity=".85"/>
+    <path d="M5 15 L8 12 L11 15 L14 12 L17 15 L20 12" stroke="#e8d8c8" stroke-width="1.4" fill="none" opacity=".55"/>
+    <path d="M5 21 L8 18 L11 21 L14 18 L17 21 L20 18" stroke="#e8d8c8" stroke-width="1.4" fill="none" opacity=".3"/>
+  </svg>`;
+const svgExternalWall = () =>
+  `<svg width="26" height="26" viewBox="0 0 24 24" fill="none">
+    <rect x="3" y="7" width="18" height="14" rx="1.4" fill="#8d8f96" stroke="#5c5e66" stroke-width="1.1"/>
+    <rect x="3" y="4" width="4" height="3.5" rx="1" fill="#8d8f96" stroke="#5c5e66" stroke-width="1"/>
+    <rect x="10" y="4" width="4" height="3.5" rx="1" fill="#8d8f96" stroke="#5c5e66" stroke-width="1"/>
+    <rect x="17" y="4" width="4" height="3.5" rx="1" fill="#8d8f96" stroke="#5c5e66" stroke-width="1"/>
+    <line x1="3.2" y1="13" x2="20.8" y2="13" stroke="#5c5e66" stroke-width="1"/>
+    <line x1="3.2" y1="17.5" x2="20.8" y2="17.5" stroke="#5c5e66" stroke-width="1"/>
+  </svg>`;
+const svgTurret = () =>
+  `<svg width="26" height="26" viewBox="0 0 24 24" fill="none">
+    <rect x="8.5" y="9.5" width="7" height="7" rx="1.6" fill="#9aa3b2" stroke="#5f6878" stroke-width="1"/>
+    <rect x="10.2" y="6.4" width="3.6" height="3" rx="1" fill="#7d8595"/>
+    <rect x="15" y="11.6" width="6.5" height="2.4" rx="1.2" fill="#9aa3b2" stroke="#5f6878" stroke-width=".8"/>
+    <path d="M8.5 21 L10.6 16.8 H13.4 L15.5 21 Z" fill="#6b7484"/>
+  </svg>`;
+const svgToolbox = () =>
+  `<svg width="26" height="26" viewBox="0 0 24 24" fill="none">
+    <rect x="4" y="9.5" width="16" height="10" rx="1.6" fill="#c23b3b" stroke="#8a2424" stroke-width="1.1"/>
+    <path d="M9 9.5 V8 a3 3 0 0 1 6 0 v1.5" stroke="#8a93a8" stroke-width="1.6" fill="none"/>
+    <rect x="10.8" y="11" width="2.4" height="3.4" rx=".6" fill="#f0d24a" stroke="#8a2424" stroke-width=".7"/>
+    <line x1="4.2" y1="14.5" x2="19.8" y2="14.5" stroke="#8a2424" stroke-width="1"/>
+  </svg>`;
+
 const RAID_DB = [
-  { name: 'Деревянная дверь', icon: '🚪', c4: 1, rockets: 1, satchels: 2, explo: 19, sulfur: 300, desc: '19 разрывных 5.56 или 2 сачели' },
-  { name: 'Железная дверь (Sheet Metal)', icon: '🚪', c4: 1, rockets: 2, satchels: 4, explo: 63, sulfur: 1575, desc: '1 ракета + 8 разрывных или 63 разрывных 5.56' },
-  { name: 'Гаражная дверь (Garage Door)', icon: '🚪', c4: 2, rockets: 3, satchels: 9, explo: 150, sulfur: 3750, desc: '3 ракеты или 150 разрывных 5.56' },
-  { name: 'МВК дверь (Armored Door)', icon: '🚪', c4: 3, rockets: 5, satchels: 15, explo: 250, sulfur: 6250, desc: '5 ракет или 2 C4 + 30 разрывных' },
-  { name: 'Деревянная стена', icon: '🧱', c4: 1, rockets: 2, satchels: 3, explo: 49, sulfur: 1225, desc: '49 разрывных 5.56 или 3 сачели' },
-  { name: 'Каменная стена', icon: '🧱', c4: 2, rockets: 4, satchels: 10, explo: 185, sulfur: 4400, desc: '2 C4 (4400 серы) или 4 ракеты (5600 серы)' },
-  { name: 'Железная стена', icon: '🧱', c4: 4, rockets: 8, satchels: 23, explo: 400, sulfur: 8800, desc: '4 C4 (8800 серы) или 8 ракет (11200 серы)' },
-  { name: 'МВК стена', icon: '🧱', c4: 8, rockets: 15, satchels: 46, explo: 799, sulfur: 17600, desc: '8 C4 (17600 серы) или 15 ракет (21000 серы)' },
-  { name: 'Автоматическая турель', icon: '🔫', c4: 1, rockets: 4, satchels: 2, explo: 112, sulfur: 960, desc: '2 сачели (960 серы) или 3 скоростные ракеты (300 серы)' },
-  { name: 'Шкаф с инструментами (TC)', icon: '🧰', c4: 1, rockets: 1, satchels: 1, explo: 10, sulfur: 250, desc: '10 разрывных 5.56 или 1 сачель' },
-  { name: 'Внешняя каменная стена', icon: '🧱', c4: 2, rockets: 4, satchels: 10, explo: 185, sulfur: 4400, desc: '2 C4 или 4 ракеты' },
+  { name: 'Деревянная дверь', icon: svgDoor('#b0793f', '#7e5322', '#3a2a12'), c4: 1, rockets: 1, satchels: 2, explo: 19, sulfur: 300, desc: '19 разрывных 5.56 или 2 сачели' },
+  { name: 'Железная дверь (Sheet Metal)', icon: svgDoor('#9aa3b2', '#5f6878', '#e8ecf4'), c4: 1, rockets: 2, satchels: 4, explo: 63, sulfur: 1575, desc: '1 ракета + 8 разрывных или 63 разрывных 5.56' },
+  { name: 'Гаражная дверь (Garage Door)', icon: svgGarage(), c4: 2, rockets: 3, satchels: 9, explo: 150, sulfur: 3750, desc: '3 ракеты или 150 разрывных 5.56' },
+  { name: 'МВК дверь (Armored Door)', icon: svgArmoredDoor(), c4: 3, rockets: 5, satchels: 15, explo: 250, sulfur: 6250, desc: '5 ракет или 2 C4 + 30 разрывных' },
+  { name: 'Деревянная стена', icon: svgWall('#a06c33', '#6e451c'), c4: 1, rockets: 2, satchels: 3, explo: 49, sulfur: 1225, desc: '49 разрывных 5.56 или 3 сачели' },
+  { name: 'Каменная стена', icon: svgWall('#8d8f96', '#5c5e66'), c4: 2, rockets: 4, satchels: 10, explo: 185, sulfur: 4400, desc: '2 C4 (4400 серы) или 4 ракеты (5600 серы)' },
+  { name: 'Железная стена', icon: svgMetalWall(), c4: 4, rockets: 8, satchels: 23, explo: 400, sulfur: 8800, desc: '4 C4 (8800 серы) или 8 ракет (11200 серы)' },
+  { name: 'МВК стена', icon: svgHqmWall(), c4: 8, rockets: 15, satchels: 46, explo: 799, sulfur: 17600, desc: '8 C4 (17600 серы) или 15 ракет (21000 серы)' },
+  { name: 'Автоматическая турель', icon: svgTurret(), c4: 1, rockets: 4, satchels: 2, explo: 112, sulfur: 960, desc: '2 сачели (960 серы) или 3 скоростные ракеты (300 серы)' },
+  { name: 'Шкаф с инструментами (TC)', icon: svgToolbox(), c4: 1, rockets: 1, satchels: 1, explo: 10, sulfur: 250, desc: '10 разрывных 5.56 или 1 сачель' },
+  { name: 'Внешняя каменная стена', icon: svgExternalWall(), c4: 2, rockets: 4, satchels: 10, explo: 185, sulfur: 4400, desc: '2 C4 или 4 ракеты' },
 ];
 
 // Сера за 1 штуку: C4 — 2200, ракета — 1400 (для расчёта экономии).
