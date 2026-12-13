@@ -1,5 +1,7 @@
 // RustCopilotPro — Tauri edition. Ядро: конфиг, подключение, бот, статусы.
 // Остальные вкладки подключаются командами поверх этого же состояния.
+// Без консольного окна в release-сборке.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod alerts;
 mod bot;
