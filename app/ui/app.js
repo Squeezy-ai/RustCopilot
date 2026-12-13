@@ -339,11 +339,144 @@ listen('server-event', (ev) => {
 });
 
 // ---------- бот ----------
+// Собирает инлайн-клавиатуру умной электрики: "kbdsw2:{id};{label};{1|0};..."
+function buildSwitchKeyboard(entities) {
+  const entries = entities
+    .filter((e) => e.value != null)
+    .map((e) => `${e.id};${e.name};${e.value ? 1 : 0}`);
+  if (!entries.length) return null;
+  return 'kbdsw2:' + entries.join(';');
+}
+
+async function handleBotCommand(rawCmd) {
+  // Нормализация: trim, lowercase, убрать ведущий "/", убрать суффикс "@botname"
+  let cmd = String(rawCmd || '').trim().toLowerCase();
+  cmd = cmd.replace(/^\//, '').replace(/@[a-z0-9_]+$/, '');
+
+  const reply = async (text, desc) => {
+    await invoke('send_bot_reply', { text });
+    appendLog('bot-log', '→ Telegram: ' + desc);
+  };
+
+  try {
+    // Кнопки инлайн-клавиатуры: переключение устройства
+    if (cmd.startsWith('sw_on_') || cmd.startsWith('sw_off_')) {
+      const on = cmd.startsWith('sw_on_');
+      const id = Number(on ? cmd.slice(6) : cmd.slice(7));
+      await invoke('set_entity', { id, value: on });
+      const res = await invoke('get_entities');
+      const ent = (res.entities || []).find((e) => e.id === id);
+      const name = ent ? ent.name : ('#' + id);
+      const kb = buildSwitchKeyboard(res.entities || []);
+      let text = (on ? '✅ ВКЛЮЧЕНО: ' : '⛔ ВЫКЛЮЧЕНО: ') + name;
+      if (kb) text += '\n' + kb;
+      await reply(text, (on ? 'включено ' : 'выключено ') + name);
+      return;
+    }
+
+    // Статус сервера + игровое время
+    if (cmd.includes('онлайн и время') || cmd.includes('статус') || cmd.includes('status')) {
+      const st = await invoke('get_status');
+      if (!st || !st.length || !st[0].connected) {
+        await reply('⛔ Нет подключения к Rust+.', 'статус: нет подключения');
+        return;
+      }
+      const s = st[0];
+      let text = `📡 ${s.name}: ${s.players}/${s.max_players} онлайн`;
+      try {
+        const m = await invoke('get_map');
+        if (m.ok) text += '\n🕐 Игровое время: ' + formatGameTime(m.time);
+      } catch (_) { /* время недоступно — не критично */ }
+      await reply(text, 'статус сервера');
+      return;
+    }
+
+    // Игровое время
+    if (cmd.includes('время') || cmd.includes('time')) {
+      const m = await invoke('get_map');
+      if (m.ok) {
+        await reply('🕐 Игровое время: ' + formatGameTime(m.time), 'игровое время');
+      } else {
+        await reply(String(m.error || 'Карта не загружена.'), 'время: ошибка');
+      }
+      return;
+    }
+
+    // Состав команды
+    if (cmd.includes('команда') || cmd.includes('team') || cmd.includes('players')) {
+      const m = await invoke('get_map');
+      if (!m.ok) {
+        await reply('Карта не загружена — открой вкладку Карта и нажми «Обновить карту».', 'команда: карта не загружена');
+        return;
+      }
+      const team = m.team || [];
+      const online = team.filter((p) => p.online).length;
+      let text = `👥 Команда (${online}/${team.length}):`;
+      for (const p of team) text += '\n' + (p.online ? '🟢 ' : '⚫ ') + p.name;
+      await reply(text, 'состав команды');
+      return;
+    }
+
+    // Умная электрика: инлайн-клавиатура переключателей
+    if (cmd.includes('умная электрика') || cmd.includes('электрика') || cmd.includes('switch')) {
+      const res = await invoke('get_entities');
+      const kb = buildSwitchKeyboard(res.entities || []);
+      if (!kb) {
+        await reply('🔌 Нет добавленных переключателей.', 'электрика: пусто');
+      } else {
+        await reply(kb, 'электрика: клавиатура');
+      }
+      return;
+    }
+
+    // Отслеживаемые враги
+    if (cmd.includes('враги') || cmd.includes('enemies')) {
+      const res = await invoke('get_tracked');
+      const players = res.players || [];
+      if (!players.length) {
+        await reply('Враги не отслеживаются.', 'враги: пусто');
+        return;
+      }
+      let text = '🎯 Отслеживаемые:';
+      for (const p of players) {
+        const online = String(p.online) === 'Online';
+        text += '\n' + (online ? `🟢 ${p.nickname}` : `⚫ ${p.nickname}`) + (online && p.server ? ` (${p.server})` : '');
+      }
+      await reply(text, 'список врагов');
+      return;
+    }
+
+    // Коды камер
+    if (cmd.includes('коды камер') || cmd.includes('камеры') || cmd.includes('cctv')) {
+      let text = '📹 Коды камер:';
+      if (KNOWLEDGE && KNOWLEDGE.cctv && KNOWLEDGE.cctv.length) {
+        for (const m of KNOWLEDGE.cctv) text += `\n— ${m.monument}: ${m.codes.join(', ')}`;
+      } else {
+        text += '\nСправочник ещё не загружен.';
+      }
+      await reply(text, 'коды камер');
+      return;
+    }
+
+    // Неизвестная команда — с основной reply-клавиатурой
+    await reply(
+      'kbd:🤖 Не понял. Доступно: /status, /time, команда, умная электрика, враги, коды камер.',
+      'неизвестная команда'
+    );
+  } catch (e) {
+    try {
+      await invoke('send_bot_reply', { text: 'Ошибка: ' + e });
+      appendLog('bot-log', '→ Telegram: ошибка обработки');
+    } catch (e2) {
+      appendLog('bot-log', 'ошибка ответа бота: ' + e2);
+    }
+  }
+}
+
 listen('bot-cmd', (ev) => {
   const cmd = ev.payload;
   appendLog('bot-log', '← Telegram: ' + cmd);
-  // Заглушка-ответ; реальные обработчики команд подключаются на следующих этапах.
-  invoke('send_bot_reply', { text: 'Принято: ' + cmd });
+  handleBotCommand(cmd);
 });
 
 function appendLog(id, line) {
