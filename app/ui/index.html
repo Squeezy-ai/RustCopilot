@@ -81,7 +81,10 @@
     background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
     padding: 20px; margin-bottom: 16px; backdrop-filter: blur(14px);
     box-shadow: 0 10px 30px rgba(0, 0, 0, .35), inset 0 1px 0 rgba(255, 255, 255, .04);
+    position: relative;
   }
+  /* Открытый дропдаун должен перекрывать соседние карточки (backdrop-filter создаёт свой слой) */
+  .card:has(.hsel-wrap.open) { z-index: 100; }
   .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
   label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 6px; font-weight: 500; }
   input, select, textarea {
