@@ -257,9 +257,47 @@
   </div>
 
   <div id="tweaks" class="tab">
-    <h2>Игровые твики (в стиле V-Vision)</h2>
-    <div class="card">
-      <div class="muted">Цветокоррекция (яркость, контраст, насыщенность, гамма), библиотека прицелов и другие визуальные улучшения из V-Vision будут подключены на этом этапе.</div>
+    <h2>Игровые твики</h2>
+    <div id="tweaks-warning" class="card" style="border-left:3px solid #e0a030;">
+      ⚠ Закройте Rust, нажмите «Применить», затем запустите игру — настройки читаются при старте.
+      Запущенная игра перезапишет client.cfg при выходе.
+    </div>
+    <div id="tweaks-nodir" class="card" style="display:none;">
+      <h3>client.cfg не найден</h3>
+      <p class="muted">Укажи папку Rust вручную (например D:\SteamLibrary\steamapps\common\Rust):</p>
+      <input id="tweaks_dir" placeholder="D:\SteamLibrary\steamapps\common\Rust">
+      <button class="primary" onclick="saveTweaksDir()">Сохранить папку и найти конфиг</button>
+      <div id="tweaks-nodir-status" class="muted"></div>
+    </div>
+    <div id="tweaks-body" style="display:none;">
+      <div class="grid-2">
+        <div class="card">
+          <h3>🔊 Аудио</h3>
+          <p class="muted">Шаги — это игровые звуки: поднимаем их громкость и убираем приглушение за стенами.</p>
+          <div id="tw-audio"></div>
+        </div>
+        <div class="card">
+          <h3>👁 V-Vision</h3>
+          <p class="muted">Видимость и картинка: отключаем затемняющие эффекты, резкость, цветокоррекция.</p>
+          <h4 style="margin:10px 0 6px;">Видимость ночью</h4>
+          <div id="tw-vision-effects"></div>
+          <h4 style="margin:12px 0 6px;">Резкость</h4>
+          <div id="tw-vision-extra"></div>
+          <h4 style="margin:12px 0 6px;">Цветокоррекция</h4>
+          <div class="muted">Яркость, контраст, насыщенность и гамма (как в V-Vision) подключаются на следующем этапе.</div>
+          <h4 style="margin:12px 0 6px;">Прицелы</h4>
+          <div class="muted">Библиотека прицелов (50+ стилей, чёрный голограммный) подключается на следующем этапе.</div>
+        </div>
+      </div>
+      <div class="card" style="margin-top:14px;">
+        <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+          <button class="primary" onclick="applyTweaks()">💾 Применить</button>
+          <button class="secondary" onclick="restoreTweaks()">↩ Вернуть бэкап</button>
+          <button class="secondary" onclick="reloadTweaks()">🔄 Перечитать</button>
+          <span id="tweaks-status" class="muted"></span>
+        </div>
+        <div id="tweaks-path" class="muted" style="margin-top:6px; font-size:12px;"></div>
+      </div>
     </div>
   </div>
 

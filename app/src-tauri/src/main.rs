@@ -18,11 +18,11 @@ mod timers;
 mod tracker;
 mod tweaks;
 
-use config::{Config, ServerProfile};
+use config::Config;
 use servers::ServerManager;
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager, State};
-use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
+use tokio::sync::mpsc::UnboundedSender;
 
 pub struct AppState {
     pub runtime: tokio::runtime::Runtime,
@@ -127,7 +127,7 @@ fn start_bot(state: State<AppState>, app: AppHandle) -> Result<String, String> {
     if token.is_empty() || chat.is_empty() {
         return Err("Укажите bot_token и chat_id в настройках".into());
     }
-    stop_bot(&state);
+    halt_bot(&state);
     let (cmd_tx, mut cmd_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
     let (reply_tx, reply_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
     let handle = bot::spawn_bot(token, chat, cmd_tx, reply_rx, state.runtime.handle().clone());
@@ -145,10 +145,10 @@ fn start_bot(state: State<AppState>, app: AppHandle) -> Result<String, String> {
 
 #[tauri::command]
 fn stop_bot(state: State<AppState>) {
-    stop_bot(&state);
+    halt_bot(&state);
 }
 
-fn stop_bot(state: &State<AppState>) {
+fn halt_bot(state: &State<AppState>) {
     if let Some(h) = state.bot_handle.lock().unwrap().take() {
         h.stop();
     }
@@ -244,6 +244,79 @@ fn recycler_calc(place: usize, level: f32, list: Vec<(String, u32)>) -> serde_js
     serde_json::json!({ "scrap": scrap, "items": items, "mult": mult })
 }
 
+// ---------- игровые твики (client.cfg) ----------
+
+/// Файл, где храним ручной путь до папки Rust (если автопоиск не нашёл).
+fn tweaks_cfg_path() -> std::path::PathBuf {
+    Config::dir().join("tweaks.json")
+}
+
+/// Найти client.cfg: ручной путь из tweaks.json или автопоиск по библиотекам Steam.
+fn tweaks_resolve() -> Option<std::path::PathBuf> {
+    let tcfg = tweaks::TweakCfg::load(&tweaks_cfg_path());
+    let manual = tcfg
+        .rust_dir
+        .as_ref()
+        .map(|d| std::path::PathBuf::from(d).join("cfg").join("client.cfg"))
+        .filter(|p| p.exists());
+    manual.or_else(tweaks::find_rust_cfg)
+}
+
+#[tauri::command]
+fn tweaks_load() -> serde_json::Value {
+    let tcfg = tweaks::TweakCfg::load(&tweaks_cfg_path());
+    match tweaks_resolve() {
+        Some(p) => match std::fs::read_to_string(&p) {
+            Ok(text) => serde_json::json!({
+                "found": true,
+                "path": p.to_string_lossy(),
+                "text": text,
+                "rust_dir": tcfg.rust_dir.unwrap_or_default(),
+            }),
+            Err(e) => serde_json::json!({
+                "found": false, "path": p.to_string_lossy(),
+                "error": format!("не удалось прочитать: {e}"),
+                "rust_dir": tcfg.rust_dir.unwrap_or_default(),
+            }),
+        },
+        None => serde_json::json!({
+            "found": false,
+            "error": "client.cfg не найден",
+            "rust_dir": tcfg.rust_dir.unwrap_or_default(),
+        }),
+    }
+}
+
+#[tauri::command]
+fn tweaks_set_dir(dir: String) -> Result<(), String> {
+    let path = tweaks_cfg_path();
+    let mut c = tweaks::TweakCfg::load(&path);
+    c.rust_dir = if dir.trim().is_empty() {
+        None
+    } else {
+        Some(dir.trim().to_string())
+    };
+    c.save(&path).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn tweaks_apply(text: String) -> Result<String, String> {
+    let path = tweaks_resolve().ok_or("client.cfg не найден — укажи папку Rust вручную")?;
+    tweaks::backup_once(&path).map_err(|e| e.to_string())?;
+    std::fs::write(&path, &text).map_err(|e| format!("write {}: {e}", path.display()))?;
+    Ok(path.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn tweaks_restore() -> Result<String, String> {
+    let path = tweaks_resolve().ok_or("client.cfg не найден — укажи папку Rust вручную")?;
+    match tweaks::restore_backup(&path) {
+        Ok(true) => Ok("Настройки восстановлены из бэкапа.".to_string()),
+        Ok(false) => Ok("Бэкап ещё не создавался.".to_string()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 #[tauri::command]
 fn knowledge_data() -> serde_json::Value {
     let crafts: Vec<serde_json::Value> = knowledge::crafts()
@@ -335,6 +408,10 @@ fn main() {
             recycler_data,
             recycler_calc,
             knowledge_data,
+            tweaks_load,
+            tweaks_set_dir,
+            tweaks_apply,
+            tweaks_restore,
         ])
         .setup(|app| {
             spawn_background(app.handle().clone());

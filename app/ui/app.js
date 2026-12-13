@@ -276,6 +276,178 @@ function renderCctv() {
   }
 }
 
+// ---------- игровые твики (client.cfg) ----------
+let TW_TEXT = null;
+let TW_PATH = null;
+
+const TW_AUDIO_SLIDERS = [
+  ['audio.game', 'Громкость игры (шаги, выстрелы)', 'по умолчанию 0.76'],
+  ['audio.master', 'Общая громкость', 'по умолчанию 0.5'],
+  ['audio.voices', 'Громкость голосов команды', 'по умолчанию 1'],
+];
+const TW_AUDIO_CHECKS = [
+  ['audio.advancedocclusion', 'Без приглушения звука за препятствиями (шаги слышнее)', 'bool'],
+  ['audio.roofrain', 'Звук дождя по крыше', 'bool'],
+  ['audio.musicvolume_zero', 'Выключить музыку в игре', 'music'],
+];
+const TW_VISION_CHECKS = [
+  ['effects.ao', 'Ambient Occlusion (затемнение углов)', 'bool'],
+  ['effects.bloom', 'Bloom (пересветы от источников света)', 'bool'],
+  ['effects.shafts', 'Световые столбы (god rays)', 'bool'],
+  ['effects.vignet', 'Виньетка (затемнение краёв экрана)', 'bool'],
+  ['effects.lensdirt', 'Грязь на объективе', 'bool'],
+  ['effects.motionblur', 'Motion blur (смазывание при движении)', 'bool'],
+  ['effects.hurtoverlay', 'Красная пелена при ранении', 'bool'],
+  ['graphics.volumetric_clouds', 'Объёмные облака', 'cloud'],
+];
+const TW_EXTRA_CHECKS = [
+  ['effects.sharpen', 'Резкость (контуры виднее, но картинка жёстче)', 'bool'],
+];
+
+const twId = (key) => key.replace(/[^a-zA-Z0-9]/g, '_');
+
+function twGetValue(key) {
+  const prefix = key + ' ';
+  for (const line of TW_TEXT.split('\n')) {
+    if (line.startsWith(prefix)) {
+      return line.slice(prefix.length).trim().replace(/^"|"$/g, '');
+    }
+  }
+  return null;
+}
+function twSetValue(key, value) {
+  const prefix = key + ' ';
+  const lines = TW_TEXT.split('\n');
+  let found = false;
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].startsWith(prefix)) { lines[i] = `${key} "${value}"`; found = true; break; }
+  }
+  if (!found) lines.push(`${key} "${value}"`);
+  TW_TEXT = lines.join('\n');
+}
+const twGetF32 = (key) => {
+  const n = parseFloat(twGetValue(key));
+  return isNaN(n) ? 1.0 : n;
+};
+function twGetBool(key, kind) {
+  if (kind === 'music') return twGetF32('audio.musicvolume') > 0.0;
+  const v = twGetValue(key);
+  if (kind === 'cloud') return v === '1';
+  return v === 'True' || v === 'true';
+}
+
+function twRenderControls(elId, list) {
+  const el = $(elId);
+  el.innerHTML = list.map(([key, label, kind]) => {
+    const id = 'tw_' + twId(key);
+    return `<label style="display:flex; align-items:center; gap:8px; margin:6px 0;">
+      <input type="checkbox" id="${id}" data-key="${key}" data-kind="${kind}" onchange="twCheckChanged(this)">
+      <span>${label}</span></label>`;
+  }).join('');
+  for (const [key, , kind] of list) {
+    $('tw_' + twId(key)).checked = twGetBool(key, kind);
+  }
+}
+
+function twRenderSliders(elId, list) {
+  const el = $(elId);
+  el.innerHTML = list.map(([key, label, hint]) => {
+    const id = 'tw_' + twId(key);
+    return `<label>${label}: <b id="${id}_v"></b></label>
+      <input type="range" id="${id}" data-key="${key}" min="0" max="2" step="0.05"
+        oninput="twSliderChanged(this)">
+      <div class="muted" style="font-size:11px; margin-bottom:8px;">${hint}</div>`;
+  }).join('');
+  for (const [key] of list) {
+    const inp = $('tw_' + twId(key));
+    inp.value = twGetF32(key);
+    $(inp.id + '_v').textContent = Number(inp.value).toFixed(2);
+  }
+}
+
+function twSliderChanged(inp) {
+  $(inp.id + '_v').textContent = Number(inp.value).toFixed(2);
+  twSetValue(inp.dataset.key, Number(inp.value).toFixed(2));
+}
+
+function twCheckChanged(cb) {
+  const { key, kind } = cb.dataset;
+  if (kind === 'music') {
+    twSetValue('audio.musicvolume', cb.checked ? '0' : '0.5');
+  } else if (kind === 'cloud') {
+    twSetValue(key, cb.checked ? '1' : '0');
+  } else {
+    twSetValue(key, cb.checked ? 'True' : 'False');
+  }
+}
+
+function twShowStatus(msg) {
+  $('tweaks-status').textContent = msg;
+}
+
+async function reloadTweaks() {
+  const info = await invoke('tweaks_load');
+  $('tweaks-path').textContent = info.path ? 'Файл: ' + info.path : '';
+  if (info.found) {
+    TW_TEXT = info.text;
+    $('tweaks-body').style.display = '';
+    $('tweaks-nodir').style.display = 'none';
+    twRenderSliders('tw-audio', TW_AUDIO_SLIDERS);
+    twRenderControls('tw-vision-effects', TW_VISION_CHECKS);
+    twRenderControls('tw-vision-extra', TW_EXTRA_CHECKS);
+    // аудио-чекбоксы рендерим после слайдеров в той же карточке
+    const audioCard = $('tw-audio').parentElement;
+    let checksEl = document.getElementById('tw-audio-checks');
+    if (!checksEl) {
+      checksEl = document.createElement('div');
+      checksEl.id = 'tw-audio-checks';
+      audioCard.appendChild(checksEl);
+    }
+    twRenderControlsInto(checksEl, TW_AUDIO_CHECKS);
+    if (info.error) twShowStatus(info.error);
+  } else {
+    $('tweaks-body').style.display = 'none';
+    $('tweaks-nodir').style.display = '';
+    $('tweaks_dir').value = info.rust_dir || '';
+    if (info.error) $('tweaks-nodir-status').textContent = info.error;
+  }
+}
+
+function twRenderControlsInto(el, list) {
+  el.innerHTML = list.map(([key, label, kind]) => {
+    const id = 'tw_' + twId(key);
+    return `<label style="display:flex; align-items:center; gap:8px; margin:6px 0;">
+      <input type="checkbox" id="${id}" data-key="${key}" data-kind="${kind}" onchange="twCheckChanged(this)">
+      <span>${label}</span></label>`;
+  }).join('');
+  for (const [key, , kind] of list) {
+    el.querySelector('#tw_' + twId(key)).checked = twGetBool(key, kind);
+  }
+}
+
+async function saveTweaksDir() {
+  await invoke('tweaks_set_dir', { dir: $('tweaks_dir').value });
+  await reloadTweaks();
+}
+
+async function applyTweaks() {
+  try {
+    const path = await invoke('tweaks_apply', { text: TW_TEXT });
+    twShowStatus('Сохранено: ' + path);
+  } catch (e) {
+    twShowStatus('Ошибка: ' + e);
+  }
+}
+
+async function restoreTweaks() {
+  try {
+    twShowStatus(await invoke('tweaks_restore'));
+    await reloadTweaks();
+  } catch (e) {
+    twShowStatus('Ошибка: ' + e);
+  }
+}
+
 // ---------- заглушки для следующих этапов ----------
 function refreshMap() {}
 function addSwitch() {}
@@ -295,4 +467,5 @@ function refreshTracked() {}
   renderCctv();
   renderKnowledge();
   calcDecay();
+  reloadTweaks();
 })();
