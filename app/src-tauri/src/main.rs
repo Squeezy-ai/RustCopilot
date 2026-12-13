@@ -1160,6 +1160,20 @@ fn spawn_background(app: AppHandle) {
                 let text = match ev {
                     companion::client_events::Event::Connected(name) => format!("connected:{name}"),
                     companion::client_events::Event::Disconnected(name) => format!("disconnected:{name}"),
+                    companion::client_events::Event::TeamMessage { message: m, .. } => {
+                        // Игровой чат-бот: команды в тимчате с префиксом «!».
+                        if m.message.starts_with('!') && !m.message.starts_with("🤖") {
+                            if let Some(cmd) = chat_commands::parse(&m.message, '!') {
+                                if let Some(reply) = chat_bot_reply(&app, &st, &cmd) {
+                                    let mgr = st.manager.lock().unwrap();
+                                    if let Ok(h) = first_server(&mgr) {
+                                        h.send(companion::client::Command::SendTeamMessage(reply));
+                                    }
+                                }
+                            }
+                        }
+                        continue;
+                    }
                     _ => continue,
                 };
                 let _ = app.emit("server-event", text);
@@ -1172,6 +1186,95 @@ fn spawn_background(app: AppHandle) {
 
 fn load_cfg() -> Config {
     Config::load().unwrap_or_default()
+}
+
+/// Ответ игрового чат-бота на команду «!...» из тимчата.
+fn chat_bot_reply(
+    app: &tauri::AppHandle,
+    st: &State<AppState>,
+    cmd: &chat_commands::ChatCommand,
+) -> Option<String> {
+    use chat_commands::ChatCommand;
+    let fmt_time = |t: f32| {
+        let h = (t % 24.0) as u32;
+        let min = ((t - t.floor()) * 60.0) as u32;
+        format!("{:02}:{:02}", h, min)
+    };
+    Some(match cmd {
+        ChatCommand::Time => {
+            let mgr = st.manager.lock().unwrap();
+            match first_server(&mgr)
+                .ok()
+                .and_then(|h| h.state.read().unwrap().time.clone())
+            {
+                Some(t) => format!("🤖 🕐 Игровое время: {}", fmt_time(t.time)),
+                None => "🤖 ⛔ Время сервера пока неизвестно.".into(),
+            }
+        }
+        ChatCommand::Pop => {
+            let mgr = st.manager.lock().unwrap();
+            match first_server(&mgr)
+                .ok()
+                .and_then(|h| h.state.read().unwrap().info.clone())
+            {
+                Some(i) => format!(
+                    "🤖 📊 Онлайн: {}/{} (очередь: {})",
+                    i.players, i.max_players, i.queued_players
+                ),
+                None => "🤖 ⛔ Онлайн сервера пока неизвестен.".into(),
+            }
+        }
+        ChatCommand::Team => {
+            let mgr = st.manager.lock().unwrap();
+            let team = first_server(&mgr)
+                .ok()
+                .and_then(|h| h.state.read().unwrap().team.clone());
+            match team {
+                Some(t) if !t.members.is_empty() => {
+                    let online = t.members.iter().filter(|m| m.is_online).count();
+                    let lines: Vec<String> = t
+                        .members
+                        .iter()
+                        .map(|m| {
+                            format!(
+                                "{} {}",
+                                if m.is_online { "🟢" } else { "⚫" },
+                                m.name
+                            )
+                        })
+                        .collect();
+                    format!(
+                        "🤖 👥 Команда ({online}/{}):\n{}",
+                        t.members.len(),
+                        lines.join("\n")
+                    )
+                }
+                _ => "🤖 ⛔ Данные команды недоступны.".into(),
+            }
+        }
+        ChatCommand::Help => "🤖 Команды: !time — время, !pop — онлайн, !team — состав команды, !timer 5m — таймер, !help — справка.".into(),
+        ChatCommand::Timer { seconds } => {
+            let secs = (*seconds).clamp(5.0, 86_400.0);
+            let mins = secs / 60.0;
+            let label = if mins >= 1.0 {
+                format!("{:.0} мин", mins)
+            } else {
+                format!("{:.0} сек", secs)
+            };
+            let app2 = app.clone();
+            st.runtime.spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_secs_f64(secs)).await;
+                let st = app2.state::<AppState>();
+                let mgr = st.manager.lock().unwrap();
+                if let Ok(h) = first_server(&mgr) {
+                    h.send(companion::client::Command::SendTeamMessage(
+                        "🤖 ⏰ Таймер закончился!".into(),
+                    ));
+                }
+            });
+            format!("🤖 ⏱ Таймер на {label} запущен.")
+        }
+    })
 }
 
 fn main() {
