@@ -10,13 +10,54 @@
     --teal: #2ee59d;
     --text: #eaecf3; --muted: #8a93a8; --border: rgba(255, 255, 255, .07); --border-soft: rgba(255, 255, 255, .05);
     --radius: 14px;
+    /* производные акцентные цвета — перекрываются темами ниже */
+    --accent-2: #e8422a; --accent-light: #ffb08c;
+    --glow-a: rgba(255, 90, 60, .09); --glow-b: rgba(46, 229, 157, .06); --glow-c: rgba(90, 120, 255, .04);
+    --nav-grad-1: rgba(255, 90, 60, .18); --nav-grad-2: rgba(255, 90, 60, .05); --nav-border: rgba(255, 90, 60, .25);
+    --accent-glow: rgba(255, 90, 60, .3); --accent-glow-soft: rgba(255, 90, 60, .12);
+    --hover-border: rgba(255, 90, 60, .5);
+    --sel-bg: rgba(255, 90, 60, .16); --sel-text: #ffb49f;
   }
+
+  /* ================= темы оформления ================= */
+  body[data-theme="acid"] {
+    --bg: #060a0c; --bg-soft: #0a1214; --panel: #0d1518; --card: rgba(15, 25, 28, .82);
+    --accent: #2ee59d; --accent-hover: #56f0b4; --accent-soft: rgba(46, 229, 157, .14);
+    --accent-2: #12b578; --accent-light: #a9ffdc;
+    --glow-a: rgba(46, 229, 157, .10); --glow-b: rgba(79, 140, 255, .06); --glow-c: rgba(46, 229, 157, .04);
+    --nav-grad-1: rgba(46, 229, 157, .18); --nav-grad-2: rgba(46, 229, 157, .05); --nav-border: rgba(46, 229, 157, .25);
+    --accent-glow: rgba(46, 229, 157, .3); --accent-glow-soft: rgba(46, 229, 157, .12);
+    --hover-border: rgba(46, 229, 157, .5);
+    --sel-bg: rgba(46, 229, 157, .16); --sel-text: #9df5cd;
+  }
+  body[data-theme="steel"] {
+    --bg: #070910; --bg-soft: #0c101a; --panel: #101522; --card: rgba(19, 25, 40, .82);
+    --accent: #4f8cff; --accent-hover: #74a5ff; --accent-soft: rgba(79, 140, 255, .14);
+    --accent-2: #316fe0; --accent-light: #b3ccff;
+    --glow-a: rgba(79, 140, 255, .10); --glow-b: rgba(79, 140, 255, .06); --glow-c: rgba(46, 229, 157, .04);
+    --nav-grad-1: rgba(79, 140, 255, .18); --nav-grad-2: rgba(79, 140, 255, .05); --nav-border: rgba(79, 140, 255, .25);
+    --accent-glow: rgba(79, 140, 255, .3); --accent-glow-soft: rgba(79, 140, 255, .12);
+    --hover-border: rgba(79, 140, 255, .5);
+    --sel-bg: rgba(79, 140, 255, .16); --sel-text: #b3ccff;
+  }
+  body[data-theme="amethyst"] {
+    --bg: #0a0712; --bg-soft: #120d1e; --panel: #161024; --card: rgba(27, 19, 44, .82);
+    --accent: #b06cff; --accent-hover: #c28dff; --accent-soft: rgba(176, 108, 255, .14);
+    --accent-2: #8f47e0; --accent-light: #dfc2ff;
+    --glow-a: rgba(176, 108, 255, .10); --glow-b: rgba(176, 108, 255, .06); --glow-c: rgba(79, 140, 255, .04);
+    --nav-grad-1: rgba(176, 108, 255, .18); --nav-grad-2: rgba(176, 108, 255, .05); --nav-border: rgba(176, 108, 255, .25);
+    --accent-glow: rgba(176, 108, 255, .3); --accent-glow-soft: rgba(176, 108, 255, .12);
+    --hover-border: rgba(176, 108, 255, .5);
+    --sel-bg: rgba(176, 108, 255, .16); --sel-text: #dcbaff;
+  }
+  /* отключение анимаций (вкладка «Внешний вид») */
+  body.no-anim *, body.no-anim *::before, body.no-anim *::after { transition: none !important; animation: none !important; }
   * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Inter', 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif; }
   body {
     background:
-      radial-gradient(1100px 600px at 90% -15%, rgba(255, 90, 60, .09), transparent 55%),
-      radial-gradient(900px 600px at -15% 115%, rgba(46, 229, 157, .06), transparent 55%),
-      radial-gradient(700px 500px at 50% 50%, rgba(90, 120, 255, .04), transparent 60%),
+      radial-gradient(1100px 600px at 90% -15%, var(--glow-a), transparent 55%),
+      radial-gradient(900px 600px at -15% 115%, var(--glow-b), transparent 55%),
+      radial-gradient(700px 500px at 50% 50%, var(--glow-c), transparent 60%),
       var(--bg);
     color: var(--text); display: flex; height: 100vh; overflow: hidden;
     user-select: none; -webkit-user-select: none; cursor: default;
@@ -42,7 +83,7 @@
     letter-spacing: .6px; display: flex; align-items: center; gap: 9px;
   }
   .logo span {
-    background: linear-gradient(90deg, var(--accent) 0%, #ffb08c 100%);
+    background: linear-gradient(90deg, var(--accent) 0%, var(--accent-light) 100%);
     -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
   }
   .nav-btn {
@@ -53,9 +94,9 @@
   }
   .nav-btn:hover { background: rgba(255, 255, 255, .045); color: #fff; transform: translateX(3px); }
   .nav-btn.active {
-    background: linear-gradient(90deg, rgba(255, 90, 60, .18), rgba(255, 90, 60, .05));
-    border-color: rgba(255, 90, 60, .25); color: #fff;
-    box-shadow: 0 4px 16px rgba(255, 90, 60, .12), inset 0 1px 0 rgba(255, 255, 255, .06);
+    background: linear-gradient(90deg, var(--nav-grad-1), var(--nav-grad-2));
+    border-color: var(--nav-border); color: #fff;
+    box-shadow: 0 4px 16px var(--accent-glow-soft), inset 0 1px 0 rgba(255, 255, 255, .06);
   }
   .status-box {
     background: var(--card); padding: 12px 14px; border-radius: 12px; border: 1px solid var(--border-soft);
@@ -98,12 +139,12 @@
   input::placeholder, textarea::placeholder { color: #555e73; }
 
   button.primary {
-    background: linear-gradient(135deg, var(--accent) 0%, #e8422a 100%); color: #fff; border: none;
+    background: linear-gradient(135deg, var(--accent) 0%, var(--accent-2) 100%); color: #fff; border: none;
     padding: 11px 22px; border-radius: 10px; font-weight: 700; cursor: pointer; font-size: 13px;
     letter-spacing: .2px; transition: all .18s cubic-bezier(.2, .7, .3, 1);
-    box-shadow: 0 6px 18px rgba(255, 90, 60, .28), inset 0 1px 0 rgba(255, 255, 255, .18);
+    box-shadow: 0 6px 18px var(--accent-glow), inset 0 1px 0 rgba(255, 255, 255, .18);
   }
-  button.primary:hover { transform: translateY(-2px); box-shadow: 0 10px 26px rgba(255, 90, 60, .4), inset 0 1px 0 rgba(255, 255, 255, .18); }
+  button.primary:hover { transform: translateY(-2px); box-shadow: 0 10px 26px var(--accent-glow), inset 0 1px 0 rgba(255, 255, 255, .18); }
   button.primary:active { transform: translateY(0) scale(.98); }
   button.primary:disabled { opacity: .55; cursor: wait; transform: none; }
   button.secondary {
@@ -111,7 +152,7 @@
     padding: 9px 15px; border-radius: 10px; cursor: pointer; font-size: 12px; font-weight: 600;
     transition: all .18s ease; backdrop-filter: blur(8px);
   }
-  button.secondary:hover { border-color: rgba(255, 90, 60, .5); color: #fff; background: var(--accent-soft); transform: translateY(-1px); }
+  button.secondary:hover { border-color: var(--hover-border); color: #fff; background: var(--accent-soft); transform: translateY(-1px); }
 
   /* ================= ползунки ================= */
   input[type="range"] {
@@ -153,11 +194,11 @@
     border: 1px solid var(--border-soft); border-radius: 11px; padding: 11px 13px;
     cursor: pointer; margin: 0 !important; text-align: left; transition: all .18s ease;
   }
-  .switch-item:hover { border-color: rgba(255, 90, 60, .45); background: var(--accent-soft); transform: translateY(-1px); }
+  .switch-item:hover { border-color: var(--hover-border); background: var(--accent-soft); transform: translateY(-1px); }
   .switch-item input { display: none; width: auto; }
   .sw { width: 36px; height: 20px; background: #2c3245; border-radius: 11px; position: relative; flex-shrink: 0; transition: background .2s; }
   .sw::after { content: ''; position: absolute; left: 2px; top: 2px; width: 16px; height: 16px; background: #aab2c5; border-radius: 50%; transition: all .2s cubic-bezier(.2, .7, .3, 1); box-shadow: 0 1px 4px rgba(0, 0, 0, .5); }
-  .switch-item input:checked ~ .sw { background: linear-gradient(135deg, var(--accent), #e8422a); box-shadow: 0 0 12px rgba(255, 90, 60, .35); }
+  .switch-item input:checked ~ .sw { background: linear-gradient(135deg, var(--accent), var(--accent-2)); box-shadow: 0 0 12px var(--accent-glow); }
   .switch-item input:checked ~ .sw::after { left: 18px; background: #fff; }
   .switch-item .sw-label { font-size: 12px; line-height: 1.45; }
   .switch-item .sw-title { display: block; font-size: 12.5px; font-weight: 600; color: var(--text); }
@@ -170,7 +211,7 @@
     padding: 12px 13px; cursor: pointer; text-align: left; color: var(--text);
     transition: all .16s cubic-bezier(.2, .7, .3, 1);
   }
-  .raid-tile:hover { border-color: rgba(255, 90, 60, .5); background: var(--accent-soft); transform: translateY(-2px); box-shadow: 0 6px 18px rgba(255, 90, 60, .12); }
+  .raid-tile:hover { border-color: var(--hover-border); background: var(--accent-soft); transform: translateY(-2px); box-shadow: 0 6px 18px var(--accent-glow-soft); }
   .raid-tile:active { transform: translateY(0); }
   .raid-tile .rt-icon { height: 26px; display: flex; align-items: center; }
   .raid-tile .rt-icon svg, .raid-target .rd-icon svg { display: block; }
@@ -197,7 +238,7 @@
   .stat-tile .st-icon { font-size: 17px; }
   .stat-tile .st-val { font-size: 26px; font-weight: 900; letter-spacing: .5px; margin-top: 4px; }
   .stat-tile .st-label { font-size: 11px; color: var(--muted); margin-top: 3px; }
-  .stat-tile.accent .st-val { color: var(--accent); text-shadow: 0 0 18px rgba(255, 90, 60, .35); }
+  .stat-tile.accent .st-val { color: var(--accent); text-shadow: 0 0 18px var(--accent-glow); }
   .stat-tile.accent::before { background: linear-gradient(90deg, var(--accent), var(--accent-hover), transparent); }
   .raid-resources {
     display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px;
@@ -240,7 +281,7 @@
   @keyframes hsel-in { from { opacity: 0; transform: translateY(-5px); } to { opacity: 1; transform: none; } }
   .hsel-opt { padding: 9px 11px; border-radius: 8px; font-size: 13px; cursor: pointer; color: var(--text); transition: background .12s; }
   .hsel-opt:hover { background: var(--accent-soft); }
-  .hsel-opt.sel { background: rgba(255, 90, 60, .16); color: #ffb49f; font-weight: 600; }
+  .hsel-opt.sel { background: var(--sel-bg); color: var(--sel-text); font-weight: 600; }
 
   .cctv-item, .device-item {
     display: flex; justify-content: space-between; align-items: center; padding: 11px 14px;
@@ -265,6 +306,56 @@
   }
   .chat-msg { margin-bottom: 9px; padding-bottom: 9px; border-bottom: 1px solid var(--border-soft); }
   .muted { color: var(--muted); font-size: 13px; }
+
+  /* ================= вкладка «Внешний вид» ================= */
+  .theme-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin-top: 10px; }
+  .theme-tile {
+    background: rgba(7, 8, 11, .5); border: 1px solid var(--border-soft); border-radius: 12px;
+    padding: 18px 12px 14px; cursor: pointer; color: var(--text);
+    display: flex; flex-direction: column; align-items: center; gap: 11px;
+    transition: all .18s cubic-bezier(.2, .7, .3, 1);
+  }
+  .theme-tile:hover { border-color: var(--hover-border); background: var(--accent-soft); transform: translateY(-2px); }
+  .theme-tile.active {
+    border-color: var(--accent); background: var(--accent-soft);
+    box-shadow: 0 0 0 3px var(--accent-soft), 0 6px 18px var(--accent-glow-soft);
+  }
+  .theme-dot {
+    width: 34px; height: 34px; border-radius: 50%; background: var(--tile-accent);
+    box-shadow: 0 0 16px var(--tile-accent), inset 0 -5px 9px rgba(0, 0, 0, .35);
+  }
+  .theme-name { font-size: 12.5px; font-weight: 700; text-align: center; }
+
+  /* ================= вкладка «О программе» ================= */
+  .about-hero { text-align: center; padding: 34px 20px 28px; overflow: hidden; }
+  .about-hero::before {
+    content: ''; position: absolute; inset: -60px -20% auto; height: 160px; pointer-events: none;
+    background: radial-gradient(60% 100% at 50% 0%, var(--accent-glow-soft), transparent 70%);
+  }
+  .about-logo {
+    font-size: 34px; font-weight: 900; color: #fff; letter-spacing: 1px;
+    display: flex; align-items: center; justify-content: center; gap: 12px;
+  }
+  .about-logo span {
+    background: linear-gradient(90deg, var(--accent) 0%, var(--accent-light) 100%);
+    -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
+  }
+  .about-version {
+    display: inline-block; margin: 14px 0 10px; padding: 4px 14px; border-radius: 999px;
+    font-size: 12px; font-weight: 800; letter-spacing: .6px; color: var(--accent-light);
+    background: var(--accent-soft); border: 1px solid var(--hover-border);
+  }
+  .about-devs { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+  .about-dev {
+    background: rgba(7, 8, 11, .5); border: 1px solid var(--border-soft); border-radius: 12px;
+    padding: 14px 16px; transition: border-color .15s;
+  }
+  .about-dev:hover { border-color: var(--hover-border); }
+  .about-dev .ad-name { font-size: 14px; font-weight: 800; color: #fff; display: flex; align-items: center; gap: 8px; }
+  .about-dev .ad-name::before { content: ''; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 10px var(--accent-glow); flex-shrink: 0; }
+  .about-dev .ad-role { font-size: 12px; color: var(--muted); margin-top: 5px; }
+  .about-dev .ad-mail { font-size: 12px; color: var(--accent-light); margin-top: 7px; user-select: text; -webkit-user-select: text; }
+
 </style>
 </head>
 <body>
@@ -285,6 +376,8 @@
   <button class="nav-btn" onclick="openTab('audio', this)">🔊 Аудио бустер</button>
   <button class="nav-btn" onclick="openTab('vision', this)">👁 V-Vision</button>
   <button class="nav-btn" onclick="openTab('profiles', this)">💾 Профили настроек</button>
+  <button class="nav-btn" onclick="openTab('appearance', this)">🎨 Внешний вид</button>
+  <button class="nav-btn" onclick="openTab('about', this)">ℹ️ О программе</button>
   <button class="nav-btn" onclick="resetLaunchMode()" style="margin-top:auto; margin-bottom:8px; border:1px solid var(--border);">🔄 Сменить режим окна</button>
   <div class="status-box"><span id="status-dot" class="dot"></span><span id="status-text">Отключено от Rust+</span></div>
 </div>
@@ -678,6 +771,76 @@
     <div class="card">
       <h3>📂 Сохранённые профили</h3>
       <div id="profiles-list" class="muted">Пока нет сохранённых профилей.</div>
+    </div>
+  </div>
+
+  <div id="appearance" class="tab">
+    <h2>Внешний вид</h2>
+    <div class="card">
+      <h3>🎨 Темы</h3>
+      <p class="muted" style="margin:6px 0 0;">Выбор применяется мгновенно и запоминается.</p>
+      <div class="theme-grid">
+        <button class="theme-tile" data-theme-tile="pro" onclick="applyTheme('pro')">
+          <span class="theme-dot" style="--tile-accent:#ff5a3c;"></span>
+          <span class="theme-name">Оранжевая PRO</span>
+        </button>
+        <button class="theme-tile" data-theme-tile="acid" onclick="applyTheme('acid')">
+          <span class="theme-dot" style="--tile-accent:#2ee59d;"></span>
+          <span class="theme-name">Кислотная</span>
+        </button>
+        <button class="theme-tile" data-theme-tile="steel" onclick="applyTheme('steel')">
+          <span class="theme-dot" style="--tile-accent:#4f8cff;"></span>
+          <span class="theme-name">Полевая</span>
+        </button>
+        <button class="theme-tile" data-theme-tile="amethyst" onclick="applyTheme('amethyst')">
+          <span class="theme-dot" style="--tile-accent:#b06cff;"></span>
+          <span class="theme-name">Аметист</span>
+        </button>
+      </div>
+    </div>
+    <div class="card">
+      <h3>🔍 Масштаб интерфейса</h3>
+      <label style="margin-top:8px;">Масштаб: <b id="font_scale_v">100%</b></label>
+      <input id="font_scale" type="range" min="85" max="125" step="5" value="100" oninput="fontScaleChanged()">
+      <p class="muted" style="font-size:11px; margin-bottom:0;">Меньше — больше места на экране, больше — крупнее текст и кнопки.</p>
+    </div>
+    <div class="card">
+      <h3>✨ Анимации</h3>
+      <label class="switch-item" style="margin-top:10px;">
+        <input type="checkbox" id="anim_toggle" checked onchange="animationsChanged()">
+        <span class="sw"></span>
+        <span class="sw-label">
+          <span class="sw-title">Плавные анимации</span>
+          <span class="sw-hint">Отключите на слабом ПК — интерфейс станет отзывчивее</span>
+        </span>
+      </label>
+    </div>
+  </div>
+
+  <div id="about" class="tab">
+    <h2>О программе</h2>
+    <div class="card about-hero">
+      <div class="about-logo">☢️ RUST<span>COPILOT</span></div>
+      <div class="about-version">v0.7.1</div>
+      <p class="muted" style="margin:0 auto; max-width:480px;">Компаньон для Rust: Rust+, умная электрика, рейды, V-Vision</p>
+    </div>
+    <div class="card">
+      <h3>👥 Разработчики</h3>
+      <div class="about-devs">
+        <div class="about-dev">
+          <div class="ad-name">Mistral Vibe</div>
+          <div class="ad-role">разработка агента</div>
+          <div class="ad-mail">vibe@mistral.ai</div>
+        </div>
+        <div class="about-dev">
+          <div class="ad-name">Разработчик PRO</div>
+          <div class="ad-role">идея и тесты</div>
+        </div>
+      </div>
+    </div>
+    <div class="card">
+      <h3>🔗 Репозиторий</h3>
+      <p class="muted" style="margin-top:8px; user-select:text; -webkit-user-select:text;">https://github.com/</p>
     </div>
   </div>
 
