@@ -296,8 +296,48 @@
           <div id="tw-vision-extra"></div>
           <h4 style="margin:12px 0 6px;">Цветокоррекция</h4>
           <div class="muted">Яркость, контраст, насыщенность и гамма (как в V-Vision) подключаются на следующем этапе.</div>
-          <h4 style="margin:12px 0 6px;">Прицелы</h4>
-          <div class="muted">Библиотека прицелов (50+ стилей, чёрный голограммный) подключается на следующем этапе.</div>
+          <h4 style="margin:12px 0 6px;">Прицел (оверлей поверх игры)</h4>
+          <div class="grid-2" style="gap:10px;">
+            <div>
+              <label>Стиль</label>
+              <select id="ch_style">
+                <option value="cross-dot">Крест с точкой</option>
+                <option value="cross">Крест</option>
+                <option value="cross-gap">Крест с разрывом</option>
+                <option value="holo-black">Чёрный голограммный</option>
+                <option value="dot">Точка</option>
+                <option value="circle-dot">Точка в круге</option>
+                <option value="circle">Круг</option>
+                <option value="t-shape">T-образный</option>
+                <option value="x-shape">X (диагональ)</option>
+                <option value="chevron">Уголок</option>
+                <option value="tripod">Три штриха</option>
+                <option value="diamond">Ромб</option>
+              </select>
+              <label>Цвет</label>
+              <select id="ch_color">
+                <option value="#00ff88">Зелёный</option>
+                <option value="#000000">Чёрный</option>
+                <option value="#ffffff">Белый</option>
+                <option value="#ff3344">Красный</option>
+                <option value="#00ccff">Голубой</option>
+                <option value="#ffd400">Жёлтый</option>
+                <option value="#c264ff">Фиолетовый</option>
+              </select>
+            </div>
+            <div>
+              <label>Размер: <b id="ch_size_v">24</b></label>
+              <input id="ch_size" type="range" min="8" max="60" step="2" value="24" oninput="crosshairChanged()">
+              <label>Прозрачность: <b id="ch_op_v">0.9</b></label>
+              <input id="ch_op" type="range" min="0.2" max="1" step="0.05" value="0.9" oninput="crosshairChanged()">
+            </div>
+          </div>
+          <div style="display:flex; gap:10px; margin-top:8px;">
+            <button class="primary" id="ch_btn" onclick="toggleCrosshair()">👁 Включить прицел</button>
+          </div>
+          <div class="muted" style="font-size:11px; margin-top:6px;">
+            Внешний оверлей: не изменяет файлы и память игры. Курсор проходит сквозь прицел.
+          </div>
         </div>
       </div>
       <div class="card" style="margin-top:14px;">

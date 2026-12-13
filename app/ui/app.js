@@ -724,6 +724,49 @@ openTab = function (id, btn) {
   }
 };
 
+// ---------- оверлей прицела ----------
+let chEnabled = false;
+
+function crosshairChanged() {
+  $('ch_size_v').textContent = $('ch_size').value;
+  $('ch_op_v').textContent = Number($('ch_op').value).toFixed(2);
+  if (chEnabled) pushCrosshair();
+}
+
+async function pushCrosshair() {
+  try {
+    await invoke('set_crosshair', {
+      cfg: {
+        enabled: chEnabled,
+        style: $('ch_style').value,
+        color: $('ch_color').value,
+        size: parseInt($('ch_size').value),
+        opacity: parseFloat($('ch_op').value),
+      },
+    });
+  } catch (e) { /* не критично */ }
+}
+
+async function toggleCrosshair() {
+  chEnabled = !chEnabled;
+  $('ch_btn').textContent = chEnabled ? '✖ Выключить прицел' : '👁 Включить прицел';
+  await pushCrosshair();
+}
+
+async function loadCrosshair() {
+  try {
+    const cfg = await invoke('get_crosshair');
+    chEnabled = !!cfg.enabled;
+    $('ch_style').value = cfg.style || 'cross-dot';
+    $('ch_color').value = cfg.color || '#00ff88';
+    $('ch_size').value = cfg.size || 24;
+    $('ch_op').value = cfg.opacity == null ? 0.9 : cfg.opacity;
+    $('ch_size_v').textContent = $('ch_size').value;
+    $('ch_op_v').textContent = Number($('ch_op').value).toFixed(2);
+    $('ch_btn').textContent = chEnabled ? '✖ Выключить прицел' : '👁 Включить прицел';
+  } catch (e) { /* настройки по умолчанию */ }
+}
+
 // ---------- init ----------
 (async () => {
   fillConfig(await invoke('get_config'));
@@ -736,4 +779,5 @@ openTab = function (id, btn) {
   renderKnowledge();
   calcDecay();
   reloadTweaks();
+  loadCrosshair();
 })();

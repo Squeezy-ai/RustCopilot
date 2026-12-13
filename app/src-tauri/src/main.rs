@@ -267,6 +267,89 @@ async fn poll_watchers_once(app: AppHandle) {
     let _ = app.emit("enemy-status", ());
 }
 
+// ---------- оверлей прицела (внешний, как в V-Vision) ----------
+
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
+struct CrosshairCfg {
+    enabled: bool,
+    style: String,
+    color: String,
+    size: u32,
+    opacity: f32,
+}
+
+impl Default for CrosshairCfg {
+    fn default() -> Self {
+        Self { enabled: false, style: "cross-dot".into(), color: "#00ff88".into(), size: 24, opacity: 0.9 }
+    }
+}
+
+#[tauri::command]
+fn get_crosshair() -> CrosshairCfg {
+    let mut cfg: CrosshairCfg = load_json("crosshair.json");
+    if cfg.size == 0 {
+        cfg.size = 24;
+    }
+    cfg
+}
+
+#[tauri::command]
+fn set_crosshair(app: AppHandle, cfg: CrosshairCfg) -> Result<(), String> {
+    save_json("crosshair.json", &cfg);
+    apply_crosshair(&app, &cfg)
+}
+
+fn apply_crosshair(app: &AppHandle, cfg: &CrosshairCfg) -> Result<(), String> {
+    if let Some(w) = app.get_webview_window("crosshair") {
+        if !cfg.enabled {
+            let _ = w.close();
+            return Ok(());
+        }
+        let _ = app.emit_to("crosshair", "crosshair-settings", cfg.clone());
+        return Ok(());
+    }
+    if !cfg.enabled {
+        return Ok(());
+    }
+    // Позиционируем поверх монитора, где главное окно.
+    let main = app.get_webview_window("main").ok_or("нет главного окна")?;
+    let monitor = main
+        .current_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| main.primary_monitor().ok().flatten());
+    let (mx, my, mw, mh) = match &monitor {
+        Some(m) => (
+            m.position().x,
+            m.position().y,
+            m.size().width,
+            m.size().height,
+        ),
+        None => (0, 0, 1920, 1080),
+    };
+    let win = tauri::WebviewWindowBuilder::new(
+        app,
+        "crosshair",
+        tauri::WebviewUrl::App("crosshair.html".into()),
+    )
+    .title("crosshair")
+    .decorations(false)
+    .transparent(true)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .shadow(false)
+    .resizable(false)
+    .focused(false)
+    .position(mx as f64, my as f64)
+    .inner_size(mw as f64, mh as f64)
+    .build()
+    .map_err(|e| e.to_string())?;
+    // Клик-сквозь: прицел не мешает играть.
+    let _ = win.set_ignore_cursor_events(true);
+    let _ = app.emit_to("crosshair", "crosshair-settings", cfg.clone());
+    Ok(())
+}
+
 /// Первая подключённая страница сервера (для всех живых вкладок).
 fn first_server<'a>(manager: &'a ServerManager) -> Result<&'a servers::ServerHandle, String> {
     manager
@@ -771,9 +854,16 @@ fn main() {
             track_player,
             untrack_player,
             get_tracked,
+            get_crosshair,
+            set_crosshair,
         ])
         .setup(|app| {
             spawn_background(app.handle().clone());
+            // Восстановить прицел, если был включён в прошлой сессии.
+            let cfg: CrosshairCfg = load_json("crosshair.json");
+            if cfg.enabled {
+                let _ = apply_crosshair(app.handle(), &cfg);
+            }
             Ok(())
         })
         .run(tauri::generate_context!())
