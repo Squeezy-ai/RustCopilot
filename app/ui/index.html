@@ -285,13 +285,20 @@
     </div>
     <div id="tweaks-body" style="display:none;">
       <div class="card" style="margin-bottom:14px;">
-        <h3>⚡ Пресеты — одна кнопка</h3>
-        <p class="muted">Ночной — максимум видимости: эффекты-затемнители выключены, резкость включена, шаги громче, глобальная яркость через видеокарту. Дневной — стандартная картинка. Сброс — вернуть бэкап client.cfg.</p>
-        <div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:8px;">
-          <button class="primary" onclick="presetNight()">🌙 Ночной</button>
-          <button class="secondary" onclick="presetDay()">☀️ Дневной</button>
-          <button class="secondary" onclick="presetReset()">↩ Сбросить всё</button>
-          <span id="preset-status" class="muted" style="align-self:center;"></span>
+        <h3>⚡ Режимы — одна кнопка</h3>
+        <div style="display:flex; gap:12px; margin-top:10px; flex-wrap:wrap;">
+          <button onclick="presetNight()" style="flex:1; min-width:220px; padding:16px 18px; background:linear-gradient(135deg,#141c33,#0e1322); border:1px solid #35446e; border-radius:10px; cursor:pointer; text-align:left; color:var(--text);">
+            <div style="font-size:17px; font-weight:700; color:#9db8ff;">🌙 Ночной режим</div>
+            <div style="font-size:12px; color:var(--muted); margin-top:6px; line-height:1.5;">Эффекты-затемнители выкл, резкость вкл, шаги громче без приглушения, экран ярче — глобально через видеокарту</div>
+          </button>
+          <button onclick="presetDay()" style="flex:1; min-width:220px; padding:16px 18px; background:linear-gradient(135deg,#2a2416,#1a1710); border:1px solid #6e5a35; border-radius:10px; cursor:pointer; text-align:left; color:var(--text);">
+            <div style="font-size:17px; font-weight:700; color:#ffd28a;">☀️ Дневной режим</div>
+            <div style="font-size:12px; color:var(--muted); margin-top:6px; line-height:1.5;">Стандартная картинка: эффекты игры обратно, цветокоррекция выключена</div>
+          </button>
+        </div>
+        <div style="display:flex; gap:10px; margin-top:12px; align-items:center;">
+          <button class="secondary" onclick="presetReset()">↩ Сбросить всё (бэкап client.cfg)</button>
+          <span id="preset-status" class="muted"></span>
         </div>
       </div>
       <div class="grid-2">
