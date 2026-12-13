@@ -41,6 +41,16 @@
   button.primary { background: var(--accent); color: #fff; border: none; padding: 10px 18px; border-radius: 6px; font-weight: 600; cursor: pointer; font-size: 13px; }
   button.primary:hover { background: var(--accent-hover); }
   button.secondary { background: var(--panel); color: #fff; border: 1px solid var(--border); padding: 7px 12px; border-radius: 6px; cursor: pointer; font-size: 12px; }
+  /* Современные свитч-плитки для твиков */
+  .tw-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .switch-item { display: flex; align-items: center; gap: 10px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; cursor: pointer; margin: 0 !important; text-align: left; }
+  .switch-item:hover { border-color: var(--accent); }
+  .switch-item input { display: none; width: auto; }
+  .sw { width: 34px; height: 19px; background: #3a4152; border-radius: 10px; position: relative; flex-shrink: 0; transition: background .15s; }
+  .sw::after { content: ''; position: absolute; left: 2px; top: 2px; width: 15px; height: 15px; background: #fff; border-radius: 50%; transition: left .15s; }
+  .switch-item input:checked ~ .sw { background: var(--accent); }
+  .switch-item input:checked ~ .sw::after { left: 17px; }
+  .switch-item .sw-label { font-size: 12px; line-height: 1.4; }
   button.secondary:hover { border-color: var(--accent); }
   .cctv-item, .device-item { display: flex; justify-content: space-between; align-items: center; padding: 9px 12px; background: var(--bg); border-radius: 6px; margin-bottom: 6px; }
   .result-box { background: var(--bg); padding: 14px; border-radius: 6px; border-left: 3px solid var(--accent); margin-top: 12px; font-family: 'Consolas', monospace; font-size: 13px; white-space: pre-wrap; user-select: text; }

@@ -448,15 +448,20 @@ function twGetBool(key, kind) {
 
 function twRenderControls(elId, list) {
   const el = $(elId);
-  el.innerHTML = list.map(([key, label, kind]) => {
-    const id = 'tw_' + twId(key);
-    return `<label style="display:flex; align-items:center; gap:8px; margin:6px 0;">
-      <input type="checkbox" id="${id}" data-key="${key}" data-kind="${kind}" onchange="twCheckChanged(this)">
-      <span>${label}</span></label>`;
-  }).join('');
+  el.innerHTML = twSwitchHtml(list);
   for (const [key, , kind] of list) {
     $('tw_' + twId(key)).checked = twGetBool(key, kind);
   }
+}
+
+function twSwitchHtml(list) {
+  return `<div class="tw-grid">` + list.map(([key, label, kind]) => {
+    const id = 'tw_' + twId(key);
+    return `<label class="switch-item" for="${id}">
+      <input type="checkbox" id="${id}" data-key="${key}" data-kind="${kind}" onchange="twCheckChanged(this)">
+      <span class="sw"></span>
+      <span class="sw-label">${label}</span></label>`;
+  }).join('') + `</div>`;
 }
 
 function twRenderSliders(elId, list) {
@@ -523,12 +528,7 @@ async function reloadTweaks() {
 }
 
 function twRenderControlsInto(el, list) {
-  el.innerHTML = list.map(([key, label, kind]) => {
-    const id = 'tw_' + twId(key);
-    return `<label style="display:flex; align-items:center; gap:8px; margin:6px 0;">
-      <input type="checkbox" id="${id}" data-key="${key}" data-kind="${kind}" onchange="twCheckChanged(this)">
-      <span>${label}</span></label>`;
-  }).join('');
+  el.innerHTML = twSwitchHtml(list);
   for (const [key, , kind] of list) {
     el.querySelector('#tw_' + twId(key)).checked = twGetBool(key, kind);
   }
