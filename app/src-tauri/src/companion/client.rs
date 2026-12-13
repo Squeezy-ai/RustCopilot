@@ -95,7 +95,18 @@ async fn session(
         );
     }
 
-    let (ws, _resp) = tokio_tungstenite::connect_async(req).await?;
+    // Серверы Rust используют самоподписанные сертификаты — принимаем их
+    // для прямого подключения, иначе TLS-рукопожатие всегда падает.
+    let connector = if direct {
+        let mut b = native_tls::TlsConnector::builder();
+        b.danger_accept_invalid_certs(true)
+            .danger_accept_invalid_hostnames(true);
+        Some(tokio_tungstenite::Connector::NativeTls(b.build()?))
+    } else {
+        None
+    };
+    let (ws, _resp) =
+        tokio_tungstenite::connect_async_tls_with_config(req, None, false, connector).await?;
     let (mut sink, mut stream) = ws.split();
 
     {

@@ -587,20 +587,26 @@ async fn detect_game_server(query: String) -> Result<serde_json::Value, String> 
         && q.split('.').count() == 4
         && q.split('.').all(|p| p.chars().all(|c| c.is_ascii_digit()) && !p.is_empty());
 
-    // Поиск по имени в BattleMetrics.
+    // Поиск по имени в BattleMetrics (API стал платным — часто вернёт 403).
     if !q.is_empty() && !is_ip {
-        let url = "https://battlemetrics.com/servers";
         let q_enc: String = url::form_urlencoded::Serializer::new(String::new())
             .append_pair("filter[game]", "rust")
             .append_pair("filter[search]", &q)
             .append_pair("page[size]", "1")
             .finish();
         let resp = reqwest::Client::new()
-            .get(format!("{url}?{q_enc}"))
+            .get(format!("https://api.battlemetrics.com/servers?{q_enc}"))
+            .header("Accept", "application/json")
             .timeout(std::time::Duration::from_secs(10))
             .send()
             .await
             .map_err(|e| format!("❌ Ошибка поиска: {e}"))?;
+        if resp.status().as_u16() == 403 {
+            return Ok(serde_json::json!({
+                "ok": false,
+                "message": "❌ Поиск по названию недоступен: BattleMetrics закрыл API (нужна платная подписка).\nЗапустите Rust и зайдите на сервер, затем нажмите «Найти сервер из игры», либо введите IP сервера вручную."
+            }));
+        }
         let js: serde_json::Value = resp.json().await.map_err(|e| format!("❌ Ошибка поиска: {e}"))?;
         if let Some(attr) = js["data"][0]["attributes"].as_object() {
             let ip = attr.get("ip").and_then(|v| v.as_str()).unwrap_or("").to_string();

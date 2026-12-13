@@ -14,7 +14,8 @@ wry = "0.58"
 tauri = { version = "2", features = [] }
 
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net"] }
-tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
+tokio-tungstenite = { version = "0.30", features = ["native-tls"] }
+native-tls = "0.2"
 futures-util = "0.3"
 prost = "0.14"
 
