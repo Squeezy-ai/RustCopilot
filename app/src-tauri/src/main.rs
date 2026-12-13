@@ -210,7 +210,7 @@ fn calc_genes(input: String) -> String {
 fn recycler_data() -> serde_json::Value {
     let places: Vec<serde_json::Value> = recycler::PLACES
         .iter()
-        .map(|(name, mult)| serde_json::json!({ "name": name, "mult": mult }))
+        .map(|name| serde_json::json!({ "name": name }))
         .collect();
     let db: Vec<serde_json::Value> = recycler::RECYCLER_DB
         .iter()
@@ -225,8 +225,12 @@ fn recycler_data() -> serde_json::Value {
 }
 
 #[tauri::command]
-fn recycler_calc(place: usize, level: f32, list: Vec<(String, u32)>) -> serde_json::Value {
-    let mult = recycler::place_mult(place, level);
+fn recycler_calc(place: usize, fuses: u32, list: Vec<(String, u32)>) -> serde_json::Value {
+    let Some((mult, cycle)) = recycler::recycler_mode(place, fuses) else {
+        return serde_json::json!({
+            "error": "Красный переработчик работает только на максимальной мощности электростанции (18+ Heavy Fuse)."
+        });
+    };
     let mut scrap: u32 = 0;
     let mut items: Vec<(String, u32)> = Vec::new();
     for (name, count) in list {
@@ -241,7 +245,7 @@ fn recycler_calc(place: usize, level: f32, list: Vec<(String, u32)>) -> serde_js
             }
         }
     }
-    serde_json::json!({ "scrap": scrap, "items": items, "mult": mult })
+    serde_json::json!({ "scrap": scrap, "items": items, "mult": mult, "cycle": cycle })
 }
 
 // ---------- игровые твики (client.cfg) ----------

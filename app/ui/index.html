@@ -206,15 +206,19 @@
       <div class="card">
         <h3>Добавить компоненты</h3><br>
         <label>Какой переработчик</label>
-        <select id="rec_place">
-          <option value="0">Обычный монумент (100%)</option>
-          <option value="1">Электростанция (100%)</option>
-          <option value="2">Нефтевышка (100%)</option>
-          <option value="3">Сейф-зона — Аутпост (80%)</option>
-          <option value="4">Сейф-зона — Бандитский лагерь (80%)</option>
+        <select id="rec_place" onchange="recalcRecycle()">
+          <option value="0">Зелёный — монументы (вне сейф-зоны)</option>
+          <option value="1">Жёлтый — сейф-зона (Аутпост / Бандитский лагерь)</option>
+          <option value="2">Красный — Электростанция</option>
         </select>
-        <label>Уровень электростанции (множитель выхода)</label>
-        <input id="rec_level" type="number" step="0.1" min="1" max="3" value="1">
+        <label>Мощность электростанции (Heavy Fuse)</label>
+        <select id="rec_level" onchange="recalcRecycle()">
+          <option value="0">Выключена: 0 фюзов — зелёные 50%</option>
+          <option value="1">Уровень 1: 1–3 фюза — столбы, лифт Gas Station, морозилки</option>
+          <option value="2">Уровень 2: 4–9 фюзов — все переработчики 60%</option>
+          <option value="3">Уровень 3: 10–17 фюзов — нефтекачки Dome</option>
+          <option value="4">Максимум: 18–20 фюзов — красный 75%, зелёные цикл 4.5с</option>
+        </select>
         <label>Компонент</label>
         <select id="rec_item"></select>
         <label>Количество</label>
@@ -228,6 +232,12 @@
         <h3>Список на переработку</h3><br>
         <div id="rec-list" class="muted">Список пуст. Добавьте компоненты слева.</div>
         <div id="rec-result" class="result-box">Итоговый выход ресурсов: 0</div>
+        <div class="muted" style="font-size:12px; margin-top:8px;">
+          Данные Power Trip (Facepunch, 6 августа 2026): зелёные переработчики — 50% без питания,
+          60% с питанием, цикл 4.5с на максимуме; жёлтые (сейф-зоны) — 80% всегда;
+          красный на Электростанции — 75%, только при 18+ фюзах. Фюзы вставляются в два щитка
+          (до 20 шт.), со временем теряют заряд.
+        </div>
       </div>
     </div>
   </div>

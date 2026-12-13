@@ -167,10 +167,15 @@ let recList = [];
 
 function recalcRecycle() {
   const place = parseInt($('rec_place').value) || 0;
-  const level = parseFloat($('rec_level').value) || 1;
-  invoke('recycler_calc', { place, level, list: recList }).then((res) => {
+  const fuses = parseInt($('rec_level').value) || 0;
+  invoke('recycler_calc', { place, fuses, list: recList }).then((res) => {
+    if (res.error) {
+      $('rec-result').textContent = res.error;
+      return;
+    }
     const parts = [`${res.scrap} скрапа`, ...res.items.map(([n, c]) => `${n}: ${c}`)];
-    $('rec-result').textContent = `Итоговый выход ресурсов (×${Number(res.mult).toFixed(2)}): ${parts.join(', ')}`;
+    const cyc = res.cycle ? `, цикл ${Number(res.cycle).toFixed(1)}с` : '';
+    $('rec-result').textContent = `Итоговый выход (×${Number(res.mult).toFixed(2)}${cyc}): ${parts.join(', ')}`;
   });
 }
 

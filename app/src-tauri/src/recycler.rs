@@ -14,21 +14,53 @@ pub struct RecycleResult {
 // Данные старой версии; сверить с вики. В частности, строка
 // «МВК -> 30 Скрапа, 2 МВК» взята из данных старого exe буквально
 // (в самой игре переработка МВК столько не даёт).
-/// Места переработчиков и их множитель выхода (данные старой версии).
-/// Уровень электростанции — дополнительный множитель поверх места (x1.0–x3.0).
-pub const PLACES: &[(&str, f64)] = &[
-    ("Обычный монумент (100%)", 1.0),
-    ("Электростанция (100%)", 1.0),
-    ("Нефтевышка (100%)", 1.0),
-    ("Сейф-зона — Аутпост (80%)", 0.8),
-    ("Сейф-зона — Бандитский лагерь (80%)", 0.8),
+/// Места переработчиков (обновление Power Trip, 6 августа 2026).
+pub const PLACES: &[&str] = &[
+    "Зелёный — монументы (вне сейф-зоны)",
+    "Жёлтый — сейф-зона (Аутпост / Бандитский лагерь)",
+    "Красный — Электростанция",
 ];
 
-/// Итоговый множитель: место × уровень электростанции.
-pub fn place_mult(place_idx: usize, level: f32) -> f64 {
-    let (_, base) = PLACES[place_idx.min(PLACES.len() - 1)];
-    let level = if level.is_finite() { level.clamp(1.0, 3.0) as f64 } else { 1.0 };
-    base * level
+/// Уровень питания электростанции по количеству вставленных Heavy Fuse
+/// (два щитка, всего до 20 фьюзов).
+pub fn power_level(fuses: u32) -> usize {
+    match fuses {
+        0 => 0,
+        1..=3 => 1,
+        4..=9 => 2,
+        10..=17 => 3,
+        _ => 4,
+    }
+}
+
+/// Режим переработчика для выбранного места при данном уровне питания:
+/// `(множитель выхода, секунд на цикл)`. `None` — переработчик не работает:
+/// красный на Электростанции включается только на максимальной мощности (18+ фьюзов).
+pub fn recycler_mode(place_idx: usize, fuses: u32) -> Option<(f64, f64)> {
+    let lvl = power_level(fuses);
+    match place_idx {
+        // Зелёные: 50% без питания, 60% с питанием; на максимуме цикл 4.5с вместо 5с.
+        0 => {
+            if lvl == 0 {
+                Some((0.5, 5.0))
+            } else if lvl == 4 {
+                Some((0.6, 4.5))
+            } else {
+                Some((0.6, 5.0))
+            }
+        }
+        // Жёлтые (сейф-зоны) не зависят от питания.
+        1 => Some((0.8, 5.0)),
+        // Красный: 75%, только на максимальной мощности.
+        2 => {
+            if lvl == 4 {
+                Some((0.75, 5.0))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
 }
 
 pub const RECYCLER_DB: &[(&str, &[(&str, u32)])] = &[
@@ -98,6 +130,33 @@ pub fn recycle_line(item: &str, count: u32, mult: f64) -> Option<RecycleResult> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn power_trip_levels() {
+        // Границы уровней питания по Heavy Fuse (Power Trip).
+        assert_eq!(power_level(0), 0);
+        assert_eq!(power_level(1), 1);
+        assert_eq!(power_level(3), 1);
+        assert_eq!(power_level(4), 2);
+        assert_eq!(power_level(9), 2);
+        assert_eq!(power_level(10), 3);
+        assert_eq!(power_level(17), 3);
+        assert_eq!(power_level(18), 4);
+        assert_eq!(power_level(20), 4);
+    }
+
+    #[test]
+    fn recycler_modes_by_power() {
+        // Зелёные: 50% без питания, 60% с питанием, цикл 4.5с на максимуме.
+        assert_eq!(recycler_mode(0, 0), Some((0.5, 5.0)));
+        assert_eq!(recycler_mode(0, 4), Some((0.6, 5.0)));
+        assert_eq!(recycler_mode(0, 18), Some((0.6, 4.5)));
+        // Жёлтые (сейф-зоны) не зависят от питания.
+        assert_eq!(recycler_mode(1, 0), Some((0.8, 5.0)));
+        // Красный работает только на максимальной мощности.
+        assert_eq!(recycler_mode(2, 17), None);
+        assert_eq!(recycler_mode(2, 18), Some((0.75, 5.0)));
+    }
 
     #[test]
     fn recycle_known_items_monument_multiplier() {
