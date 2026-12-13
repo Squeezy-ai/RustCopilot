@@ -1,6 +1,5 @@
 use crate::alerts::rules::Deduper;
 use crate::alerts::{AlertBus, Toast};
-use crate::assistant::Assistant;
 use crate::bot;
 use crate::companion::client::Command;
 use crate::companion::client_events::Event;
@@ -16,7 +15,6 @@ use crate::tracker::{Tracker, TrackerEvent};
 use eframe::egui;
 use egui::{Align2, Color32, ColorImage, FontId, Pos2, Rect, RichText, Vec2};
 use std::collections::HashMap;
-use std::sync::mpsc;
 use std::time::Duration;
 
 /// Навигация сайдбара: (иконка, подпись). Индекс = номер вкладки.
@@ -35,7 +33,6 @@ const NAV: &[(&str, &str)] = &[
     ("🎮", "Игровые твики"),
     ("📖", "Справочник предметов"),
     ("📷", "Камеры наблюдения"),
-    ("🤖", "Ассистент"),
 ];
 
 /// Команды UI -> фоновый вотчер врагов.
@@ -81,7 +78,6 @@ pub struct RustCopilotApp {
     theme: Theme,
     manager: ServerManager,
     alerts: AlertBus,
-    assistant: Assistant,
     timers: Timers,
     tracker: Tracker,
     tracker_path: std::path::PathBuf,
@@ -98,10 +94,7 @@ pub struct RustCopilotApp {
     gene_text: String,
     gene_result: String,
 
-    // assistant tab
-    ai_input: String,
-    ai_busy: bool,
-    ai_rx: Option<mpsc::Receiver<anyhow::Result<String>>>,
+    // assistant tab — удалён
 
     // devices tab
     entity_input: String,
@@ -191,7 +184,6 @@ impl RustCopilotApp {
 
         let manager = ServerManager::new(handle.clone(), &cfg.servers);
         let alerts = AlertBus::new(cfg.notifications.clone(), handle);
-        let assistant = Assistant::new(cfg.ai.clone());
 
         let tracker_path = Config::data_dir().join("tracker.json");
         let tracker = Tracker::load(&tracker_path).unwrap_or_default();
@@ -204,7 +196,6 @@ impl RustCopilotApp {
             theme,
             manager,
             alerts,
-            assistant,
             timers,
             tracker,
             tracker_path,
@@ -225,9 +216,7 @@ impl RustCopilotApp {
             seen_explosions: HashMap::new(),
             gene_text: String::new(),
             gene_result: String::new(),
-            ai_input: String::new(),
-            ai_busy: false,
-            ai_rx: None,
+            // assistant tab — удалён
             entity_input: String::new(),
             timer_name: String::new(),
             timer_minutes: "30".into(),
@@ -621,7 +610,7 @@ impl eframe::App for RustCopilotApp {
         self.theme.apply(&ctx);
         self.pump_events();
         self.pump_bot();
-        self.pump_ai();
+        self.pump_tracker();
         self.pump_timer_replies();
         self.pump_enemies();
 
@@ -645,7 +634,7 @@ impl eframe::App for RustCopilotApp {
                 11 => self.show_tweaks(ui),
                 12 => self.show_knowledge(ui),
                 13 => self.show_cameras(ui),
-                _ => self.show_assistant(ui),
+                _ => {}
             }
         });
 
@@ -717,19 +706,7 @@ impl RustCopilotApp {
         self.toasts.retain(|t| (chrono::Local::now() - t.time).num_seconds() < 8);
     }
 
-    fn pump_ai(&mut self) {
-        if self.ai_busy {
-            if let Some(rx) = &self.ai_rx {
-                if let Ok(res) = rx.try_recv() {
-                    self.ai_busy = false;
-                    self.ai_rx = None;
-                    match res {
-                        Ok(_) => {}
-                        Err(e) => self.log(format!("assistant error: {e}")),
-                    }
-                }
-            }
-        }
+    fn pump_tracker(&mut self) {
         // feed tracker from team info of the selected server
         let now = chrono::Local::now();
         if let Some(idx) = self.manager.servers.get(self.server_idx).map(|h| h.profile.name.clone()) {
@@ -770,7 +747,10 @@ impl RustCopilotApp {
             .corner_radius(10.0)
             .inner_margin(18.0)
             .stroke(egui::Stroke::new(1.0, theme.card_stroke()))
-            .show(ui, |ui| add(ui))
+            .show(ui, |ui| {
+                // Карточка всегда вертикальная, даже если её вызвали из ui.horizontal.
+                ui.with_layout(egui::Layout::top_down(egui::Align::LEFT), add).inner
+            })
             .inner
     }
 
@@ -1892,11 +1872,11 @@ impl RustCopilotApp {
                     crate::tweaks::get_bool(text, key)
                 };
                 let mut cur = display;
-                if ui.checkbox(&mut cur, format!("{label} — выкл.")).changed() {
-                    let newv = !cur;
+                if ui.checkbox(&mut cur, label).changed() {
+                    // Галочка = текущее значение cvar: пишем именно новое состояние.
                     let sval: String = if key == "graphics.volumetric_clouds" {
-                        if newv { "1" } else { "0" }.to_string()
-                    } else if newv {
+                        if cur { "1" } else { "0" }.to_string()
+                    } else if cur {
                         "True".to_string()
                     } else {
                         "False".to_string()
@@ -2285,50 +2265,6 @@ impl RustCopilotApp {
 
     // ---------- assistant ----------
 
-    fn show_assistant(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Assistant");
-        ui.label("Free cloud AI (configurable in Settings).");
-        ui.separator();
-        egui::ScrollArea::vertical().stick_to_bottom(true).max_height(ui.available_height() - 90.0).show(ui, |ui| {
-            for m in self.assistant.history() {
-                let (who, color) = match m.role.as_str() {
-                    "user" => ("You", Color32::from_rgb(255, 190, 120)),
-                    "system" => ("System", Color32::GRAY),
-                    _ => ("Assistant", Color32::from_rgb(120, 200, 255)),
-                };
-                ui.label(RichText::new(who).strong().color(color));
-                ui.label(&m.content);
-                ui.add_space(4.0);
-            }
-            if self.ai_busy {
-                ui.label("...");
-            }
-        });
-        ui.separator();
-        if ui.button("Clear").clicked() {
-            self.assistant.clear();
-        }
-        let mut send = false;
-        egui::Grid::new("ai_input").show(ui, |ui| {
-            let w = ui.available_width() - 80.0;
-            ui.add_sized([w, 22.0], egui::TextEdit::singleline(&mut self.ai_input));
-            send = ui.button("Ask").clicked();
-            ui.end_row();
-        });
-        if send && !self.ai_busy && !self.ai_input.trim().is_empty() {
-            let prompt = self.ai_input.trim().to_string();
-            self.ai_input.clear();
-            self.ai_busy = true;
-            let (tx, rx) = mpsc::channel();
-            let mut asst = std::mem::replace(&mut self.assistant, Assistant::new(self.cfg.ai.clone()));
-            self.runtime.spawn(async move {
-                let res = asst.ask(&prompt).await;
-                tx.send(res).ok();
-            });
-            self.ai_rx = Some(rx);
-        }
-    }
-
     // ---------- settings ----------
 
     fn show_settings(&mut self, ui: &mut egui::Ui) {
@@ -2544,26 +2480,6 @@ impl RustCopilotApp {
                     ui.add_space(8.0);
                     Self::card(&self.theme, ui, |ui| {
                         ui.set_min_width(430.0);
-                        ui.label(RichText::new("🤖 Ассистент (OpenAI-совместимый API)").strong().size(15.0));
-                        ui.add_space(8.0);
-                        let a = &mut self.cfg.ai;
-                        ui.vertical(|ui| {
-                            ui.label(RichText::new("Base URL").weak());
-                            ui.add(egui::TextEdit::singleline(&mut a.base_url).desired_width(340.0));
-                        });
-                        ui.vertical(|ui| {
-                            ui.label(RichText::new("Модель").weak());
-                            ui.add(egui::TextEdit::singleline(&mut a.model).desired_width(340.0));
-                        });
-                        ui.vertical(|ui| {
-                            ui.label(RichText::new("API key (необязательно)").weak());
-                            ui.add(egui::TextEdit::singleline(&mut a.api_key).desired_width(340.0).password(true));
-                        });
-                    });
-
-                    ui.add_space(8.0);
-                    Self::card(&self.theme, ui, |ui| {
-                        ui.set_min_width(430.0);
                         ui.label(RichText::new("🎨 Интерфейс").strong().size(15.0));
                         ui.add_space(8.0);
                         ui.horizontal(|ui| {
@@ -2591,7 +2507,6 @@ impl RustCopilotApp {
         if save_clicked {
             self.cfg.save().ok();
             self.theme = Theme::from_cfg(&self.cfg.ui.theme, self.cfg.ui.font_scale);
-            self.assistant.set_cfg(self.cfg.ai.clone());
             self.alerts.set_cfg(self.cfg.notifications.clone());
             if let Some(b) = &self.bot_handle {
                 b.stop();

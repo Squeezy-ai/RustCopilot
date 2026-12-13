@@ -2,7 +2,6 @@
 
 mod alerts;
 mod app;
-mod assistant;
 mod bot;
 mod cameras;
 mod chat_commands;

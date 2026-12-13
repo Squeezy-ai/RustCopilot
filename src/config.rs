@@ -51,15 +51,6 @@ pub struct NotificationsCfg {
     pub on_tracker: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct AiCfg {
-    /// OpenAI-compatible base URL, e.g. https://openrouter.ai/api/v1
-    pub base_url: String,
-    pub model: String,
-    #[serde(default)]
-    pub api_key: String,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UiCfg {
     pub theme: String,
@@ -81,8 +72,6 @@ pub struct Config {
     pub servers: Vec<ServerProfile>,
     #[serde(default)]
     pub notifications: NotificationsCfg,
-    #[serde(default)]
-    pub ai: AiCfg,
     #[serde(default)]
     pub ui: UiCfg,
 }
