@@ -427,6 +427,170 @@ fn apply_color_ramp(cfg: &ColorCfg) -> Result<(), String> {
     Ok(())
 }
 
+#[tauri::command]
+async fn test_discord(webhook: String) -> Result<String, String> {
+    let wh = webhook.trim().to_string();
+    if wh.is_empty() {
+        return Err("Сначала вставьте Discord Webhook URL".into());
+    }
+    let embed = alerts::discord::DiscordEmbed {
+        title: "✅ RustCopilot подключен!".into(),
+        description: "Уведомления о рейдах и заходе врагов в сеть активированы.".into(),
+        color: alerts::discord::COLOR_INFO,
+    };
+    alerts::discord::send_embed(&wh, &embed)
+        .await
+        .map_err(|e| format!("❌ Ошибка: {e:#}"))?;
+    Ok("✅ Сообщение отправлено в Discord!".into())
+}
+
+/// Детект игрового сервера: по имени через BattleMetrics или из процессов/логов Rust.
+#[tauri::command]
+async fn detect_game_server(query: String) -> Result<serde_json::Value, String> {
+    let q = query.trim().to_string();
+    let is_ip = !q.is_empty()
+        && q.split('.').count() == 4
+        && q.split('.').all(|p| p.chars().all(|c| c.is_ascii_digit()) && !p.is_empty());
+
+    // Поиск по имени в BattleMetrics.
+    if !q.is_empty() && !is_ip {
+        let url = "https://battlemetrics.com/servers";
+        let q_enc: String = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("filter[game]", "rust")
+            .append_pair("filter[search]", &q)
+            .append_pair("page[size]", "1")
+            .finish();
+        let resp = reqwest::Client::new()
+            .get(format!("{url}?{q_enc}"))
+            .timeout(std::time::Duration::from_secs(10))
+            .send()
+            .await
+            .map_err(|e| format!("❌ Ошибка поиска: {e}"))?;
+        let js: serde_json::Value = resp.json().await.map_err(|e| format!("❌ Ошибка поиска: {e}"))?;
+        if let Some(attr) = js["data"][0]["attributes"].as_object() {
+            let ip = attr.get("ip").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let details = attr.get("details").cloned().unwrap_or_default();
+            let app_port = details
+                .get("rust_app_port")
+                .and_then(|v| v.as_i64())
+                .map(|p| p.to_string())
+                .unwrap_or_else(|| {
+                    let gp = attr.get("port").and_then(|v| v.as_i64()).unwrap_or(28015);
+                    app_port_from_game(gp).to_string()
+                });
+            let name = attr.get("name").and_then(|v| v.as_str()).unwrap_or(&q).to_string();
+            return Ok(serde_json::json!({
+                "ok": true, "ip": ip, "port": app_port,
+                "message": format!("✅ Найден: {name}\nIP: {ip} | Порт приложения: {app_port}")
+            }));
+        }
+        return Ok(serde_json::json!({
+            "ok": false,
+            "message": format!("❌ Сервер «{q}» не найден в BattleMetrics.")
+        }));
+    }
+
+    // Из запущенной игры (netstat) или логов.
+    if let Some((ip, port)) = detect_rust_server_from_logs() {
+        return Ok(serde_json::json!({
+            "ok": true, "ip": ip, "port": port,
+            "message": format!("✅ Найден сервер из игры: {ip} (порт приложения: {port})")
+        }));
+    }
+    Ok(serde_json::json!({
+        "ok": false,
+        "message": "❌ Сервер не найден. Убедитесь, что вы зашли на сервер в Rust, или введите название сервера."
+    }))
+}
+
+fn app_port_from_game(game_port: i64) -> i64 {
+    if game_port == 28015 { 28082 } else { game_port + 67 }
+}
+
+/// IP и порт приложения из netstat запущенного RustClient или из логов игры.
+fn detect_rust_server_from_logs() -> Option<(String, String)> {
+    use std::process::Command;
+    #[cfg(windows)]
+    use std::os::windows::process::CommandExt as _;
+    #[cfg(windows)]
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    // 1. Активная игра: netstat по PID RustClient.exe.
+    let mut pids: Vec<String> = Vec::new();
+    #[cfg(windows)]
+    let tl = Command::new("tasklist")
+        .args(["/FI", "IMAGENAME eq RustClient.exe", "/FO", "CSV", "/NH"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output();
+    #[cfg(not(windows))]
+    let tl = Command::new("tasklist").output();
+    if let Ok(out) = tl {
+        let s = String::from_utf8_lossy(&out.stdout);
+        for line in s.lines() {
+            if line.to_ascii_lowercase().contains("rustclient.exe") {
+                let parts: Vec<&str> = line.split('"').collect();
+                if parts.len() > 3 {
+                    pids.push(parts[3].to_string());
+                }
+            }
+        }
+    }
+    if !pids.is_empty() {
+        #[cfg(windows)]
+        let ns = Command::new("netstat").arg("-ano").creation_flags(CREATE_NO_WINDOW).output();
+        #[cfg(not(windows))]
+        let ns = Command::new("netstat").arg("-ano").output();
+        if let Ok(out) = ns {
+            let s = String::from_utf8_lossy(&out.stdout);
+            for line in s.lines() {
+                let parts: Vec<&str> = line.split_whitespace().collect();
+                if parts.len() >= 4 && pids.iter().any(|p| p == parts.last().unwrap()) {
+                    let remote = parts[2];
+                    if let Some((ip, port)) = remote.rsplit_once(':') {
+                        if let Ok(gp) = port.parse::<i64>() {
+                            let private = ip.starts_with("127.")
+                                || ip.starts_with("0.")
+                                || ip.starts_with("192.168.")
+                                || ip.starts_with("10.");
+                            if !private && (27000..=29500).contains(&gp) {
+                                return Some((ip.to_string(), app_port_from_game(gp).to_string()));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Логи игры: последняя строка Connected/Connecting to ip:port.
+    let mut candidates: Vec<std::path::PathBuf> = vec![
+        dirs_local_low().join("Facepunch Studios LTD\\Rust\\Player.log"),
+        dirs_local_low().join("Facepunch Studios LTD\\Rust\\output_log.txt"),
+    ];
+    if let Ok(steam) = std::env::var("ProgramFiles(x86)") {
+        candidates.push(std::path::PathBuf::from(&steam).join("Steam\\steamapps\\common\\Rust\\Player.log"));
+    }
+    let re = regex::Regex::new(r"(?i)(?:Connected to|Connecting to|client\.connect)\s+(\d+\.\d+\.\d+\.\d+):(\d+)").ok()?;
+    for path in candidates.drain(..) {
+        if !path.exists() { continue; }
+        if let Ok(data) = std::fs::read(&path) {
+            let tail_off = data.len().saturating_sub(400_000);
+            let tail = String::from_utf8_lossy(&data[tail_off..]);
+            if let Some(m) = re.captures_iter(&tail).last() {
+                let gp: i64 = m[2].parse().ok()?;
+                return Some((m[1].to_string(), app_port_from_game(gp).to_string()));
+            }
+        }
+    }
+    None
+}
+
+fn dirs_local_low() -> std::path::PathBuf {
+    std::env::var("USERPROFILE")
+        .map(|p| std::path::PathBuf::from(p).join("AppData\\LocalLow"))
+        .unwrap_or_default()
+}
+
 /// Первая подключённая страница сервера (для всех живых вкладок).
 fn first_server<'a>(manager: &'a ServerManager) -> Result<&'a servers::ServerHandle, String> {
     manager
@@ -941,6 +1105,8 @@ fn main() {
             set_crosshair,
             get_color_cfg,
             set_color_cfg,
+            test_discord,
+            detect_game_server,
         ])
         .setup(|app| {
             spawn_background(app.handle().clone());

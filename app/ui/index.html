@@ -66,8 +66,10 @@
   <button class="nav-btn" onclick="openTab('breeder', this)">🌱 Скрещивание генов</button>
   <button class="nav-btn" onclick="openTab('decay', this)">⏳ Калькулятор гниения</button>
   <button class="nav-btn" onclick="openTab('recycler', this)">⚙️ Переработчик</button>
+  <button class="nav-btn" onclick="openTab('raid', this)">💥 Рейд-калькулятор</button>
   <button class="nav-btn" onclick="openTab('items', this)">📖 Справочник предметов</button>
-  <button class="nav-btn" onclick="openTab('tweaks', this)">🎮 Игровые твики</button>
+  <button class="nav-btn" onclick="openTab('audio', this)">🔊 Аудио бустер</button>
+  <button class="nav-btn" onclick="openTab('vision', this)">👁 V-Vision</button>
   <button class="nav-btn" onclick="resetLaunchMode()" style="margin-top:auto; margin-bottom:8px; border:1px solid var(--border);">🔄 Сменить режим окна</button>
   <div class="status-box"><span id="status-dot" class="dot"></span><span id="status-text">Отключено от Rust+</span></div>
 </div>
@@ -82,6 +84,7 @@
         <label>Порт приложения (app.port)</label><input id="srv_port" placeholder="28082" value="28082">
         <label>Ваш SteamID64</label><input id="steam_id" placeholder="76561198000000000">
         <label>Player Token (из Rust+)</label><input id="player_token" placeholder="-123456789">
+        <button class="secondary" onclick="detectServer()" style="margin-bottom:10px;">🔍 Найти сервер из игры</button>
         <button class="primary" onclick="connectRust()">Подключиться и сохранить</button>
         <div id="connect-log" class="result-box" style="margin-top:14px;">Введите данные и нажмите «Подключиться и сохранить».</div>
       </div>
@@ -270,20 +273,61 @@
     </div>
   </div>
 
-  <div id="tweaks" class="tab">
-    <h2>Игровые твики</h2>
-    <div id="tweaks-warning" class="card" style="border-left:3px solid #e0a030;">
+  <div id="raid" class="tab">
+    <h2>Рейд-калькулятор</h2>
+    <div class="grid-2">
+      <div class="card">
+        <h3>🎯 Цели рейда</h3>
+        <p class="muted">Отметь конструкции и укажи количество.</p>
+        <div id="raid-targets"></div>
+      </div>
+      <div class="card">
+        <h3>💣 Итого на всю базу</h3>
+        <div id="raid-result" class="result-box">Добавьте цели слева...</div>
+        <button class="primary" onclick="calcRaid()" style="margin-top:10px;">Рассчитать</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="audio" class="tab">
+    <h2>Аудио бустер</h2>
+    <div class="tweaks-warning card" style="border-left:3px solid #e0a030;">
       ⚠ Закройте Rust, нажмите «Применить», затем запустите игру — настройки читаются при старте.
       Запущенная игра перезапишет client.cfg при выходе.
     </div>
-    <div id="tweaks-nodir" class="card" style="display:none;">
+    <div class="tweaks-nodir card" style="display:none;">
       <h3>client.cfg не найден</h3>
       <p class="muted">Укажи папку Rust вручную (например D:\SteamLibrary\steamapps\common\Rust):</p>
       <input id="tweaks_dir" placeholder="D:\SteamLibrary\steamapps\common\Rust">
       <button class="primary" onclick="saveTweaksDir()">Сохранить папку и найти конфиг</button>
       <div id="tweaks-nodir-status" class="muted"></div>
     </div>
-    <div id="tweaks-body" style="display:none;">
+    <div class="tweaks-body" style="display:none;">
+      <div class="card">
+        <h3>🔊 Шаги и громкость</h3>
+        <p class="muted">Шаги — это игровые звуки: поднимаем их громкость и убираем приглушение за стенами.</p>
+        <div id="tw-audio"></div>
+        <div id="tw-audio-checks"></div>
+      </div>
+      <div class="card" style="margin-top:14px;">
+        <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+          <button class="primary" onclick="applyTweaks()">💾 Применить</button>
+          <button class="secondary" onclick="restoreTweaks()">↩ Вернуть бэкап</button>
+          <button class="secondary" onclick="reloadTweaks()">🔄 Перечитать</button>
+          <span class="tweaks-status muted"></span>
+        </div>
+        <div class="tweaks-path muted" style="margin-top:6px; font-size:12px;"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="vision" class="tab">
+    <h2>V-Vision — видимость и картинка</h2>
+    <div class="tweaks-warning card" style="border-left:3px solid #e0a030;">
+      ⚠ Закройте Rust, нажмите «Применить», затем запустите игру — настройки читаются при старте.
+      Запущенная игра перезапишет client.cfg при выходе.
+    </div>
+    <div class="tweaks-body" style="display:none;">
       <div class="card" style="margin-bottom:14px;">
         <h3>⚡ Режимы — одна кнопка</h3>
         <div style="display:flex; gap:12px; margin-top:10px; flex-wrap:wrap;">
@@ -298,80 +342,76 @@
         </div>
         <div style="display:flex; gap:10px; margin-top:12px; align-items:center;">
           <button class="secondary" onclick="presetReset()">↩ Сбросить всё (бэкап client.cfg)</button>
-          <span id="preset-status" class="muted"></span>
+          <span class="preset-status muted"></span>
         </div>
       </div>
-      <div class="grid-2">
-        <div class="card">
-          <h3>🔊 Аудио</h3>
-          <p class="muted">Шаги — это игровые звуки: поднимаем их громкость и убираем приглушение за стенами.</p>
-          <div id="tw-audio"></div>
+      <div class="card">
+        <h3>👁 Видимость ночью</h3>
+        <p class="muted">Отключаем затемняющие эффекты: виньетку, bloom, motion blur, пелену при ранении.</p>
+        <div id="tw-vision-effects"></div>
+        <h4 style="margin:12px 0 6px;">Резкость</h4>
+        <div id="tw-vision-extra"></div>
+      </div>
+      <div class="card" style="margin-top:14px;">
+        <h3>🎨 Цветокоррекция — весь экран (глобально)</h3>
+        <div class="muted" style="font-size:11px; margin-bottom:8px;">
+          Меняет цвета через видеокарту сразу во всей системе: игра, рабочий стол, любые окна.
+          При выходе из программы цвета возвращаются в норму.
         </div>
-        <div class="card">
-          <h3>👁 V-Vision</h3>
-          <p class="muted">Видимость и картинка: отключаем затемняющие эффекты, резкость, цветокоррекция.</p>
-          <h4 style="margin:10px 0 6px;">Видимость ночью</h4>
-          <div id="tw-vision-effects"></div>
-          <h4 style="margin:12px 0 6px;">Резкость</h4>
-          <div id="tw-vision-extra"></div>
-          <h4 style="margin:12px 0 6px;">Цветокоррекция — весь экран (глобально)</h4>
-          <div class="muted" style="font-size:11px; margin-bottom:8px;">
-            Меняет цвета через видеокарту сразу во всей системе: игра, рабочий стол, любые окна.
-            При выходе из программы цвета возвращаются в норму.
+        <label>Яркость: <b id="col_bright_v">0.00</b></label>
+        <input id="col_bright" type="range" min="-0.5" max="0.5" step="0.02" value="0" oninput="colorChanged()">
+        <label>Контраст: <b id="col_contr_v">1.00</b></label>
+        <input id="col_contr" type="range" min="0.5" max="1.5" step="0.02" value="1" oninput="colorChanged()">
+        <label>Гамма: <b id="col_gamma_v">1.00</b></label>
+        <input id="col_gamma" type="range" min="0.5" max="3" step="0.05" value="1" oninput="colorChanged()">
+        <div style="display:flex; gap:10px; margin-top:8px; align-items:center;">
+          <button class="primary" id="col_btn" onclick="toggleColor()">🎨 Включить</button>
+          <button class="secondary" onclick="resetColor()">Сбросить</button>
+          <span id="col-status" class="muted"></span>
+        </div>
+      </div>
+      <div class="card" style="margin-top:14px;">
+        <h3>👁 Прицел (оверлей поверх игры)</h3>
+        <div class="grid-2" style="gap:10px;">
+          <div>
+            <label>Стиль</label>
+            <select id="ch_style">
+              <option value="cross-dot">Крест с точкой</option>
+              <option value="cross">Крест</option>
+              <option value="cross-gap">Крест с разрывом</option>
+              <option value="holo-black">Чёрный голограммный</option>
+              <option value="dot">Точка</option>
+              <option value="circle-dot">Точка в круге</option>
+              <option value="circle">Круг</option>
+              <option value="t-shape">T-образный</option>
+              <option value="x-shape">X (диагональ)</option>
+              <option value="chevron">Уголок</option>
+              <option value="tripod">Три штриха</option>
+              <option value="diamond">Ромб</option>
+            </select>
+            <label>Цвет</label>
+            <select id="ch_color">
+              <option value="#00ff88">Зелёный</option>
+              <option value="#000000">Чёрный</option>
+              <option value="#ffffff">Белый</option>
+              <option value="#ff3344">Красный</option>
+              <option value="#00ccff">Голубой</option>
+              <option value="#ffd400">Жёлтый</option>
+              <option value="#c264ff">Фиолетовый</option>
+            </select>
           </div>
-          <label>Яркость: <b id="col_bright_v">0.00</b></label>
-          <input id="col_bright" type="range" min="-0.5" max="0.5" step="0.02" value="0" oninput="colorChanged()">
-          <label>Контраст: <b id="col_contr_v">1.00</b></label>
-          <input id="col_contr" type="range" min="0.5" max="1.5" step="0.02" value="1" oninput="colorChanged()">
-          <label>Гамма: <b id="col_gamma_v">1.00</b></label>
-          <input id="col_gamma" type="range" min="0.5" max="3" step="0.05" value="1" oninput="colorChanged()">
-          <div style="display:flex; gap:10px; margin-top:8px; align-items:center;">
-            <button class="primary" id="col_btn" onclick="toggleColor()">🎨 Включить</button>
-            <button class="secondary" onclick="resetColor()">Сбросить</button>
-            <span id="col-status" class="muted"></span>
+          <div>
+            <label>Размер: <b id="ch_size_v">24</b></label>
+            <input id="ch_size" type="range" min="8" max="60" step="2" value="24" oninput="crosshairChanged()">
+            <label>Прозрачность: <b id="ch_op_v">0.9</b></label>
+            <input id="ch_op" type="range" min="0.2" max="1" step="0.05" value="0.9" oninput="crosshairChanged()">
           </div>
-          <h4 style="margin:12px 0 6px;">Прицел (оверлей поверх игры)</h4>
-          <div class="grid-2" style="gap:10px;">
-            <div>
-              <label>Стиль</label>
-              <select id="ch_style">
-                <option value="cross-dot">Крест с точкой</option>
-                <option value="cross">Крест</option>
-                <option value="cross-gap">Крест с разрывом</option>
-                <option value="holo-black">Чёрный голограммный</option>
-                <option value="dot">Точка</option>
-                <option value="circle-dot">Точка в круге</option>
-                <option value="circle">Круг</option>
-                <option value="t-shape">T-образный</option>
-                <option value="x-shape">X (диагональ)</option>
-                <option value="chevron">Уголок</option>
-                <option value="tripod">Три штриха</option>
-                <option value="diamond">Ромб</option>
-              </select>
-              <label>Цвет</label>
-              <select id="ch_color">
-                <option value="#00ff88">Зелёный</option>
-                <option value="#000000">Чёрный</option>
-                <option value="#ffffff">Белый</option>
-                <option value="#ff3344">Красный</option>
-                <option value="#00ccff">Голубой</option>
-                <option value="#ffd400">Жёлтый</option>
-                <option value="#c264ff">Фиолетовый</option>
-              </select>
-            </div>
-            <div>
-              <label>Размер: <b id="ch_size_v">24</b></label>
-              <input id="ch_size" type="range" min="8" max="60" step="2" value="24" oninput="crosshairChanged()">
-              <label>Прозрачность: <b id="ch_op_v">0.9</b></label>
-              <input id="ch_op" type="range" min="0.2" max="1" step="0.05" value="0.9" oninput="crosshairChanged()">
-            </div>
-          </div>
-          <div style="display:flex; gap:10px; margin-top:8px;">
-            <button class="primary" id="ch_btn" onclick="toggleCrosshair()">👁 Включить прицел</button>
-          </div>
-          <div class="muted" style="font-size:11px; margin-top:6px;">
-            Внешний оверлей: не изменяет файлы и память игры. Курсор проходит сквозь прицел.
-          </div>
+        </div>
+        <div style="display:flex; gap:10px; margin-top:8px;">
+          <button class="primary" id="ch_btn" onclick="toggleCrosshair()">👁 Включить прицел</button>
+        </div>
+        <div class="muted" style="font-size:11px; margin-top:6px;">
+          Внешний оверлей: не изменяет файлы и память игры. Курсор проходит сквозь прицел.
         </div>
       </div>
       <div class="card" style="margin-top:14px;">
@@ -379,14 +419,13 @@
           <button class="primary" onclick="applyTweaks()">💾 Применить</button>
           <button class="secondary" onclick="restoreTweaks()">↩ Вернуть бэкап</button>
           <button class="secondary" onclick="reloadTweaks()">🔄 Перечитать</button>
-          <span id="tweaks-status" class="muted"></span>
+          <span class="tweaks-status muted"></span>
         </div>
-        <div id="tweaks-path" class="muted" style="margin-top:6px; font-size:12px;"></div>
+        <div class="tweaks-path muted" style="margin-top:6px; font-size:12px;"></div>
       </div>
     </div>
   </div>
 
-</div>
 
 <script src="app.js"></script>
 </body>

@@ -97,7 +97,84 @@ async function testDiscord() {
   const cfg = collectConfig();
   CFG = cfg;
   await invoke('save_config', { cfg });
-  $('connect-log').textContent = 'Сохранено. Тест Discord будет отправлен при следующем алерте (подключение Discord-вебхука в бэкенд — на следующих этапах).';
+  const log = $('connect-log');
+  log.textContent = 'Отправляю тест в Discord...';
+  try {
+    log.textContent = await invoke('test_discord', { webhook: $('discord_webhook').value.trim() });
+  } catch (e) {
+    log.textContent = String(e);
+  }
+}
+
+async function detectServer() {
+  const log = $('connect-log');
+  log.textContent = 'Ищу сервер (игра должна быть запущена)...';
+  try {
+    const r = await invoke('detect_game_server', { query: $('srv_ip').value.trim() });
+    log.textContent = r.message;
+    if (r.ok) {
+      $('srv_ip').value = r.ip;
+      $('srv_port').value = r.port;
+    }
+  } catch (e) {
+    log.textContent = 'Ошибка: ' + e;
+  }
+}
+
+// ---------- рейд-калькулятор ----------
+const RAID_DB = [
+  { name: 'Деревянная дверь', c4: 1, rockets: 1, satchels: 2, explo: 19, sulfur: 300, desc: '19 разрывных 5.56 или 2 сачели' },
+  { name: 'Железная дверь (Sheet Metal)', c4: 1, rockets: 2, satchels: 4, explo: 63, sulfur: 1575, desc: '1 ракета + 8 разрывных или 63 разрывных 5.56' },
+  { name: 'Гаражная дверь (Garage Door)', c4: 2, rockets: 3, satchels: 9, explo: 150, sulfur: 3750, desc: '3 ракеты или 150 разрывных 5.56' },
+  { name: 'МВК дверь (Armored Door)', c4: 3, rockets: 5, satchels: 15, explo: 250, sulfur: 6250, desc: '5 ракет или 2 C4 + 30 разрывных' },
+  { name: 'Деревянная стена', c4: 1, rockets: 2, satchels: 3, explo: 49, sulfur: 1225, desc: '49 разрывных 5.56 или 3 сачели' },
+  { name: 'Каменная стена', c4: 2, rockets: 4, satchels: 10, explo: 185, sulfur: 4400, desc: '2 C4 (4400 серы) или 4 ракеты (5600 серы)' },
+  { name: 'Железная стена', c4: 4, rockets: 8, satchels: 23, explo: 400, sulfur: 8800, desc: '4 C4 (8800 серы) или 8 ракет (11200 серы)' },
+  { name: 'МВК стена', c4: 8, rockets: 15, satchels: 46, explo: 799, sulfur: 17600, desc: '8 C4 (17600 серы) или 15 ракет (21000 серы)' },
+  { name: 'Автоматическая турель', c4: 1, rockets: 4, satchels: 2, explo: 112, sulfur: 960, desc: '2 сачели (960 серы) или 3 скоростные ракеты (300 серы)' },
+  { name: 'Шкаф с инструментами (TC)', c4: 1, rockets: 1, satchels: 1, explo: 10, sulfur: 250, desc: '10 разрывных 5.56 или 1 сачель' },
+  { name: 'Внешняя каменная стена', c4: 2, rockets: 4, satchels: 10, explo: 185, sulfur: 4400, desc: '2 C4 или 4 ракеты' },
+];
+
+function renderRaidTargets() {
+  $('raid-targets').innerHTML = RAID_DB.map((t, i) => `
+    <div style="display:flex; align-items:center; gap:8px; margin:6px 0;">
+      <input type="checkbox" id="raid_on_${i}" onchange="calcRaid()" style="width:auto; margin:0;">
+      <span style="flex:1; font-size:13px;">${t.name}</span>
+      <input type="number" id="raid_cnt_${i}" min="1" value="1" onchange="calcRaid()"
+        style="width:70px; margin:0; padding:6px 8px;">
+    </div>`).join('');
+}
+
+function calcRaid() {
+  let tot = { c4: 0, rockets: 0, satchels: 0, explo: 0, sulfur: 0 };
+  const lines = [];
+  for (let i = 0; i < RAID_DB.length; i++) {
+    if (!$('raid_on_' + i) || !$('raid_on_' + i).checked) continue;
+    const cnt = Math.max(1, parseInt($('raid_cnt_' + i).value) || 1);
+    const t = RAID_DB[i];
+    tot.c4 += t.c4 * cnt;
+    tot.rockets += t.rockets * cnt;
+    tot.satchels += t.satchels * cnt;
+    tot.explo += t.explo * cnt;
+    tot.sulfur += t.sulfur * cnt;
+    lines.push(`• ${t.name} × ${cnt} → ${t.desc}`);
+  }
+  if (!lines.length) {
+    $('raid-result').textContent = 'Добавьте цели слева...';
+    return;
+  }
+  const gunpowder = Math.floor(tot.sulfur / 2);
+  const charcoal = gunpowder * 3;
+  const fmt = (n) => n.toLocaleString('ru-RU');
+  $('raid-result').innerHTML =
+    `<b>🎯 ЦЕЛИ:</b><br>${lines.join('<br>')}<br><br>` +
+    `<b>💣 ВАРИАНТЫ ВЗРЫВЧАТКИ (на всю базу):</b><br>` +
+    `• Только C4: ${tot.c4} шт.<br>` +
+    `• Только Ракеты: ${tot.rockets} шт.<br>` +
+    `• Разрывные 5.56: ${tot.explo} патр. | Сачели: ${tot.satchels} шт.<br><br>` +
+    `<b>🔥 МИНИМУМ РЕСУРСОВ НА КРАФТ (оптимальный микс):</b><br>` +
+    `• Сера: ${fmt(tot.sulfur)} | Порох: ${fmt(gunpowder)} | Уголь: ${fmt(charcoal)}`;
 }
 
 // ---------- статус сервера ----------
@@ -415,32 +492,31 @@ function twCheckChanged(cb) {
 }
 
 function twShowStatus(msg) {
-  $('tweaks-status').textContent = msg;
+  document.querySelectorAll('.tweaks-status').forEach((el) => { el.textContent = msg; });
+}
+
+function presetStatus(msg) {
+  document.querySelectorAll('.preset-status').forEach((el) => { el.textContent = msg; });
 }
 
 async function reloadTweaks() {
   const info = await invoke('tweaks_load');
-  $('tweaks-path').textContent = info.path ? 'Файл: ' + info.path : '';
+  document.querySelectorAll('.tweaks-path').forEach((el) => {
+    el.textContent = info.path ? 'Файл: ' + info.path : '';
+  });
   if (info.found) {
     TW_TEXT = info.text;
-    $('tweaks-body').style.display = '';
-    $('tweaks-nodir').style.display = 'none';
+    document.querySelectorAll('.tweaks-body').forEach((el) => { el.style.display = ''; });
+    document.querySelectorAll('.tweaks-nodir').forEach((el) => { el.style.display = 'none'; });
+    document.querySelectorAll('.tweaks-warning').forEach((el) => { el.style.display = ''; });
     twRenderSliders('tw-audio', TW_AUDIO_SLIDERS);
     twRenderControls('tw-vision-effects', TW_VISION_CHECKS);
     twRenderControls('tw-vision-extra', TW_EXTRA_CHECKS);
-    // аудио-чекбоксы рендерим после слайдеров в той же карточке
-    const audioCard = $('tw-audio').parentElement;
-    let checksEl = document.getElementById('tw-audio-checks');
-    if (!checksEl) {
-      checksEl = document.createElement('div');
-      checksEl.id = 'tw-audio-checks';
-      audioCard.appendChild(checksEl);
-    }
-    twRenderControlsInto(checksEl, TW_AUDIO_CHECKS);
+    twRenderControlsInto($('tw-audio-checks'), TW_AUDIO_CHECKS);
     if (info.error) twShowStatus(info.error);
   } else {
-    $('tweaks-body').style.display = 'none';
-    $('tweaks-nodir').style.display = '';
+    document.querySelectorAll('.tweaks-body').forEach((el) => { el.style.display = 'none'; });
+    document.querySelectorAll('.tweaks-nodir').forEach((el) => { el.style.display = ''; });
     $('tweaks_dir').value = info.rust_dir || '';
     if (info.error) $('tweaks-nodir-status').textContent = info.error;
   }
@@ -482,10 +558,6 @@ async function restoreTweaks() {
 }
 
 // ---------- пресеты твиков ----------
-function presetStatus(msg) {
-  $('preset-status').textContent = msg;
-}
-
 const NIGHT_OFF_KEYS = [
   'effects.ao', 'effects.bloom', 'effects.shafts', 'effects.vignet',
   'effects.lensdirt', 'effects.motionblur', 'effects.hurtoverlay',
@@ -919,6 +991,7 @@ async function loadColor() {
   KNOWLEDGE = await invoke('knowledge_data');
   renderCctv();
   renderKnowledge();
+  renderRaidTargets();
   calcDecay();
   reloadTweaks();
   loadCrosshair();

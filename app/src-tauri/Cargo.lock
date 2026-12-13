@@ -3588,6 +3588,7 @@ dependencies = [
  "prost",
  "prost-build",
  "protoc-bin-vendored",
+ "regex",
  "reqwest",
  "rodio",
  "serde",
@@ -3599,6 +3600,7 @@ dependencies = [
  "toml",
  "tracing",
  "tracing-subscriber",
+ "url",
  "uuid",
  "windows",
 ]
