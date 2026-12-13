@@ -1369,32 +1369,109 @@ fn system_webview2_installed() -> bool {
     false
 }
 
-/// Ни встроенного, ни системного рантайма нет: понятное окно вместо
-/// английской ошибки Tauri.
+/// Скачивает официальный бутстраппер Evergreen (~2 МБ) и тихо устанавливает
+/// его (UAC-запрос). Возвращает true, если после установки рантайм найден.
+fn install_webview2() -> bool {
+    use std::process::Command;
+    let tmp = std::env::temp_dir().join("MicrosoftEdgeWebview2Setup.exe");
+    let _ = std::fs::remove_file(&tmp);
+    // 1) скачивание (go.microsoft.com — официальная ссылка Microsoft на
+    //    свежий Evergreen Bootstrapper, ссылка постоянная).
+    let dl = Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-Command",
+            "[Net.ServicePointManager]::SecurityProtocol='Tls12'; \
+             Invoke-WebRequest -Uri 'https://go.microsoft.com/fwlink/?linkid=2124703' \
+             -OutFile \"$env:TEMP\\MicrosoftEdgeWebview2Setup.exe\" -UseBasicParsing",
+        ])
+        .status();
+    if !dl.map(|s| s.success()).unwrap_or(false) || !tmp.exists() {
+        return false;
+    }
+    // 2) установка: /silent /install, через RunAs — Windows покажет UAC.
+    let inst = Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-Command",
+            "Start-Process -FilePath \"$env:TEMP\\MicrosoftEdgeWebview2Setup.exe\" \
+             -ArgumentList '/silent','/install' -Verb RunAs -Wait",
+        ])
+        .status();
+    if !inst.map(|s| s.success()).unwrap_or(false) {
+        return false;
+    }
+    // Реестр обновляется не мгновенно — даём установщику дописать ключи.
+    for _ in 0..10 {
+        if system_webview2_installed() {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+    system_webview2_installed()
+}
+
+/// Ни встроенного, ни системного рантайма: предложить автоустановку в один
+/// клик, при отказе — инструкция для ручной установки.
 fn warn_no_webview2(found_local: bool, bad_env: Option<String>) -> ! {
-    use windows::core::w;
+    use windows::core::{w, PCWSTR};
     use windows::Win32::UI::WindowsAndMessaging::{
-        MessageBoxW, MB_ICONERROR, MB_OK, MB_SETFOREGROUND,
+        MessageBoxW, MB_ICONERROR, MB_ICONQUESTION, MB_OK, MB_SETFOREGROUND, MB_YESNO, IDYES,
     };
-    let text = if let Some(env) = bad_env {
-        format!(
+
+    // Переменная среды указывает на папку без рантайма — это конфигурация
+    // пользователя, автоустановкой не лечится.
+    if let Some(env) = bad_env {
+        let text = format!(
             "Переменная среды WEBVIEW2_BROWSER_EXECUTABLE_FOLDER указывает на папку без msedgewebview2.exe:\n{env}\n\nУдалите эту переменную, либо укажите её на папку с WebView2 Runtime.\nВстроенная папка WebView2Runtime рядом с программой: {}.",
             if found_local { "найдена" } else { "не найдена" }
-        )
-    } else {
-        format!(
-            "Не найден Microsoft Edge WebView2 Runtime.\n\nКак исправить:\n1) Скопируйте программу ЦЕЛИКОМ, вместе с папкой WebView2Runtime (она лежит рядом с rustcopilotpro-tauri.exe) — встроенного рантайма достаточно, ничего устанавливать не нужно.{} 2) Либо установите Evergreen Runtime: https://developer.microsoft.com/microsoft-edge/webview2\n\nПосле этого запустите программу снова.",
-            if found_local { "" } else { "\n" }
-        )
-    };
-    let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
-    unsafe {
+        );
+        let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+        unsafe {
+            MessageBoxW(
+                None,
+                PCWSTR(wide.as_ptr()),
+                w!("RustCopilotPro — WebView2 Runtime"),
+                MB_OK | MB_ICONERROR | MB_SETFOREGROUND,
+            );
+        }
+        std::process::exit(1);
+    }
+
+    let q = w!("Не найден Microsoft Edge WebView2 Runtime (нужен для интерфейса программы).\n\nСкачать и установить автоматически?\n(~2 МБ, нужен интернет; Windows попросит подтвердить установку)\n\n«Нет» — открою инструкцию для ручной установки.");
+    let answer = unsafe {
         MessageBoxW(
             None,
-            windows::core::PCWSTR(wide.as_ptr()),
-            w!("RustCopilotPro — WebView2 Runtime"),
-            MB_OK | MB_ICONERROR | MB_SETFOREGROUND,
-        );
+            q,
+            w!("RustCopilotPro — первый запуск"),
+            MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND,
+        )
+    };
+    if answer == IDYES && install_webview2() {
+        // Рантайм установлен — перезапускаем программу.
+        if let Ok(exe) = std::env::current_exe() {
+            let _ = std::process::Command::new(exe).spawn();
+        }
+        std::process::exit(0);
+    }
+    if answer == IDYES {
+        unsafe {
+            MessageBoxW(
+                None,
+                w!("Не удалось установить автоматически.\n\nСкачайте Evergreen Bootstrapper вручную:\nhttps://developer.microsoft.com/microsoft-edge/webview2\nи запустите его, затем откройте программу снова."),
+                w!("RustCopilotPro — WebView2 Runtime"),
+                MB_OK | MB_ICONERROR | MB_SETFOREGROUND,
+            );
+        }
+    } else {
+        unsafe {
+            MessageBoxW(
+                None,
+                w!("Установите WebView2 Runtime одним из способов:\n\n1) Скачайте Evergreen Bootstrapper (2 МБ):\nhttps://developer.microsoft.com/microsoft-edge/webview2\n\n2) Либо скопируйте программу целиком, вместе с папкой WebView2Runtime (лежит рядом с rustcopilotpro-tauri.exe) — встроенного рантайма достаточно."),
+                w!("RustCopilotPro — WebView2 Runtime"),
+                MB_OK | MB_ICONERROR | MB_SETFOREGROUND,
+            );
+        }
     }
     std::process::exit(1);
 }
