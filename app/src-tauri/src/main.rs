@@ -9,6 +9,7 @@ mod companion;
 mod config;
 mod enemies;
 mod genetics;
+mod gene_scan;
 mod items;
 mod knowledge;
 mod power;
@@ -656,9 +657,14 @@ fn get_tracked(state: State<AppState>) -> serde_json::Value {
 
 // ---------- калькуляторы / данные ----------
 
+/// Скан генов по скриншоту: снимок экрана -> OCR -> последовательности.
 #[tauri::command]
-fn calc_genes(input: String) -> String {
-    let lines: Vec<String> = input
+fn scan_genes_screenshot() -> Result<Vec<String>, String> {
+    gene_scan::scan_genes()
+}
+
+#[tauri::command]
+fn calc_genes(input: String) -> String {    let lines: Vec<String> = input
         .lines()
         .map(|l| l.trim().to_uppercase())
         .filter(|l| !l.is_empty())
@@ -911,6 +917,7 @@ fn main() {
             send_bot_reply,
             server_command,
             calc_genes,
+            scan_genes_screenshot,
             recycler_data,
             recycler_calc,
             knowledge_data,

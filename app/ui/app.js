@@ -236,6 +236,22 @@ async function calcGenes() {
   $('genes-result').textContent = await invoke('calc_genes', { input: $('genes_input').value });
 }
 
+async function scanGenesScreenshot() {
+  const res = $('genes-result');
+  res.textContent = 'Сканирую экран...';
+  try {
+    const genes = await invoke('scan_genes_screenshot');
+    if (!genes.length) {
+      res.textContent = 'Гены не найдены — сделайте скриншот с открытыми генами семян.';
+      return;
+    }
+    $('genes_input').value = genes.join('\n');
+    await calcGenes();
+  } catch (e) {
+    res.textContent = 'Ошибка скана: ' + e;
+  }
+}
+
 // ---------- справочник ----------
 function renderKnowledge() {
   if (!KNOWLEDGE) return;

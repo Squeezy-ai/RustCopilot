@@ -177,7 +177,10 @@
     <div class="card">
       <label>Введите гены саженцев (по 6 букв каждый с новой строки)</label>
       <textarea id="genes_input" rows="4" placeholder="GGGYYY&#10;GGYGYH&#10;XGGYYY"></textarea>
-      <button class="primary" onclick="calcGenes()">Рассчитать итоговый ген</button>
+      <div class="row">
+        <button class="primary" onclick="calcGenes()">Рассчитать итоговый ген</button>
+        <button onclick="scanGenesScreenshot()">📷 Сканировать с экрана</button>
+      </div>
       <div id="genes-result" class="result-box">Итог: ожидаю ввод...</div>
     </div>
   </div>
