@@ -136,29 +136,61 @@ const RAID_DB = [
   { name: 'Внешняя каменная стена', c4: 2, rockets: 4, satchels: 10, explo: 185, sulfur: 4400, desc: '2 C4 или 4 ракеты' },
 ];
 
+let RAID_SELECTED = [];
+
 function renderRaidTargets() {
-  $('raid-targets').innerHTML = RAID_DB.map((t, i) => `
-    <div style="display:flex; align-items:center; gap:8px; margin:6px 0;">
-      <input type="checkbox" id="raid_on_${i}" onchange="calcRaid()" style="width:auto; margin:0;">
-      <span style="flex:1; font-size:13px;">${t.name}</span>
-      <input type="number" id="raid_cnt_${i}" min="1" value="1" onchange="calcRaid()"
-        style="width:70px; margin:0; padding:6px 8px;">
-    </div>`).join('');
+  $('raid_add').innerHTML = RAID_DB.map((t, i) => `<option value="${i}">${t.name}</option>`).join('');
+  renderRaidList();
+}
+
+function renderRaidList() {
+  const el = $('raid-list');
+  if (!RAID_SELECTED.length) {
+    el.innerHTML = '<p class="muted">Список пуст — выберите конструкцию сверху и нажмите «+ Добавить».</p>';
+  } else {
+    el.innerHTML = RAID_SELECTED.map((s, i) => {
+      const t = RAID_DB[s.idx];
+      return `<div style="display:flex; align-items:center; gap:8px; background:var(--panel); border:1px solid var(--border); border-radius:8px; padding:8px 10px; margin-bottom:6px;">
+        <span style="flex:1; font-size:13px;">${t.name}</span>
+        <button class="secondary" onclick="raidCount(${i},-1)" style="width:30px; padding:4px 0;">−</button>
+        <b style="min-width:26px; text-align:center;">${s.count}</b>
+        <button class="secondary" onclick="raidCount(${i},1)" style="width:30px; padding:4px 0;">+</button>
+        <button class="secondary" onclick="raidRemove(${i})" style="width:30px; padding:4px 0; color:#ff5566;">✕</button>
+      </div>`;
+    }).join('');
+  }
+  calcRaid();
+}
+
+function raidAddTarget() {
+  const idx = parseInt($('raid_add').value) || 0;
+  const ex = RAID_SELECTED.find((s) => s.idx === idx);
+  if (ex) ex.count += 1;
+  else RAID_SELECTED.push({ idx, count: 1 });
+  renderRaidList();
+}
+
+function raidCount(i, d) {
+  RAID_SELECTED[i].count = Math.max(1, RAID_SELECTED[i].count + d);
+  renderRaidList();
+}
+
+function raidRemove(i) {
+  RAID_SELECTED.splice(i, 1);
+  renderRaidList();
 }
 
 function calcRaid() {
   let tot = { c4: 0, rockets: 0, satchels: 0, explo: 0, sulfur: 0 };
   const lines = [];
-  for (let i = 0; i < RAID_DB.length; i++) {
-    if (!$('raid_on_' + i) || !$('raid_on_' + i).checked) continue;
-    const cnt = Math.max(1, parseInt($('raid_cnt_' + i).value) || 1);
-    const t = RAID_DB[i];
-    tot.c4 += t.c4 * cnt;
-    tot.rockets += t.rockets * cnt;
-    tot.satchels += t.satchels * cnt;
-    tot.explo += t.explo * cnt;
-    tot.sulfur += t.sulfur * cnt;
-    lines.push(`• ${t.name} × ${cnt} → ${t.desc}`);
+  for (const s of RAID_SELECTED) {
+    const t = RAID_DB[s.idx];
+    tot.c4 += t.c4 * s.count;
+    tot.rockets += t.rockets * s.count;
+    tot.satchels += t.satchels * s.count;
+    tot.explo += t.explo * s.count;
+    tot.sulfur += t.sulfur * s.count;
+    lines.push(`• ${t.name} × ${s.count} → ${t.desc}`);
   }
   if (!lines.length) {
     $('raid-result').textContent = 'Добавьте цели слева...';
