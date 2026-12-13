@@ -11,9 +11,7 @@ pub struct RecycleResult {
 
 /// База переработчика: вход -> `[(выход, количество за 1 шт)]`.
 ///
-// Данные старой версии; сверить с вики. В частности, строка
-// «МВК -> 30 Скрапа, 2 МВК» взята из данных старого exe буквально
-// (в самой игре переработка МВК столько не даёт).
+// Данные старой версии; сверить с вики.
 /// Места переработчиков (обновление Power Trip, 6 августа 2026).
 pub const PLACES: &[&str] = &[
     "Зелёный — монументы (вне сейф-зоны)",
@@ -65,10 +63,6 @@ pub fn recycler_mode(place_idx: usize, fuses: u32) -> Option<(f64, f64)> {
 
 pub const RECYCLER_DB: &[(&str, &[(&str, u32)])] = &[
     (
-        "МВК (High Quality Metal)",
-        &[("Скрап", 30), ("МВК", 2)],
-    ),
-    (
         "Шестеренки (Gears)",
         &[("Скрап", 10), ("Металл", 13)],
     ),
@@ -91,11 +85,11 @@ pub const RECYCLER_DB: &[(&str, &[(&str, u32)])] = &[
     ("Швейный набор (Sewing Kit)", &[("Ткань", 20)]),
     (
         "Камера видеонаблюдения (CCTV)",
-        &[("Скрап", 45), ("МВК", 2)],
+        &[("Скрап", 45), ("HQM", 2)],
     ),
     (
         "Ноутбук (Targeting Computer)",
-        &[("Скрап", 45), ("МВК", 2)],
+        &[("Скрап", 45), ("HQM", 2)],
     ),
 ];
 
@@ -160,11 +154,6 @@ mod tests {
 
     #[test]
     fn recycle_known_items_monument_multiplier() {
-        // 1 МВК на монументе: данные старой версии, буквальный выход.
-        let r = recycle("МВК (High Quality Metal)", 1, false).unwrap();
-        assert_eq!(r.scrap, 30);
-        assert_eq!(r.items, vec![("МВК".to_string(), 2)]);
-
         // 5 шестерёнок: 50 Скрапа, 65 Металла.
         let r = recycle("Шестеренки (Gears)", 5, false).unwrap();
         assert_eq!(r.scrap, 50);
@@ -190,8 +179,8 @@ mod tests {
 
         // Множитель 1.0 эквивалентен монументу.
         assert_eq!(
-            recycle_line("МВК (High Quality Metal)", 4, 1.0),
-            recycle("МВК (High Quality Metal)", 4, false)
+            recycle_line("Шестеренки (Gears)", 4, 1.0),
+            recycle("Шестеренки (Gears)", 4, false)
         );
     }
 
@@ -206,7 +195,7 @@ mod tests {
     fn recycler_db_covers_all_components() {
         // Каждый компонент из базы знаний (кроме корпусов и микросхемы,
         // которых нет в данных переработчика старой версии) имеет запись.
-        assert_eq!(RECYCLER_DB.len(), 9);
+        assert_eq!(RECYCLER_DB.len(), 8);
         for (name, outputs) in RECYCLER_DB {
             assert!(!outputs.is_empty(), "{name}");
         }

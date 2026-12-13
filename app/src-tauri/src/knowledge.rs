@@ -51,28 +51,28 @@ pub fn crafts() -> Vec<CraftEntry> {
         CraftEntry {
             name: "Штурмовая винтовка (AK-47)",
             category: "Оружие",
-            craft: "3 верстак: 50 МВК, 200 Дерева, 1 Корпус винтовки, 4 Пружины",
+            craft: "3 верстак: 50 HQM, 200 Дерева, 1 Корпус винтовки, 4 Пружины",
             where_find: "Элитные ящики, крейты (Нефтевышка, Космодром, Брэдли)",
             extra: "",
         },
         CraftEntry {
             name: "Полуавтоматическая винтовка (SAR)",
             category: "Оружие",
-            craft: "2 верстак: 450 Металла, 1 Корпус полуавтомата, 1 Пружина, 4 МВК",
-            where_find: "Военные ящики, переработка: 225 Металла, 2 МВК",
+            craft: "2 верстак: 450 Металла, 1 Корпус полуавтомата, 1 Пружина, 4 HQM",
+            where_find: "Военные ящики, переработка: 225 Металла, 2 HQM",
             extra: "",
         },
         CraftEntry {
             name: "Томпсон (Thompson)",
             category: "Оружие",
-            craft: "2 верстак: 10 МВК, 100 Дерева, 1 Корпус СМГ, 1 Пружина",
+            craft: "2 верстак: 10 HQM, 100 Дерева, 1 Корпус СМГ, 1 Пружина",
             where_find: "Военные ящики, зелёные крейты",
             extra: "",
         },
         CraftEntry {
             name: "Пистолет-пулемёт (MP5A4)",
             category: "Оружие",
-            craft: "3 верстак: 15 МВК, 1 Корпус СМГ, 2 Пружины",
+            craft: "3 верстак: 15 HQM, 1 Корпус СМГ, 2 Пружины",
             where_find: "Военные/элитные ящики, учёные",
             extra: "",
         },
@@ -95,7 +95,7 @@ pub fn crafts() -> Vec<CraftEntry> {
             category: "Рейд",
             craft: "2 шт, 3 верстак: 50 Металла, 20 Пороха, 10 Серы",
             where_find: "",
-            extra: "63 патрона на деревянную дверь, 250 на МВК дверь",
+            extra: "63 патрона на деревянную дверь, 250 на HQM дверь",
         },
         CraftEntry {
             name: "Сачель (Satchel Charge)",
@@ -107,7 +107,7 @@ pub fn crafts() -> Vec<CraftEntry> {
         CraftEntry {
             name: "Автоматическая турель",
             category: "Электрика",
-            craft: "10 МВК, 1 Ноутбук, 1 Камера",
+            craft: "10 HQM, 1 Ноутбук, 1 Камера",
             where_find: "",
             extra: "1000 HP. Потребляет 10 энергии. Рейд: 1 C4 / 4 Ракеты / 112 Разрывных",
         },
@@ -130,7 +130,7 @@ pub fn buildings() -> Vec<BuildingEntry> {
             decay_hours: 8,
         },
         BuildingEntry {
-            name: "МВК стена",
+            name: "HQM-стена",
             hp: 2000,
             raid: "8 C4 / 15 Ракет / 46 Сачелей / 799 Разрывных 5.56",
             decay_hours: 12,
@@ -142,7 +142,7 @@ pub fn buildings() -> Vec<BuildingEntry> {
             decay_hours: 0,
         },
         BuildingEntry {
-            name: "МВК дверь (Armored)",
+            name: "HQM-дверь (Armored)",
             hp: 1000,
             raid: "3 C4 / 5 Ракет / 15 Сачелей / 250 Разрывных 5.56",
             decay_hours: 0,
@@ -154,9 +154,9 @@ pub fn buildings() -> Vec<BuildingEntry> {
 pub fn components() -> Vec<ComponentEntry> {
     vec![
         ComponentEntry {
-            name: "МВК (High Quality Metal)",
-            where_find: "Военные/элитные ящики",
-            recycle: "30 Скрапа, 2 МВК",
+            name: "Металл высокого качества (HQM)",
+            where_find: "Переплавка HQM руды в большой печи; переработка корпусов оружия, пружин, Tech Trash",
+            recycle: "Сам не перерабатывается — это выход переработчика",
             used_for: "Нужна для крафта C4, турелей, голографических прицелов и умной электрики",
             confidence: Confidence::Verified,
         },
@@ -184,7 +184,7 @@ pub fn components() -> Vec<ComponentEntry> {
         ComponentEntry {
             name: "Микросхема (Tech Trash)",
             where_find: "Военные/элитные ящики",
-            recycle: "20 Скрапа, 1 МВК",
+            recycle: "20 Скрапа, 1 HQM",
             used_for: "C4, турели, умная электрика",
             confidence: Confidence::Approximate,
         },
@@ -240,14 +240,14 @@ pub fn components() -> Vec<ComponentEntry> {
         ComponentEntry {
             name: "Камера видеонаблюдения (CCTV)",
             where_find: "Элитные ящики, лут",
-            recycle: "45 Скрапа, 2 МВК",
+            recycle: "45 Скрапа, 2 HQM",
             used_for: "Турели, умная сигнализация",
             confidence: Confidence::Approximate,
         },
         ComponentEntry {
             name: "Ноутбук (Targeting Computer)",
             where_find: "Элитные ящики, лут",
-            recycle: "45 Скрапа, 2 МВК",
+            recycle: "45 Скрапа, 2 HQM",
             used_for: "Турели, автотурели",
             confidence: Confidence::Approximate,
         },
@@ -328,7 +328,7 @@ mod tests {
         assert_eq!(ak.category, "Оружие");
         assert_eq!(
             ak.craft,
-            "3 верстак: 50 МВК, 200 Дерева, 1 Корпус винтовки, 4 Пружины"
+            "3 верстак: 50 HQM, 200 Дерева, 1 Корпус винтовки, 4 Пружины"
         );
         assert_eq!(ak.where_find, "Элитные ящики, крейты (Нефтевышка, Космодром, Брэдли)");
         assert_eq!(ak.extra, "");
@@ -352,13 +352,13 @@ mod tests {
         assert_eq!(buildings.len(), 5);
         let hqm = buildings
             .iter()
-            .find(|b| b.name == "МВК стена")
+            .find(|b| b.name == "HQM-стена")
             .unwrap();
         assert_eq!(hqm.hp, 2000);
         assert_eq!(hqm.decay_hours, 12);
         assert!(hqm.raid.contains("799 Разрывных"));
         // 0 decay_hours means "no data" for garage and armored doors.
-        for name in ["Гаражная дверь", "МВК дверь (Armored)"] {
+        for name in ["Гаражная дверь", "HQM-дверь (Armored)"] {
             let b = buildings.iter().find(|b| b.name == name).unwrap();
             assert_eq!(b.decay_hours, 0, "{name}");
         }
@@ -372,7 +372,7 @@ mod tests {
             // Approximate entries are exactly those flagged by the coordinator.
             if entry.confidence == Confidence::Verified {
                 assert!(
-                    entry.name.starts_with("МВК") || entry.name.starts_with("Шестеренки"),
+                    entry.name.starts_with("HQM") || entry.name.starts_with("Шестеренки"),
                     "{:?} should be Approximate",
                     entry.name
                 );
