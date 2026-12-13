@@ -95,10 +95,8 @@ pub struct RustCopilotApp {
     seen_explosions: HashMap<u32, ()>,
 
     // genetics tab
-    gene_own: String,
-    gene_neighbors: [String; 4],
+    gene_text: String,
     gene_result: String,
-    gene_target: char,
 
     // assistant tab
     ai_input: String,
@@ -107,6 +105,10 @@ pub struct RustCopilotApp {
 
     // devices tab
     entity_input: String,
+    device_name: String,
+    /// Имена устройств по Entity ID (пersistent в devices.json).
+    device_names: Vec<(u32, String)>,
+    devices_path: std::path::PathBuf,
 
     // timers tab
     timer_name: String,
@@ -130,14 +132,17 @@ pub struct RustCopilotApp {
     camera_name: String,
     camera_code: String,
 
-    // knowledge tab
+    // recycler tab
     recycler_idx: usize,
     recycler_count: u32,
     recycler_safe: bool,
-    recycler_out: Option<crate::recycler::RecycleResult>,
+    recycler_list: Vec<(&'static str, u32)>,
     // decay tab
     decay_sel: usize,
-    decay_hp: f64,
+    decay_hp_text: String,
+    // knowledge tab
+    kb_search: String,
+    kb_cat: usize,
     // game tweaks tab
     tweaks_cfg: crate::tweaks::TweakCfg,
     tweaks_path: std::path::PathBuf,
@@ -218,10 +223,8 @@ impl RustCopilotApp {
             },
             map_textures: HashMap::new(),
             seen_explosions: HashMap::new(),
-            gene_own: "YYYYYY".into(),
-            gene_neighbors: ["GHHYYX".into(), "GGHHXX".into(), "YYHHWX".into(), "GGYYWX".into()],
+            gene_text: String::new(),
             gene_result: String::new(),
-            gene_target: 'Y',
             ai_input: String::new(),
             ai_busy: false,
             ai_rx: None,
@@ -247,9 +250,17 @@ impl RustCopilotApp {
             recycler_idx: 0,
             recycler_count: 1,
             recycler_safe: false,
-            recycler_out: None,
+            recycler_list: Vec::new(),
             decay_sel: 0,
-            decay_hp: 1000.0,
+            decay_hp_text: "250".into(),
+            kb_search: String::new(),
+            kb_cat: 0,
+            device_name: String::new(),
+            device_names: std::fs::read_to_string(Config::data_dir().join("devices.json"))
+                .ok()
+                .and_then(|s| serde_json::from_str(&s).ok())
+                .unwrap_or_default(),
+            devices_path: Config::data_dir().join("devices.json"),
             tweaks_cfg: crate::tweaks::TweakCfg::load(&Config::data_dir().join("tweaks.json")),
             tweaks_path: Config::data_dir().join("tweaks.json"),
             tweaks_cfg_file: None,
@@ -595,6 +606,13 @@ impl RustCopilotApp {
             self.event_log.remove(0);
         }
     }
+
+    /// Сохраняет имена устройств (devices.json).
+    fn save_device_names(&self) {
+        if let Ok(s) = serde_json::to_string_pretty(&self.device_names) {
+            let _ = std::fs::write(&self.devices_path, s);
+        }
+    }
 }
 
 impl eframe::App for RustCopilotApp {
@@ -809,9 +827,14 @@ impl RustCopilotApp {
 
     /// Акцентная (оранжевая) кнопка как в старой версии.
     fn primary_button(&self, ui: &mut egui::Ui, text: &str) -> egui::Response {
+        Self::accent_button(ui, text, self.theme.accent())
+    }
+
+    /// Акцентная кнопка без заимствования self — доступна из замыканий карточек.
+    fn accent_button(ui: &mut egui::Ui, text: &str, accent: Color32) -> egui::Response {
         ui.add(
             egui::Button::new(RichText::new(text).color(Color32::WHITE).strong())
-                .fill(self.theme.accent())
+                .fill(accent)
                 .corner_radius(6.0),
         )
     }
@@ -1194,48 +1217,57 @@ impl RustCopilotApp {
     // ---------- chat ----------
 
     fn show_chat(&mut self, ui: &mut egui::Ui) {
-        ui.heading("💬 Командный чат");
-        ui.separator();
-        let Some(state) = self.state() else { return };
-        let guard = state.read().unwrap();
-        // Чат-бокс на самом тёмном фоне, как в старом PRO.
-        let chat_bg = match self.theme.name.as_str() {
-            "Light" => Color32::from_rgb(245, 243, 238),
-            _ => Color32::from_rgb(15, 17, 21), // #0f1115
-        };
-        egui::Frame::new()
-            .fill(chat_bg)
-            .corner_radius(6.0)
-            .inner_margin(12.0)
-            .stroke(egui::Stroke::new(1.0, self.theme.card_stroke()))
-            .show(ui, |ui| {
-                egui::ScrollArea::vertical()
-                    .stick_to_bottom(true)
-                    .max_height(ui.available_height() - 100.0)
-                    .show(ui, |ui| {
-                        for m in &guard.chat {
-                            let time = chrono::DateTime::from_timestamp(m.time as i64, 0)
-                                .map(|d| d.with_timezone(&chrono::Local).format("%H:%M").to_string())
-                                .unwrap_or_default();
-                            ui.label(RichText::new(format!("[{time}] {}", m.name)).strong().color(Color32::from_rgb(255, 190, 120)));
-                            ui.label(&m.message);
-                            ui.add_space(2.0);
-                        }
-                    });
-            });
+        ui.heading("💬 Командный чат Rust+");
         ui.add_space(8.0);
+        let Some(state) = self.state() else {
+            ui.label(RichText::new("Нет подключения к серверу — чат недоступен.").weak());
+            return;
+        };
+        let guard = state.read().unwrap();
         let mut send_clicked = false;
-        egui::Grid::new("chat_input").show(ui, |ui| {
-            let width = ui.available_width() - 110.0;
-            ui.add_sized([width, 26.0], egui::TextEdit::singleline(&mut self.chat_draft).hint_text("Сообщение команде…"));
-            send_clicked = ui
-                .add(
-                    egui::Button::new(RichText::new("Отправить").color(Color32::WHITE).strong())
-                        .fill(self.theme.accent())
-                        .corner_radius(6.0),
-                )
-                .clicked();
-            ui.end_row();
+        let mut refresh_clicked = false;
+        Self::card(&self.theme, ui, |ui| {
+            // Чат-бокс на самом тёмном фоне, как в старом PRO.
+            let chat_bg = match self.theme.name.as_str() {
+                "Light" => Color32::from_rgb(245, 243, 238),
+                _ => Color32::from_rgb(15, 17, 21), // #0f1115
+            };
+            egui::Frame::new()
+                .fill(chat_bg)
+                .corner_radius(6.0)
+                .inner_margin(10.0)
+                .stroke(egui::Stroke::new(1.0, self.theme.card_stroke()))
+                .show(ui, |ui| {
+                    if guard.chat.is_empty() {
+                        ui.set_min_height(220.0);
+                        ui.label(RichText::new("Сообщений пока нет (или сервер не подключён).").weak());
+                    } else {
+                        egui::ScrollArea::vertical()
+                            .stick_to_bottom(true)
+                            .max_height(320.0)
+                            .show(ui, |ui| {
+                                for m in &guard.chat {
+                                    let time = chrono::DateTime::from_timestamp(m.time as i64, 0)
+                                        .map(|d| d.with_timezone(&chrono::Local).format("%H:%M").to_string())
+                                        .unwrap_or_default();
+                                    ui.label(
+                                        RichText::new(format!("[{time}] {}", m.name))
+                                            .strong()
+                                            .color(Color32::from_rgb(255, 190, 120)),
+                                    );
+                                    ui.label(&m.message);
+                                    ui.add_space(2.0);
+                                }
+                            });
+                    }
+                });
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                let width = ui.available_width() - 190.0;
+                ui.add_sized([width, 28.0], egui::TextEdit::singleline(&mut self.chat_draft).hint_text("Написать сообщение в тимчат…"));
+                send_clicked = Self::accent_button(ui, "Отправить", self.theme.accent()).clicked();
+                refresh_clicked = ui.button("Обновить").clicked();
+            });
         });
         if send_clicked {
             let msg = self.chat_draft.trim().to_string();
@@ -1246,30 +1278,140 @@ impl RustCopilotApp {
                 }
             }
         }
+        if refresh_clicked {
+            if let Some(h) = self.manager.servers.get(self.server_idx) {
+                h.send(Command::RefreshTeam);
+            }
+        }
     }
 
     // ---------- devices ----------
 
     fn show_devices(&mut self, ui: &mut egui::Ui) {
-        ui.heading("⚡ Умная электрика");
-        ui.separator();
-        let Some(state) = self.state() else { return };
+        ui.heading("⚡ Умная электрика (Smart Switches)");
+        ui.add_space(8.0);
+        let Some(state) = self.state() else {
+            ui.label(RichText::new("Нет подключения к серверу — устройства недоступны.").weak());
+            return;
+        };
         let mut guard = state.write().unwrap();
+        let w = ((ui.available_width() - 16.0) / 2.0).max(300.0);
+        let mut new_id: Option<u32> = None;
+        let mut to_remove: Option<u32> = None;
+        let mut cmds: Vec<(u32, bool)> = Vec::new();
         ui.horizontal(|ui| {
-            ui.label("Entity ID:");
-            ui.add(egui::TextEdit::singleline(&mut self.entity_input).desired_width(140.0));
-            if ui.button("Watch").clicked() {
-                if let Ok(id) = self.entity_input.trim().parse::<u32>() {
-                    if let Some(h) = self.manager.servers.get(self.server_idx) {
-                        h.send(Command::WatchEntity(id));
-                        if !guard.entities.iter().any(|e| e.entity_id == id) {
-                            let mut e = crate::companion::EntityState::default();
-                            e.entity_id = id;
-                            guard.entities.push(e);
-                        }
+            // ---------- левая карточка: добавление ----------
+            Self::card(&self.theme, ui, |ui| {
+                ui.set_min_width(w);
+                ui.set_min_height(150.0);
+                ui.label(RichText::new("Добавить переключатель").strong().size(15.0));
+                ui.add_space(8.0);
+                ui.label(RichText::new("Название (Например: Турели периметра)").weak());
+                ui.add(egui::TextEdit::singleline(&mut self.device_name).desired_width(f32::INFINITY));
+                ui.add_space(4.0);
+                ui.label(RichText::new("Entity ID устройства (из игры)").weak());
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.entity_input)
+                        .desired_width(f32::INFINITY)
+                        .hint_text("12345678"),
+                );
+                ui.add_space(8.0);
+                if Self::accent_button(ui, "Добавить устройство", self.theme.accent()).clicked() {
+                    if let Ok(id) = self.entity_input.trim().parse::<u32>() {
+                        new_id = Some(id);
                     }
                 }
+            });
+            ui.add_space(16.0);
+            // ---------- правая карточка: управление ----------
+            Self::card(&self.theme, ui, |ui| {
+                ui.set_min_width(w);
+                ui.set_min_height(150.0);
+                ui.label(RichText::new("Управление устройствами").strong().size(15.0));
+                ui.add_space(8.0);
+                if guard.entities.is_empty() {
+                    ui.label("Нет добавленных устройств.");
+                    return;
+                }
+                egui::ScrollArea::vertical().max_height(340.0).show(ui, |ui| {
+                    for e in &mut guard.entities {
+                        let label = self
+                            .device_names
+                            .iter()
+                            .find(|(eid, _)| *eid == e.entity_id)
+                            .map(|(_, n)| n.clone())
+                            .unwrap_or_else(|| format!("#{}", e.entity_id));
+                        Self::dark_item(&self.theme, ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(&label).strong());
+                                if let Some(mut v) = e.value {
+                                    if ui.checkbox(&mut v, "").changed() {
+                                        cmds.push((e.entity_id, v));
+                                    }
+                                }
+                                if let Some(exp) = e.has_protection {
+                                    ui.label(if exp { "🛡 защищён" } else { "⚠ без защиты" });
+                                }
+                                if let Some(t) = e.protection_expiry {
+                                    let until = chrono::DateTime::from_timestamp(t as i64, 0)
+                                        .map(|d| d.with_timezone(&chrono::Local).format("%m-%d %H:%M").to_string())
+                                        .unwrap_or_default();
+                                    ui.label(RichText::new(format!("щиток до {until}")).weak());
+                                }
+                                if ui.small_button("✖").clicked() {
+                                    to_remove = Some(e.entity_id);
+                                }
+                            });
+                            if !e.items.is_empty() {
+                                ui.indent(e.entity_id, |ui| {
+                                    for (item_id, qty) in &e.items {
+                                        let name = items::item_name(*item_id).unwrap_or("item");
+                                        ui.label(RichText::new(format!("{name} (#{item_id}): ×{qty}")).weak());
+                                    }
+                                });
+                            }
+                        });
+                    }
+                });
+            });
+        });
+        // ---------- применение действий ----------
+        if let Some(id) = new_id {
+            if !guard.entities.iter().any(|e| e.entity_id == id) {
+                let mut e = crate::companion::EntityState::default();
+                e.entity_id = id;
+                guard.entities.push(e);
             }
+            if let Some(h) = self.manager.servers.get(self.server_idx) {
+                h.send(Command::WatchEntity(id));
+            }
+            let name = if self.device_name.trim().is_empty() {
+                format!("Устройство {id}")
+            } else {
+                self.device_name.trim().to_string()
+            };
+            self.device_names.retain(|(eid, _)| *eid != id);
+            self.device_names.push((id, name));
+            self.save_device_names();
+            self.device_name.clear();
+            self.entity_input.clear();
+        }
+        if let Some(id) = to_remove {
+            guard.entities.retain(|e| e.entity_id != id);
+            self.device_names.retain(|(eid, _)| *eid != id);
+            self.save_device_names();
+            if let Some(h) = self.manager.servers.get(self.server_idx) {
+                h.send(Command::UnwatchEntity(id));
+            }
+        }
+        for (id, v) in cmds {
+            if let Some(h) = self.manager.servers.get(self.server_idx) {
+                h.send(Command::SetEntityValue { entity_id: id, value: v });
+            }
+        }
+        // Telegram-клавиатуры (как раньше).
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
             if ui.button("📱 TG: главное меню").clicked() {
                 if let Some(tx) = &self.bot_reply_tx {
                     tx.send("kbd:Умная электрика".to_string()).ok();
@@ -1288,54 +1430,6 @@ impl RustCopilotApp {
                 }
             }
         });
-        ui.separator();
-        let mut to_remove: Option<u32> = None;
-        let mut cmds: Vec<(u32, bool)> = Vec::new();
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            for e in &mut guard.entities {
-                Self::dark_item(&self.theme, ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(format!("#{}", e.entity_id));
-                        if let Some(mut v) = e.value {
-                            if ui.checkbox(&mut v, "on").changed() {
-                                cmds.push((e.entity_id, v));
-                            }
-                        }
-                        if let Some(exp) = e.has_protection {
-                            ui.label(if exp { "🛡 protected" } else { "⚠ no protection" });
-                        }
-                        if let Some(t) = e.protection_expiry {
-                            let until = chrono::DateTime::from_timestamp(t as i64, 0)
-                                .map(|d| d.with_timezone(&chrono::Local).format("%m-%d %H:%M").to_string())
-                                .unwrap_or_default();
-                            ui.label(format!("cabinet until {until}"));
-                        }
-                        if ui.small_button("✖").clicked() {
-                            to_remove = Some(e.entity_id);
-                        }
-                    });
-                    if !e.items.is_empty() {
-                        ui.indent(e.entity_id, |ui| {
-                            for (item_id, qty) in &e.items {
-                                let name = items::item_name(*item_id).unwrap_or("item");
-                                ui.label(format!("{name} (#{item_id}): ×{qty}"));
-                            }
-                        });
-                    }
-                });
-            }
-        });
-        if let Some(id) = to_remove {
-            guard.entities.retain(|e| e.entity_id != id);
-            if let Some(h) = self.manager.servers.get(self.server_idx) {
-                h.send(Command::UnwatchEntity(id));
-            }
-        }
-        for (id, v) in cmds {
-            if let Some(h) = self.manager.servers.get(self.server_idx) {
-                h.send(Command::SetEntityValue { entity_id: id, value: v });
-            }
-        }
     }
 
     // ---------- events / timers ----------
@@ -1392,54 +1486,46 @@ impl RustCopilotApp {
     // ---------- genetics ----------
 
     fn show_genetics(&mut self, ui: &mut egui::Ui) {
-        ui.heading("🧬 Скрещивание генов");
-        ui.label("Гены: Y (урожай), G (рост), H ( стойкость), X (пусто), W (вода). По шесть на растение.");
-        ui.separator();
-
-        let parse = |s: &mut String| -> Option<String> { Some(s.to_uppercase()) };
-        ui.horizontal(|ui| {
-            ui.label("Plant:");
-            ui.add(egui::TextEdit::singleline(&mut self.gene_own).desired_width(90.0).font(egui::TextStyle::Monospace));
-        });
-        for (i, n) in self.gene_neighbors.iter_mut().enumerate() {
-            ui.horizontal(|ui| {
-                ui.label(format!("Neighbor {}:", i + 1));
-                ui.add(egui::TextEdit::singleline(n).desired_width(90.0).font(egui::TextStyle::Monospace));
-            });
-        }
-        ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            if ui.button("Crossbreed").clicked() {
-                let own = parse(&mut self.gene_own).unwrap_or_default();
-                let mut nb: [String; 4] = Default::default();
-                for (i, n) in self.gene_neighbors.iter_mut().enumerate() {
-                    nb[i] = parse(n).unwrap_or_default();
-                }
-                match genetics::cross(&own, [&nb[0], &nb[1], &nb[2], &nb[3]]) {
-                    Ok(res) => self.gene_result = format!("{}  —  {}", res, genetics::gene_summary(&res)),
-                    Err(e) => self.gene_result = format!("error: {e}"),
-                }
-            }
-            ui.label("target:");
-            for c in ['Y', 'G', 'H', 'W'] {
-                ui.selectable_value(&mut self.gene_target, c, c.to_string());
-            }
-            if ui.button("Best parent").clicked() {
-                let own = parse(&mut self.gene_own).unwrap_or_default();
-                let mut nb: [String; 4] = Default::default();
-                for (i, n) in self.gene_neighbors.iter_mut().enumerate() {
-                    nb[i] = parse(n).unwrap_or_default();
-                }
-                match genetics::best_parent(&own, [&nb[0], &nb[1], &nb[2], &nb[3]], self.gene_target) {
-                    Some(p) => self.gene_result = format!("place {p}  →  {} {}s", genetics::cross(&own, [&p, &nb[1], &nb[2], &nb[3]]).map(|r| r.chars().filter(|c| *c == self.gene_target).count()).unwrap_or(0), self.gene_target),
-                    None => self.gene_result = "no valid parent found (check inputs)".into(),
-                }
-            }
-        });
+        ui.heading("🧬 Помощник скрещивания растений");
         ui.add_space(8.0);
-        if !self.gene_result.is_empty() {
-            Self::result_box(&self.theme, ui, self.gene_result.clone());
-        }
+        Self::card(&self.theme, ui, |ui| {
+            ui.label(RichText::new("Введите гены саженцев (по 6 букв каждый с новой строки)").weak());
+            ui.add_space(4.0);
+            ui.add(
+                egui::TextEdit::multiline(&mut self.gene_text)
+                    .desired_rows(4)
+                    .desired_width(f32::INFINITY)
+                    .font(egui::TextStyle::Monospace)
+                    .hint_text("GGGYYY\nGGYYH\nXGGYYY"),
+            );
+            ui.add_space(8.0);
+            if Self::accent_button(ui, "Рассчитать итоговый ген", self.theme.accent()).clicked() {
+                let lines: Vec<String> = self
+                    .gene_text
+                    .lines()
+                    .map(|l| l.trim().to_uppercase())
+                    .filter(|l| !l.is_empty())
+                    .collect();
+                if lines.len() >= 2 {
+                    let own = lines[0].clone();
+                    let mut nb: [String; 4] = Default::default();
+                    for (i, n) in lines.iter().skip(1).take(4).enumerate() {
+                        nb[i] = n.clone();
+                    }
+                    match genetics::cross(&own, [&nb[0], &nb[1], &nb[2], &nb[3]]) {
+                        Ok(res) => {
+                            self.gene_result = format!("Итог: {res} — {}", genetics::gene_summary(&res))
+                        }
+                        Err(e) => self.gene_result = format!("Итог: ошибка — {e}"),
+                    }
+                } else {
+                    self.gene_result = "Итог: нужно минимум 2 строки — свой саженец и хотя бы один сосед.".into();
+                }
+            }
+            ui.add_space(8.0);
+            let out = if self.gene_result.is_empty() { "Итог: ожидаю ввод…".to_string() } else { self.gene_result.clone() };
+            Self::result_box(&self.theme, ui, out);
+        });
     }
 
     // ---------- power calculator ----------
@@ -1533,110 +1619,164 @@ impl RustCopilotApp {
 
     fn show_decay(&mut self, ui: &mut egui::Ui) {
         let buildings = crate::knowledge::buildings();
-        ui.heading("⏳ Калькулятор гниения");
-        ui.separator();
-        Self::card(&self.theme, ui, |ui| {
-            egui::Grid::new("decay_sel_grid").show(ui, |ui| {
-                ui.label("Постройка:");
-                egui::ComboBox::from_id_salt("decay_building")
-                    .selected_text(buildings[self.decay_sel.min(buildings.len() - 1)].name)
-                    .show_index(ui, &mut self.decay_sel, buildings.len(), |i| {
-                        buildings[i].name.to_string()
-                    });
-                ui.end_row();
-                ui.label("Текущий HP:");
-                ui.add(
-                    egui::DragValue::new(&mut self.decay_hp)
-                        .speed(10.0)
-                        .range(0.0..=100_000.0),
-                );
-                ui.end_row();
-            });
-            let b = &buildings[self.decay_sel.min(buildings.len() - 1)];
-            ui.add_space(6.0);
-            ui.label(format!("Полный HP: {}", b.hp));
-            ui.label(format!("Рейд-расход: {}", b.raid));
+        ui.heading("⏳ Калькулятор гниения построек");
+        ui.add_space(8.0);
+        let sel = self.decay_sel.min(buildings.len() - 1);
+        let label_of = |b: &crate::knowledge::BuildingEntry| -> String {
             if b.decay_hours == 0 {
-                ui.label("Данных о распаде нет.");
+                format!("{} — макс. {} HP (нет данных)", b.name, b.hp)
             } else {
-                let hp = if self.decay_hp > b.hp as f64 { b.hp as f64 } else { self.decay_hp };
-                match crate::knowledge::decay_remaining(hp, b.hp as f64, b.decay_hours) {
-                    Some(hours) => {
-                        ui.add_space(4.0);
-                        Self::result_box(&self.theme, ui, format!("До разрушения: ≈ {hours:.1} ч"));
-                        ui.add(
-                            egui::ProgressBar::new(((hours / b.decay_hours as f64).clamp(0.0, 1.0)) as f32)
-                                .show_percentage(),
-                        );
-                    }
-                    None => {
-                        ui.label("Введите текущий HP.");
+                format!("{} — макс. {} HP ({} ч)", b.name, b.hp, b.decay_hours)
+            }
+        };
+        let mut result: Option<String> = None;
+        Self::card(&self.theme, ui, |ui| {
+            ui.label(RichText::new("Материал постройки").weak());
+            ui.add_space(2.0);
+            egui::ComboBox::from_id_salt("decay_building")
+                .selected_text(label_of(&buildings[sel]))
+                .width(ui.available_width() - 8.0)
+                .show_index(ui, &mut self.decay_sel, buildings.len(), |i| {
+                    label_of(&buildings[i])
+                });
+            ui.add_space(6.0);
+            ui.label(RichText::new("Текущее здоровье (HP)").weak());
+            ui.add(
+                egui::TextEdit::singleline(&mut self.decay_hp_text)
+                    .desired_width(f32::INFINITY)
+                    .hint_text("250"),
+            );
+            ui.add_space(8.0);
+            if Self::accent_button(ui, "Рассчитать время разрушения", self.theme.accent()).clicked() {
+                let b = &buildings[sel];
+                if b.decay_hours == 0 {
+                    result = Some("Для этой постройки нет данных о распаде.".into());
+                } else {
+                    match self.decay_hp_text.trim().parse::<f64>() {
+                        Ok(hp) if hp > 0.0 => {
+                            let hp = hp.min(b.hp as f64);
+                            match crate::knowledge::decay_remaining(hp, b.hp as f64, b.decay_hours) {
+                                Some(hours) => {
+                                    result = Some(format!("До разрушения: ≈ {hours:.1} ч"));
+                                }
+                                None => result = Some("Не удалось рассчитать — проверьте HP.".into()),
+                            }
+                        }
+                        _ => result = None,
                     }
                 }
             }
+            ui.add_space(8.0);
+            Self::result_box(
+                &self.theme,
+                ui,
+                result.clone().unwrap_or_else(|| "Введите текущее HP постройки…".into()),
+            );
         });
     }
 
     // ---------- recycler ----------
 
     fn show_recycler(&mut self, ui: &mut egui::Ui) {
-        let accent = self.theme.accent();
-        ui.heading("♻ Переработчик");
-        ui.separator();
-        Self::card(&self.theme, ui, |ui| {
-            ui.label("Что получится на переработчике (данные старой версии, множитель сейф-зоны 0.8).");
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
+        ui.heading("♻ Калькулятор переработчика");
+        ui.add_space(8.0);
+        let w = ((ui.available_width() - 16.0) / 2.0).max(300.0);
+        let mut add_clicked = false;
+        let mut clear_clicked = false;
+        let mut del: Option<usize> = None;
+        ui.horizontal(|ui| {
+            // ---------- левая карточка: добавление ----------
+            Self::card(&self.theme, ui, |ui| {
+                ui.set_min_width(w);
+                ui.label(RichText::new("Добавить компоненты").strong().size(15.0));
+                ui.add_space(8.0);
+                ui.label(RichText::new("Тип переработчика").weak());
+                egui::ComboBox::from_id_salt("recycler_type")
+                    .selected_text(if self.recycler_safe { "Сейф-зона (80%)" } else { "Обычный монумент (100%)" })
+                    .width(ui.available_width() - 8.0)
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.recycler_safe, false, "Обычный монумент (100%)");
+                        ui.selectable_value(&mut self.recycler_safe, true, "Сейф-зона (80%)");
+                    });
+                ui.add_space(4.0);
+                ui.label(RichText::new("Компонент").weak());
                 egui::ComboBox::from_id_salt("recycler_item2")
                     .selected_text(crate::recycler::RECYCLER_DB[self.recycler_idx].0)
+                    .width(ui.available_width() - 8.0)
                     .show_index(
                         ui,
                         &mut self.recycler_idx,
                         crate::recycler::RECYCLER_DB.len(),
                         |i| crate::recycler::RECYCLER_DB[i].0.to_string(),
                     );
+                ui.add_space(4.0);
+                ui.label(RichText::new("Количество").weak());
                 ui.add(egui::DragValue::new(&mut self.recycler_count).range(1..=100_000));
-                ui.checkbox(&mut self.recycler_safe, "сейф-зона (x0.8)");
-                if ui
-                    .add(
-                        egui::Button::new(RichText::new("Посчитать").color(Color32::WHITE).strong())
-                            .fill(accent)
-                            .corner_radius(6.0),
-                    )
-                    .clicked()
-                {
-                    let (item, _) = crate::recycler::RECYCLER_DB[self.recycler_idx];
-                    self.recycler_out =
-                        crate::recycler::recycle(item, self.recycler_count, self.recycler_safe);
-                }
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if Self::accent_button(ui, "+ Добавить", self.theme.accent()).clicked() {
+                        add_clicked = true;
+                    }
+                    if ui.button("Очистить").clicked() {
+                        clear_clicked = true;
+                    }
+                });
             });
-            if let Some(res) = &self.recycler_out {
-                ui.add_space(6.0);
-                let mut parts = vec![format!("{} скрапа", res.scrap)];
-                for (name, n) in &res.items {
-                    parts.push(format!("{name} x{n}"));
+            ui.add_space(16.0);
+            // ---------- правая карточка: список и итог ----------
+            Self::card(&self.theme, ui, |ui| {
+                ui.set_min_width(w);
+                ui.label(RichText::new("Список на переработку").strong().size(15.0));
+                ui.add_space(8.0);
+                if self.recycler_list.is_empty() {
+                    ui.label("Список пуст. Добавьте компоненты слева.");
+                } else {
+                    for (i, (name, count)) in self.recycler_list.iter().enumerate() {
+                        Self::dark_item(&self.theme, ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(*name).strong());
+                                ui.label(RichText::new(format!("×{count}")).weak());
+                                if ui.small_button("✖").clicked() {
+                                    del = Some(i);
+                                }
+                            });
+                        });
+                    }
                 }
-                Self::result_box(&self.theme, ui, format!("→ {}", parts.join(", ")));
-            }
-        });
-        ui.add_space(8.0);
-        Self::card(&self.theme, ui, |ui| {
-            ui.strong("База переработчика (за 1 шт)");
-            ui.separator();
-            egui::Grid::new("recycler_db_grid").striped(true).show(ui, |ui| {
-                for (item, outputs) in crate::recycler::RECYCLER_DB {
-                    ui.strong(*item);
-                    ui.label(
-                        outputs
-                            .iter()
-                            .map(|(n, c)| format!("{n} x{c}"))
-                            .collect::<Vec<_>>()
-                            .join(", "),
-                    );
-                    ui.end_row();
+                ui.add_space(4.0);
+                // Итоговый выход по всему списку.
+                let mut scrap_total: u32 = 0;
+                let mut items_total: Vec<(String, u32)> = Vec::new();
+                for (name, count) in &self.recycler_list {
+                    if let Some(res) = crate::recycler::recycle(name, *count, self.recycler_safe) {
+                        scrap_total += res.scrap;
+                        for (iname, icount) in res.items {
+                            if let Some(e) = items_total.iter_mut().find(|(n, _)| *n == iname) {
+                                e.1 += icount;
+                            } else {
+                                items_total.push((iname, icount));
+                            }
+                        }
+                    }
                 }
+                let mut out = format!("Итоговый выход ресурсов: {scrap_total} скрапа");
+                for (iname, icount) in &items_total {
+                    out.push_str(&format!("\n{iname}: {icount}"));
+                }
+                ui.add_space(4.0);
+                Self::result_box(&self.theme, ui, out);
             });
         });
+        if add_clicked {
+            let (item, _) = crate::recycler::RECYCLER_DB[self.recycler_idx];
+            self.recycler_list.push((item, self.recycler_count));
+        }
+        if clear_clicked {
+            self.recycler_list.clear();
+        }
+        if let Some(i) = del {
+            self.recycler_list.remove(i);
+        }
     }
 
     // ---------- game tweaks ----------
@@ -1811,138 +1951,222 @@ impl RustCopilotApp {
 
     fn show_knowledge(&mut self, ui: &mut egui::Ui) {
         use crate::knowledge::Confidence;
-        ui.heading("База знаний (из старой версии)");
-        ui.separator();
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            egui::CollapsingHeader::new("🔨 Крафт").default_open(false).show(ui, |ui| {
-                egui::Grid::new("craft_grid").striped(true).show(ui, |ui| {
-                    ui.strong("Предмет");
-                    ui.strong("Рецепт");
-                    ui.strong("Где найти / примечание");
-                    ui.end_row();
-                    for c in crate::knowledge::crafts() {
-                        ui.strong(c.name);
-                        ui.label(c.craft);
-                        ui.label(if c.extra.is_empty() { c.where_find.to_string() } else { format!("{} ({})", c.where_find, c.extra) });
-                        ui.end_row();
-                    }
+        ui.heading("📖 Справочник предметов, крафта и рейдов");
+        ui.add_space(8.0);
+
+        // Единая таблица: предметы из крафтов, построек и компонентов.
+        struct Row {
+            name: &'static str,
+            category: &'static str,
+            info: String,
+            where_: String,
+        }
+        let mut rows: Vec<Row> = Vec::new();
+        for c in crate::knowledge::crafts() {
+            rows.push(Row {
+                name: c.name,
+                category: c.category,
+                info: if c.extra.is_empty() {
+                    format!("Крафт: {}.", c.craft)
+                } else {
+                    format!("Крафт: {}. {}", c.craft, c.extra)
+                },
+                where_: c.where_find.to_string(),
+            });
+        }
+        for b in crate::knowledge::buildings() {
+            rows.push(Row {
+                name: b.name,
+                category: "Постройки",
+                info: format!("{} HP. Рейд: {}.", b.hp, b.raid),
+                where_: if b.decay_hours == 0 {
+                    "Гниение: нет данных".into()
+                } else {
+                    format!("Гниение без шкалы: {} ч", b.decay_hours)
+                },
+            });
+        }
+        for c in crate::knowledge::components() {
+            let mark = match c.confidence {
+                Confidence::Verified => "✓ ",
+                Confidence::Approximate => "≈ ",
+            };
+            rows.push(Row {
+                name: c.name,
+                category: "Компоненты",
+                info: format!("{mark}{}", c.used_for),
+                where_: format!("{}. Перераб: {}", c.where_find, c.recycle),
+            });
+        }
+
+        let mut categories: Vec<&'static str> = Vec::new();
+        for r in &rows {
+            if !categories.contains(&r.category) {
+                categories.push(r.category);
+            }
+        }
+
+        Self::card(&self.theme, ui, |ui| {
+            // Поиск + категория (как в старом PRO).
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.label(RichText::new("Поиск по названию или ресурсам").weak());
+                    let w = (ui.available_width() - 240.0).max(160.0);
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.kb_search)
+                            .desired_width(w)
+                            .hint_text("Например: C4, AK-47, стена, скрап…"),
+                    );
+                });
+                ui.vertical(|ui| {
+                    ui.label(RichText::new("Категория").weak());
+                    egui::ComboBox::from_id_salt("kb_cat")
+                        .selected_text(if self.kb_cat == 0 { "Все категории".into() } else { categories.get(self.kb_cat - 1).map(|c| c.to_string()).unwrap_or_default() })
+                        .width(200.0)
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut self.kb_cat, 0, "Все категории");
+                            for (i, c) in categories.iter().enumerate() {
+                                ui.selectable_value(&mut self.kb_cat, i + 1, *c);
+                            }
+                        });
                 });
             });
+            ui.add_space(8.0);
 
-            egui::CollapsingHeader::new("🏠 Постройки (HP / рейд / гниение)")
-                .default_open(true)
-                .show(ui, |ui| {
-                    egui::Grid::new("build_grid").striped(true).show(ui, |ui| {
-                        ui.strong("Постройка");
-                        ui.strong("HP");
-                        ui.strong("Рейд");
-                        ui.strong("Распад от полного HP");
+            let q = self.kb_search.trim().to_lowercase();
+            let cat = categories.get(self.kb_cat.saturating_sub(1)).copied();
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                egui::Grid::new("kb_table")
+                    .striped(true)
+                    .spacing([16.0, 6.0])
+                    .show(ui, |ui| {
+                        ui.strong("Предмет");
+                        ui.strong("Категория");
+                        ui.strong("Крафт / Рейд / Характеристики");
+                        ui.strong("Где падает / Переработка");
                         ui.end_row();
-                        for b in crate::knowledge::buildings() {
-                            ui.label(b.name);
-                            ui.label(format!("{}", b.hp));
-                            ui.label(b.raid);
-                            ui.label(if b.decay_hours == 0 {
-                                "—".to_string()
-                            } else {
-                                format!("{} ч", b.decay_hours)
-                            });
+                        for r in &rows {
+                            if let Some(c) = cat {
+                                if r.category != c {
+                                    continue;
+                                }
+                            }
+                            if !q.is_empty()
+                                && !r.name.to_lowercase().contains(&q)
+                                && !r.info.to_lowercase().contains(&q)
+                                && !r.where_.to_lowercase().contains(&q)
+                            {
+                                continue;
+                            }
+                            ui.strong(r.name);
+                            ui.label(r.category);
+                            ui.label(&r.info);
+                            ui.label(RichText::new(&r.where_).weak());
                             ui.end_row();
                         }
                     });
-                });
-
-            egui::CollapsingHeader::new("⚙️ Компоненты").default_open(false).show(ui, |ui| {
-                ui.label("✓ — данные старой версии, ≈ — приблизительно, сверить с вики.");
-                egui::Grid::new("comp_grid").striped(true).show(ui, |ui| {
-                    ui.strong("Компонент");
-                    ui.strong("Переработка");
-                    ui.strong("Где найти");
-                    ui.strong("Для чего");
-                    ui.strong("");
-                    ui.end_row();
-                    for c in crate::knowledge::components() {
-                        ui.strong(c.name);
-                        ui.label(c.recycle);
-                        ui.label(RichText::new(c.where_find).weak());
-                        ui.label(RichText::new(c.used_for).weak());
-                        ui.label(match c.confidence {
-                            Confidence::Verified => "✓",
-                            Confidence::Approximate => "≈",
-                        });
-                        ui.end_row();
-                    }
-                });
             });
-
-            egui::CollapsingHeader::new("♻️ Переработчик")
-                .default_open(false)
-                .show(ui, |ui| {
-                    ui.label("Переехал в отдельную вкладку «♻ Переработчик».");
-                });
         });
     }
 
     // ---------- enemies ----------
 
     fn show_enemies(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Враги онлайн");
-        ui.label("SteamID64 или ссылка BattleMetrics — проверка раз в минуту (Steam XML, fallback BattleMetrics).");
-        ui.separator();
+        ui.heading("🎯 Трекер игроков (SteamID64 и BattleMetrics)");
+        ui.add_space(8.0);
+        let w = ((ui.available_width() - 16.0) / 2.0).max(300.0);
+        let mut track_clicked = false;
+        let mut refresh_clicked = false;
+        let mut del: Option<u64> = None;
         ui.horizontal(|ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut self.enemy_input)
-                    .desired_width(280.0)
-                    .hint_text("SteamID64 или https://battlemetrics.com/players/..."),
-            );
-            if ui.button("➕ Добавить").clicked() {
-                match crate::enemies::parse_player_input(&self.enemy_input) {
-                    Some(id) => {
-                        if self.enemy_tracked.contains(&id) {
-                            self.log(format!("enemies: {id} уже отслеживается"));
-                        } else if let Some(tx) = &self.enemy_tx {
-                            self.enemy_tracked.push(id);
-                            tx.send(EnemyCmd::Track(id)).ok();
-                            self.enemy_input.clear();
-                        }
-                    }
-                    None => self.log("enemies: не удалось разобрать ввод"),
-                }
-            }
-        });
-        ui.separator();
-
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            let mut del: Option<u64> = None;
-            for id in &self.enemy_tracked {
-                Self::dark_item(&self.theme, ui, |ui| {
-                    ui.horizontal(|ui| {
-                        match self.enemy_statuses.iter().find(|s| s.steam_id == *id) {
-                            Some(st) => {
-                                let dot = if st.online_state.eq_ignore_ascii_case("online") { "🟢" } else { "🔴" };
-                                ui.label(format!("{dot} {} ({})", st.nickname, st.online_state));
-                                if let Some(sv) = &st.server_name {
-                                    ui.label(RichText::new(sv).weak());
-                                }
-                            }
-                            None => {
-                                ui.label(format!("… {id} (загрузка)"));
-                            }
-                        }
-                        if ui.small_button("✖").clicked() {
-                            del = Some(*id);
-                        }
+            // ---------- левая карточка: поиск ----------
+            Self::card(&self.theme, ui, |ui| {
+                ui.set_min_width(w);
+                ui.set_min_height(120.0);
+                ui.label(RichText::new("Поиск по SteamID64 или ссылке BattleMetrics").strong().size(15.0));
+                ui.add_space(8.0);
+                ui.label(RichText::new("Вставьте 17-значный SteamID64 или ссылку / ID с BattleMetrics").weak());
+                ui.horizontal(|ui| {
+                    let width = (ui.available_width() - 100.0).max(120.0);
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.enemy_input)
+                            .desired_width(width)
+                            .hint_text("76561199… или //battlemetrics.com"),
+                    );
+                    track_clicked = Self::accent_button(ui, "Пробить", self.theme.accent()).clicked();
+                });
+                ui.add_space(4.0);
+                ui.label(RichText::new("Игрок добавится в отслеживание справа; статус обновляется раз в минуту.").weak().small());
+            });
+            ui.add_space(16.0);
+            // ---------- правая карточка: список ----------
+            Self::card(&self.theme, ui, |ui| {
+                ui.set_min_width(w);
+                ui.set_min_height(120.0);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Отслеживаемые игроки (Враги / Соседи)").strong().size(15.0));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        refresh_clicked = ui.button("Обновить статус").clicked();
                     });
                 });
+                ui.add_space(8.0);
+                if self.enemy_tracked.is_empty() {
+                    ui.label("Список пуст. Введите SteamID слева и нажмите «Пробить».");
+                } else {
+                    egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
+                        for id in &self.enemy_tracked {
+                            Self::dark_item(&self.theme, ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    match self.enemy_statuses.iter().find(|s| s.steam_id == *id) {
+                                        Some(st) => {
+                                            let dot = if st.online_state.eq_ignore_ascii_case("online") { "🟢" } else { "🔴" };
+                                            ui.label(format!("{dot} {}", st.nickname));
+                                            if let Some(sv) = &st.server_name {
+                                                ui.label(RichText::new(sv).weak());
+                                            }
+                                        }
+                                        None => {
+                                            ui.label(format!("… {id} (проверяю)"));
+                                        }
+                                    }
+                                    if ui.small_button("✖").clicked() {
+                                        del = Some(*id);
+                                    }
+                                });
+                            });
+                        }
+                    });
+                }
+            });
+        });
+        if track_clicked {
+            match crate::enemies::parse_player_input(&self.enemy_input) {
+                Some(id) => {
+                    if self.enemy_tracked.contains(&id) {
+                        self.log(format!("enemies: {id} уже отслеживается"));
+                    } else if let Some(tx) = &self.enemy_tx {
+                        self.enemy_tracked.push(id);
+                        tx.send(EnemyCmd::Track(id)).ok();
+                        self.enemy_input.clear();
+                    }
+                }
+                None => self.log("enemies: не удалось разобрать ввод — нужен 17-значный SteamID64 или ссылка BattleMetrics"),
             }
-            if let Some(id) = del {
-                self.enemy_tracked.retain(|&t| t != id);
-                self.enemy_statuses.retain(|s| s.steam_id != id);
-                if let Some(tx) = &self.enemy_tx {
-                    tx.send(EnemyCmd::Untrack(id)).ok();
+        }
+        if refresh_clicked {
+            if let Some(tx) = &self.enemy_tx {
+                for id in self.enemy_tracked.clone() {
+                    tx.send(EnemyCmd::Track(id)).ok();
                 }
             }
-        });
+        }
+        if let Some(id) = del {
+            self.enemy_tracked.retain(|&t| t != id);
+            self.enemy_statuses.retain(|s| s.steam_id != id);
+            if let Some(tx) = &self.enemy_tx {
+                tx.send(EnemyCmd::Untrack(id)).ok();
+            }
+        }
     }
 
     /// Разбирает сообщения фонового вотчера врагов.
@@ -1988,45 +2212,75 @@ impl RustCopilotApp {
     // ---------- camera codes ----------
 
     fn show_cameras(&mut self, ui: &mut egui::Ui) {
-        ui.heading("📷 Камеры наблюдения");
-        ui.label("Коды зависят от сервера и вайпа — ведите их здесь.");
-        ui.separator();
-        egui::CollapsingHeader::new("📖 Коды камер из базы (старая версия)")
-            .default_open(true)
-            .show(ui, |ui| {
-                for (monument, codes) in crate::knowledge::cctv_codes() {
-                    ui.label(format!("{monument} — {}", codes.join(", ")));
-                }
-            });
-        ui.separator();
-        ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.camera_name).desired_width(150.0).hint_text("название"));
-            ui.add(egui::TextEdit::singleline(&mut self.camera_code).desired_width(120.0).hint_text("код"));
-            if ui.button("Add").clicked() && !self.camera_name.trim().is_empty() {
-                self.cameras.add(self.camera_name.trim(), self.camera_code.trim());
-                self.camera_name.clear();
-                self.camera_code.clear();
-                let _ = self.cameras.save(&self.cameras_path);
-            }
-        });
-        ui.separator();
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            let mut del: Option<String> = None;
-            for e in &self.cameras.entries {
-                Self::dark_item(&self.theme, ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(format!("📹 {} — {}", e.name, e.code));
-                        if ui.small_button("✖").clicked() {
-                            del = Some(e.id.clone());
-                        }
-                    });
+        ui.heading("📷 Коды камер на монументах");
+        ui.add_space(8.0);
+        // Сетка карточек: монумент + коды с кнопкой «Копировать».
+        let w = ((ui.available_width() - 16.0) / 2.0).max(300.0);
+        let monuments = crate::knowledge::cctv_codes();
+        egui::Grid::new("cctv_grid").spacing([16.0, 16.0]).show(ui, |ui| {
+            for (monument, codes) in &monuments {
+                Self::card(&self.theme, ui, |ui| {
+                    ui.set_min_width(w);
+                    ui.label(RichText::new(*monument).strong().size(15.0));
+                    ui.add_space(6.0);
+                    for code in codes {
+                        Self::dark_item(&self.theme, ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(*code).font(egui::FontId::monospace(13.0)));
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    if ui.small_button("Копировать").clicked() {
+                                        ui.ctx().copy_text(code.to_string());
+                                    }
+                                });
+                            });
+                        });
+                    }
                 });
-            }
-            if let Some(id) = del {
-                self.cameras.remove(&id);
-                let _ = self.cameras.save(&self.cameras_path);
+                ui.end_row();
             }
         });
+
+        // Свои камеры (личные заметки, сохраняются в cameras.json).
+        ui.add_space(12.0);
+        let mut add_clicked = false;
+        let mut del: Option<String> = None;
+        Self::card(&self.theme, ui, |ui| {
+            ui.label(RichText::new("📹 Мои камеры").strong().size(15.0));
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.add(egui::TextEdit::singleline(&mut self.camera_name).desired_width(150.0).hint_text("название"));
+                ui.add(egui::TextEdit::singleline(&mut self.camera_code).desired_width(120.0).hint_text("код"));
+                add_clicked = ui.button("Добавить").clicked();
+            });
+            if !self.cameras.entries.is_empty() {
+                ui.add_space(6.0);
+                for e in &self.cameras.entries {
+                    Self::dark_item(&self.theme, ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(format!("📹 {} — {}", e.name, e.code));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if ui.small_button("Копировать").clicked() {
+                                    ui.ctx().copy_text(e.code.clone());
+                                }
+                                if ui.small_button("✖").clicked() {
+                                    del = Some(e.id.clone());
+                                }
+                            });
+                        });
+                    });
+                }
+            }
+        });
+        if add_clicked && !self.camera_name.trim().is_empty() {
+            self.cameras.add(self.camera_name.trim(), self.camera_code.trim());
+            self.camera_name.clear();
+            self.camera_code.clear();
+            let _ = self.cameras.save(&self.cameras_path);
+        }
+        if let Some(id) = del {
+            self.cameras.remove(&id);
+            let _ = self.cameras.save(&self.cameras_path);
+        }
     }
 
     // ---------- assistant ----------
