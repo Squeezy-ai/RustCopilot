@@ -78,3 +78,7 @@ function render(cfg) {
 listen('crosshair-settings').then((unlisten) => {
   unlisten((ev) => render(ev.payload));
 });
+
+// Настройки на момент создания окна могли прилететь раньше, чем страница
+// загрузилась (событие потеряно) — поэтому при старте сами забираем конфиг.
+window.__TAURI__.core.invoke('get_crosshair').then(render).catch(() => {});

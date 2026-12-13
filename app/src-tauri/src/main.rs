@@ -305,9 +305,11 @@ fn set_crosshair(app: AppHandle, cfg: CrosshairCfg) -> Result<(), String> {
 fn apply_crosshair(app: &AppHandle, cfg: &CrosshairCfg) -> Result<(), String> {
     if let Some(w) = app.get_webview_window("crosshair") {
         if !cfg.enabled {
-            let _ = w.close();
+            // destroy() синхронен: окно исчезает сразу и не блокирует повторное включение.
+            let _ = w.destroy();
             return Ok(());
         }
+        // Окно уже загружено — обновляем настройки событием.
         let _ = app.emit_to("crosshair", "crosshair-settings", cfg.clone());
         return Ok(());
     }

@@ -894,27 +894,34 @@ let chEnabled = false;
 function crosshairChanged() {
   $('ch_size_v').textContent = $('ch_size').value;
   $('ch_op_v').textContent = Number($('ch_op').value).toFixed(2);
-  if (chEnabled) pushCrosshair();
+  if (chEnabled) pushCrosshair().catch(() => {});
 }
 
 async function pushCrosshair() {
-  try {
-    await invoke('set_crosshair', {
-      cfg: {
-        enabled: chEnabled,
-        style: $('ch_style').value,
-        color: $('ch_color').value,
-        size: parseInt($('ch_size').value),
-        opacity: parseFloat($('ch_op').value),
-      },
-    });
-  } catch (e) { /* не критично */ }
+  await invoke('set_crosshair', {
+    cfg: {
+      enabled: chEnabled,
+      style: $('ch_style').value,
+      color: $('ch_color').value,
+      size: parseInt($('ch_size').value),
+      opacity: parseFloat($('ch_op').value),
+    },
+  });
 }
 
 async function toggleCrosshair() {
+  const btn = $('ch_btn');
+  btn.disabled = true;
   chEnabled = !chEnabled;
-  $('ch_btn').textContent = chEnabled ? '✖ Выключить прицел' : '👁 Включить прицел';
-  await pushCrosshair();
+  try {
+    await pushCrosshair();
+    btn.textContent = chEnabled ? '✖ Выключить прицел' : '👁 Включить прицел';
+  } catch (e) {
+    chEnabled = !chEnabled; // не получилось — откатываем состояние
+    btn.textContent = chEnabled ? '✖ Выключить прицел' : '👁 Включить прицел';
+    btn.title = 'Ошибка: ' + e;
+  }
+  btn.disabled = false;
 }
 
 async function loadCrosshair() {
