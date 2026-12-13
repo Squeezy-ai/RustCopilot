@@ -504,9 +504,10 @@ async function presetNight() {
   twRenderControls('tw-vision-effects', TW_VISION_CHECKS);
   twRenderControls('tw-vision-extra', TW_EXTRA_CHECKS);
   await applyTweaks();
-  // Глобальная цветокоррекция под ночь.
+  // Глобальная цветокоррекция под ночь: сильный подъём теней (гамма)
+  // + сниженный контраст, ночь становится как день. Как в старом PRO.
   colEnabled = true;
-  $('col_bright').value = 0.15; $('col_contr').value = 1.05; $('col_gamma').value = 1.6;
+  $('col_bright').value = 0.08; $('col_contr').value = 0.8; $('col_gamma').value = 2.6;
   $('col_btn').textContent = '✖ Выключить';
   colorChanged();
   await pushColor();
