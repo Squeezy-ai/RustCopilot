@@ -41,6 +41,8 @@ pub struct AppState {
     pub tracked: Mutex<Vec<u64>>,
     /// Последние статусы отслеживаемых игроков.
     pub enemy_statuses: Mutex<Vec<enemies::EnemyStatus>>,
+    /// Досье отслеживаемых: SteamID -> заметка (dossier.json).
+    pub dossiers: Mutex<std::collections::HashMap<String, String>>,
     /// Последнее известное состояние: (онлайн, сервер) — для diff-событий.
     pub enemy_states: Mutex<std::collections::HashMap<u64, (bool, Option<String>)>>,
 }
@@ -84,6 +86,7 @@ impl AppState {
             devices: Mutex::new(load_json::<Vec<(u32, String)>>("devices.json")),
             tracked: Mutex::new(load_json::<Vec<u64>>("tracked.json")),
             enemy_statuses: Mutex::new(Vec::new()),
+            dossiers: Mutex::new(load_json::<std::collections::HashMap<String, String>>("dossier.json")),
             enemy_states: Mutex::new(std::collections::HashMap::new()),
         }
     }
@@ -227,7 +230,7 @@ async fn poll_watchers_once(app: AppHandle) {
         let Ok(status) = enemies::resolve(id).await else {
             continue;
         };
-        let online = status.online_state.eq_ignore_ascii_case("online");
+        let online = status.is_online();
         let event = {
             let mut states = st.enemy_states.lock().unwrap();
             let prev = states.get(&id).cloned();
@@ -927,7 +930,11 @@ fn track_player(state: State<AppState>, app: AppHandle, input: String) -> Result
 }
 
 #[tauri::command]
-fn untrack_player(state: State<AppState>, id: u64) -> Result<(), String> {
+fn untrack_player(state: State<AppState>, id: String) -> Result<(), String> {
+    // SteamID64 не помещается в JS-number (2^53), поэтому приходит строкой.
+    let id: u64 = id
+        .parse()
+        .map_err(|_| "Некорректный SteamID".to_string())?;
     let mut tracked = state.tracked.lock().unwrap();
     tracked.retain(|&t| t != id);
     save_json("tracked.json", &*tracked);
@@ -938,16 +945,54 @@ fn untrack_player(state: State<AppState>, id: u64) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn refresh_enemies(state: State<AppState>, app: AppHandle) {
+    // Немедленный опрос статусов (кнопка «Обновить статус»).
+    state.runtime.spawn(poll_watchers_once(app));
+}
+
+#[tauri::command]
+fn get_dossier(state: State<AppState>, id: String) -> String {
+    state.dossiers.lock().unwrap().get(&id).cloned().unwrap_or_default()
+}
+
+#[tauri::command]
+fn save_dossier(state: State<AppState>, id: String, note: String) -> Result<(), String> {
+    {
+        let mut d = state.dossiers.lock().unwrap();
+        if note.trim().is_empty() {
+            d.remove(&id);
+        } else {
+            d.insert(id.clone(), note);
+        }
+    }
+    save_json("dossier.json", &*state.dossiers.lock().unwrap());
+    Ok(())
+}
+
+#[tauri::command]
 fn get_tracked(state: State<AppState>) -> serde_json::Value {
     let statuses = state.enemy_statuses.lock().unwrap();
-    let list: Vec<serde_json::Value> = statuses
+    let tracked = state.tracked.lock().unwrap();
+    // Отдаём всех отслеживаемых: у кого статус ещё не получен (ошибка сети,
+    // скрытый профиль) — заглушка, чтобы строка не пропадала из списка.
+    let list: Vec<serde_json::Value> = tracked
         .iter()
-        .map(|s| {
-            serde_json::json!({
-                "steam_id": s.steam_id, "nickname": s.nickname,
+        .map(|id| match statuses.iter().find(|s| s.steam_id == *id) {
+            Some(s) => serde_json::json!({
+                // SteamID64 как строка: JS-number теряет точность после 2^53.
+                "steam_id": s.steam_id.to_string(), "nickname": s.nickname,
                 "online": s.online_state, "server": s.server_name,
-                "bm_url": s.bm_url,
-            })
+                "bm_url": s.bm_url, "game": s.game_name,
+                "vac_banned": s.vac_banned, "member_since": s.member_since,
+                "realname": s.realname, "location": s.location,
+                "avatar": s.avatar,
+            }),
+            None => serde_json::json!({
+                "steam_id": id.to_string(), "nickname": "", "online": "unknown",
+                "server": null, "bm_url": null, "game": null,
+                "vac_banned": false, "member_since": "", "realname": "",
+                "location": "", "avatar": "",
+            }),
         })
         .collect();
     serde_json::json!({ "ok": true, "players": list })
@@ -1277,10 +1322,88 @@ fn chat_bot_reply(
     })
 }
 
+/// Системный Evergreen-рантайм WebView2 установлен? (не пустое значение pv
+/// в реестре — как это проверяет сам WebView2Loader.)
+fn system_webview2_installed() -> bool {
+    use windows::core::{w, PCWSTR};
+    use windows::Win32::System::Registry::{
+        RegGetValueW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, REG_VALUE_TYPE,
+    };
+    const CLIENTS: &[(HKEY, PCWSTR)] = &[
+        (
+            HKEY_LOCAL_MACHINE,
+            w!("SOFTWARE\\WOW6432Node\\Microsoft\\EdgeUpdate\\Clients"),
+        ),
+        (
+            HKEY_LOCAL_MACHINE,
+            w!("SOFTWARE\\Microsoft\\EdgeUpdate\\Clients"),
+        ),
+        (
+            HKEY_CURRENT_USER,
+            w!("Software\\Microsoft\\EdgeUpdate\\Clients"),
+        ),
+    ];
+    for (root, subkey) in CLIENTS {
+        let mut buf = [0u16; 64];
+        let mut len = (buf.len() * 2) as u32;
+        let mut kind = REG_VALUE_TYPE::default();
+        let res = unsafe {
+            RegGetValueW(
+                *root,
+                *subkey,
+                w!("{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"),
+                RRF_RT_REG_SZ,
+                Some(&mut kind),
+                Some(buf.as_mut_ptr().cast()),
+                Some(&mut len),
+            )
+        };
+        if res.is_ok() && len >= 2 {
+            let chars = (len as usize / 2).saturating_sub(1).min(buf.len());
+            let pv = String::from_utf16_lossy(&buf[..chars]);
+            if !pv.trim().is_empty() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Ни встроенного, ни системного рантайма нет: понятное окно вместо
+/// английской ошибки Tauri.
+fn warn_no_webview2(found_local: bool, bad_env: Option<String>) -> ! {
+    use windows::core::w;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        MessageBoxW, MB_ICONERROR, MB_OK, MB_SETFOREGROUND,
+    };
+    let text = if let Some(env) = bad_env {
+        format!(
+            "Переменная среды WEBVIEW2_BROWSER_EXECUTABLE_FOLDER указывает на папку без msedgewebview2.exe:\n{env}\n\nУдалите эту переменную, либо укажите её на папку с WebView2 Runtime.\nВстроенная папка WebView2Runtime рядом с программой: {}.",
+            if found_local { "найдена" } else { "не найдена" }
+        )
+    } else {
+        format!(
+            "Не найден Microsoft Edge WebView2 Runtime.\n\nКак исправить:\n1) Скопируйте программу ЦЕЛИКОМ, вместе с папкой WebView2Runtime (она лежит рядом с rustcopilotpro-tauri.exe) — встроенного рантайма достаточно, ничего устанавливать не нужно.{} 2) Либо установите Evergreen Runtime: https://developer.microsoft.com/microsoft-edge/webview2\n\nПосле этого запустите программу снова.",
+            if found_local { "" } else { "\n" }
+        )
+    };
+    let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        MessageBoxW(
+            None,
+            windows::core::PCWSTR(wide.as_ptr()),
+            w!("RustCopilotPro — WebView2 Runtime"),
+            MB_OK | MB_ICONERROR | MB_SETFOREGROUND,
+        );
+    }
+    std::process::exit(1);
+}
+
 fn main() {
     // Fixed WebView2 Runtime рядом с exe: для систем без установленного рантайма
     // (например LTSC). Папка WebView2Runtime лежит рядом с exe в бандле
     // или в src-tauri/ при запуске из target/release.
+    let mut local_runtime = false;
     if std::env::var_os("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER").is_none() {
         if let Some(exe_dir) = std::env::current_exe()
             .ok()
@@ -1295,7 +1418,38 @@ fn main() {
                 .find(|p| p.join("msedgewebview2.exe").exists())
             {
                 std::env::set_var("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", rt);
+            } else {
+                local_runtime = candidates
+                    .first()
+                    .is_some_and(|p| p.exists() && p.read_dir().map(|d| d.count() > 0).unwrap_or(false));
             }
+        }
+    }
+
+    // Дружелюбная проверка ДО создания окна: если рантайма нет (или переменная
+    // среды указывает на пустую папку) — объясняем по-русски, что делать.
+    match (
+        std::env::var_os("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER"),
+        system_webview2_installed(),
+    ) {
+        (Some(env), _) => {
+            let env = std::path::PathBuf::from(&env);
+            if !env.join("msedgewebview2.exe").exists() {
+                warn_no_webview2(local_runtime, Some(env.display().to_string()));
+            }
+        }
+        (None, false) => warn_no_webview2(local_runtime, None),
+        (None, true) => {}
+    }
+
+    // Очистка HTTP-кэша WebView2: без этого после обновления exe WebView2
+    // может показывать старый фронтенд из кэша. localStorage (темы, настройки)
+    // лежит в другой папке и не затрагивается.
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        let base = std::path::PathBuf::from(local)
+            .join("app.rustcopilotpro/EBWebView/Default");
+        for d in ["Cache", "Code Cache"] {
+            let _ = std::fs::remove_dir_all(base.join(d));
         }
     }
 
@@ -1336,6 +1490,9 @@ fn main() {
             track_player,
             untrack_player,
             get_tracked,
+            refresh_enemies,
+            get_dossier,
+            save_dossier,
             get_crosshair,
             set_crosshair,
             get_color_cfg,

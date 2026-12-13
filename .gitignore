@@ -5,3 +5,7 @@ Cargo.lock.orig
 RustCopilot.exe_extracted/
 /app/src-tauri/target/
 .scratch/
+
+app/src-tauri/WebView2Runtime/
+app/src-tauri/gen/
+app/src-tauri/webview2.cab

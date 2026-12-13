@@ -1107,6 +1107,9 @@ async function searchPlayer() {
   }
 }
 
+// Открытые панели досье (steam_id): переживают перерисовку списка.
+const openDossiers = new Set();
+
 async function refreshTracked() {
   try {
     const res = await invoke('get_tracked');
@@ -1121,11 +1124,30 @@ async function refreshTracked() {
     for (const p of res.players) {
       const row = document.createElement('div');
       row.className = 'device-item';
-      const dot = String(p.online).toLowerCase() === 'online' ? '🟢' : '🔴';
-      row.innerHTML = `<span>${dot} <b>${p.nickname}</b> ${p.server ? `<span class="muted">${p.server}</span>` : ''}</span>`;
+      const st = String(p.online || '').toLowerCase();
+      const inGame = st === 'in-game' || (p.game && String(p.game).trim());
+      const dot = st === 'online' || st === 'in-game' ? '🟢' : (st === 'offline' ? '🔴' : '⚪');
+      // Ники из невидимых символов считаем пустыми: управляющие/форматы (\p{C}),
+      // пробелы (\p{Z}), все combining-метки (\p{M}), хангльские филлеры.
+      const INVIS = /[\p{C}\p{Z}\p{M}\u115F\u1160\u3164\u2800\uFFA0]/gu;
+      const hasName = p.nickname && String(p.nickname).replace(INVIS, '').length > 0;
+      const name = hasName ? `<b>${p.nickname}</b>` : `<b class="muted">SteamID ${p.steam_id}</b>`;
+      const sub = hasName ? `<span class="muted">· ${p.steam_id}</span>` : '';
+      const stKnown = st === 'online' || st === 'offline';
+      const stTxt = !hasName ? (stKnown ? '<span class="muted">· ник скрыт (невидимые символы)</span>' : '<span class="muted">· статус не получен (профиль скрыт или ID неверный)</span>') : '';
+      const game = p.game && String(p.game).trim() ? `<span class="muted">· 🎮 ${p.game}</span>` : '';
+      const srv = p.server ? `<span class="muted">${p.server}</span>` : '';
+      row.innerHTML = `<span>${dot} ${name} ${sub}${stTxt} ${game} ${srv}</span>`;
       const controls = document.createElement('span');
       controls.style.display = 'flex';
       controls.style.gap = '8px';
+      // Досье: раскрыть карточку с автоданными и заметкой.
+      const dos = document.createElement('button');
+      dos.className = 'secondary dossier-btn';
+      dos.textContent = 'Досье';
+      dos.title = 'Досье';
+      dos.onclick = () => toggleDossier(p, panel);
+      controls.appendChild(dos);
       if (p.bm_url) {
         const link = document.createElement('a');
         link.href = p.bm_url;
@@ -1143,10 +1165,75 @@ async function refreshTracked() {
       controls.appendChild(del);
       row.appendChild(controls);
       el.appendChild(row);
+      const panel = document.createElement('div');
+      panel.className = 'dossier-panel';
+      panel.style.display = 'none';
+      el.appendChild(panel);
+      // Панель была открыта до перерисовки — раскрыть снова с свежими данными.
+      if (openDossiers.has(String(p.steam_id))) toggleDossier(p, panel);
     }
   } catch (e) {
     $('tracked-list').textContent = 'Ошибка: ' + e;
   }
+}
+
+// Кнопка «Обновить статус»: опросить Steam сейчас и перерисовать список.
+async function refreshEnemiesNow() {
+  try { await invoke('refresh_enemies'); } catch (e) {}
+  setTimeout(refreshTracked, 2500);
+  refreshTracked();
+}
+
+// Досье игрока: автоинформация из Steam + личная заметка (dossier.json).
+async function toggleDossier(p, panel) {
+  const id = String(p.steam_id);
+  if (panel.style.display !== 'none') {
+    panel.style.display = 'none';
+    openDossiers.delete(id);
+    return;
+  }
+  panel.style.display = 'block';
+  openDossiers.add(id);
+  panel.innerHTML = '<span class="muted">Загрузка досье…</span>';
+  const facts = [];
+  if (p.realname) facts.push(`Имя: ${p.realname}`);
+  if (p.location) facts.push(`Локация: ${p.location}`);
+  if (p.member_since) facts.push(`В Steam с ${p.member_since}`);
+  facts.push(p.vac_banned ? '<span style="color:#ff5555">⚠ VAC-бан</span>' : 'VAC: чисто');
+  if (p.game) facts.push(`Сейчас: 🎮 ${p.game}`);
+  const note = await invoke('get_dossier', { id: String(p.steam_id) }).catch(() => '');
+  panel.innerHTML = `
+    <div class="dossier-head">
+      ${p.avatar ? `<img class="dossier-avatar" src="${p.avatar}" alt="">` : ''}
+      <div>
+        <div><b>${hasNameOf(p)}</b> <span class="muted">· ${p.steam_id}</span></div>
+        <div class="muted" style="font-size:12px">${facts.join(' · ')}</div>
+      </div>
+    </div>
+    <textarea class="dossier-note" placeholder="Заметка об игроке…">${escapeHtml(note || '')}</textarea>
+    <div style="display:flex; justify-content:flex-end; gap:8px;">
+      <button class="secondary dossier-del">Очистить</button>
+      <button class="primary dossier-save">Сохранить</button>
+    </div>`;
+  panel.querySelector('.dossier-save').onclick = async () => {
+    await invoke('save_dossier', { id: String(p.steam_id), note: panel.querySelector('.dossier-note').value });
+    panel.querySelector('.dossier-save').textContent = '✓ Сохранено';
+    setTimeout(() => { const b = panel.querySelector('.dossier-save'); if (b) b.textContent = 'Сохранить'; }, 1500);
+  };
+  panel.querySelector('.dossier-del').onclick = async () => {
+    panel.querySelector('.dossier-note').value = '';
+    await invoke('save_dossier', { id: String(p.steam_id), note: '' });
+  };
+}
+
+function hasNameOf(p) {
+  const INVIS = /[\p{C}\p{Z}\p{M}\u115F\u1160\u3164\u2800\uFFA0]/gu;
+  const n = p.nickname && String(p.nickname).replace(INVIS, '');
+  return n ? p.nickname : `SteamID ${p.steam_id}`;
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
 // Переключение вкладок: запуск/остановка живых опросов.

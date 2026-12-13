@@ -21,6 +21,20 @@ pub struct EnemyStatus {
     pub server_name: Option<String>,
     /// Ссылка на профиль BattleMetrics, если источник — BM.
     pub bm_url: Option<String>,
+    // ---- данные для досье (Steam; пустые, если недоступны) ----
+    pub vac_banned: bool,
+    pub member_since: String,
+    pub realname: String,
+    pub location: String,
+    pub avatar: String,
+}
+
+impl EnemyStatus {
+    /// «В сети» = online или in-game.
+    pub fn is_online(&self) -> bool {
+        self.online_state.eq_ignore_ascii_case("online")
+            || self.online_state.eq_ignore_ascii_case("in-game")
+    }
 }
 
 /// Событие смены состояния отслеживаемого врага.
@@ -70,25 +84,58 @@ fn looks_like_bm_id(id: u64) -> bool {
     id < MIN_STEAM_ID64
 }
 
-/// Достаёт текст между `<tag>` и `</tag>` (без regex).
+/// Достаёт текст между `<tag>` и `</tag>` (без regex), снимая CDATA-обёртку —
+/// Steam оборачивает значения в `<![CDATA[...]]>`.
 fn extract_tag(xml: &str, tag: &str) -> Option<String> {
     let open = format!("<{tag}>");
     let close = format!("</{tag}>");
     let start = xml.find(&open)? + open.len();
     let end = start + xml[start..].find(&close)?;
-    Some(xml[start..end].trim().to_string())
+    let mut inner = xml[start..end].trim().to_string();
+    if let Some(rest) = inner.strip_prefix("<![CDATA[") {
+        inner = rest.strip_suffix("]]>").unwrap_or(rest).to_string();
+    }
+    Some(inner.trim().to_string())
 }
 
 /// Статус со Steam-профиля (публичные поля; у приватных профиля часть пустая).
 async fn resolve_steam(client: &reqwest::Client, steam_id: u64) -> anyhow::Result<EnemyStatus> {
-    let url = format!("https://steamcommunity.com/profiles/{steam_id}?xml=1&t=1");
+    // Без параметра t: с t=1 Steam отдаёт урезанный профиль без информации об игре.
+    let url = format!("https://steamcommunity.com/profiles/{steam_id}?xml=1");
     let xml = client.get(&url).send().await?.error_for_status()?.text().await?;
+    // Пустой <steamID> (скрытый/несуществующий профиль) считаем ошибкой.
     let nickname = extract_tag(&xml, "steamID")
+        .filter(|n| !n.is_empty())
         .ok_or_else(|| anyhow!("профиль Steam не найден или скрыт"))?;
     let online_state = extract_tag(&xml, "onlineState").unwrap_or_else(|| "unknown".into());
+    let vac_banned = extract_tag(&xml, "vacBanned").as_deref() == Some("1");
+    let member_since = extract_tag(&xml, "memberSince").unwrap_or_default();
+    let realname = extract_tag(&xml, "realname").unwrap_or_default();
+    let location = extract_tag(&xml, "location").unwrap_or_default();
+    let avatar = extract_tag(&xml, "avatarFull").unwrap_or_default();
     // gameName вложен в <inGameInfo>.
-    let game_name = xml.find("<inGameInfo>").and_then(|pos| extract_tag(&xml[pos..], "gameName"));
+    let mut game_name = xml
+        .find("<inGameInfo>")
+        .and_then(|pos| extract_tag(&xml[pos..], "gameName"))
+        .filter(|g| !g.is_empty());
     let state_message = extract_tag(&xml, "stateMessage");
+    // Фолбэк: игра может быть видна только в stateMessage («In-Game<br />Rust»).
+    if game_name.is_none() {
+        if let Some(msg) = &state_message {
+            let cleaned = msg
+                .replace("<br />", " ")
+                .replace("<br>", " ")
+                .replace("<br/>", " ");
+            let mut cleaned = strip_tags(&cleaned).trim().to_string();
+            // «In-Game Rust» -> «Rust»
+            if let Some(rest) = cleaned.strip_prefix("In-Game") {
+                cleaned = rest.trim().to_string();
+            }
+            if !cleaned.is_empty() && !cleaned.eq_ignore_ascii_case("online") {
+                game_name = Some(cleaned);
+            }
+        }
+    }
     Ok(EnemyStatus {
         steam_id,
         nickname,
@@ -97,7 +144,27 @@ async fn resolve_steam(client: &reqwest::Client, steam_id: u64) -> anyhow::Resul
         state_message,
         server_name: None,
         bm_url: None,
+        vac_banned,
+        member_since,
+        realname,
+        location,
+        avatar,
     })
+}
+
+/// Убирает HTML-теги из строки.
+fn strip_tags(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut in_tag = false;
+    for c in s.chars() {
+        match c {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            c if !in_tag => out.push(c),
+            _ => {}
+        }
+    }
+    out
 }
 
 /// Статус с BattleMetrics (работает и для приватных Steam-профилей).
@@ -148,6 +215,11 @@ async fn resolve_battlemetrics(
         state_message: None,
         server_name,
         bm_url: Some(format!("https://battlemetrics.com/players/{bm_id}")),
+        vac_banned: false,
+        member_since: String::new(),
+        realname: String::new(),
+        location: String::new(),
+        avatar: String::new(),
     })
 }
 
@@ -257,7 +329,7 @@ impl EnemyWatcher {
             let Ok(status) = resolve(id).await else {
                 continue;
             };
-            let online = status.online_state.eq_ignore_ascii_case("online");
+            let online = status.is_online();
             let prev = self.states.get(&id).cloned();
             let (event, new_state) =
                 diff_states(id, &status.nickname, prev.as_ref(), online, status.server_name.as_deref());
@@ -273,6 +345,20 @@ impl EnemyWatcher {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extract_tag_unwraps_cdata() {
+        let xml = r#"<response><steamID><![CDATA[Squeezy]]></steamID><onlineState>online</onlineState></response>"#;
+        assert_eq!(extract_tag(xml, "steamID").as_deref(), Some("Squeezy"));
+        assert_eq!(extract_tag(xml, "onlineState").as_deref(), Some("online"));
+        assert_eq!(extract_tag(xml, "missing"), None);
+    }
+
+    #[test]
+    fn strip_tags_removes_html() {
+        assert_eq!(strip_tags("In-Game<br />Rust"), "In-GameRust");
+        assert_eq!(strip_tags("plain"), "plain");
+    }
 
     #[test]
     fn parses_steam_id64() {

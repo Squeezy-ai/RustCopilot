@@ -82,6 +82,11 @@
     font-size: 18px; font-weight: 900; color: #fff; margin-bottom: 24px; padding-left: 10px;
     letter-spacing: .6px; display: flex; align-items: center; gap: 9px;
   }
+  .logo-mark {
+    width: 22px; height: 22px; flex: none; color: var(--accent);
+    filter: drop-shadow(0 0 6px var(--accent-glow, rgba(255,120,40,.45)));
+  }
+  .logo-mark svg, .about-logo .logo-mark svg { display: block; width: 100%; height: 100%; }
   .logo span {
     background: linear-gradient(90deg, var(--accent) 0%, var(--accent-light) 100%);
     -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
@@ -283,6 +288,24 @@
   .hsel-opt:hover { background: var(--accent-soft); }
   .hsel-opt.sel { background: var(--sel-bg); color: var(--sel-text); font-weight: 600; }
 
+  .dossier-panel {
+    margin: 8px 14px 12px; padding: 12px 14px; border: 1px solid var(--border);
+    border-radius: 12px; background: var(--card-bg, rgba(255,255,255,.03));
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  .dossier-head { display: flex; align-items: center; gap: 12px; }
+  .dossier-avatar {
+    width: 48px; height: 48px; border-radius: 10px; object-fit: cover;
+    border: 1px solid var(--border); flex: none;
+  }
+  .dossier-note {
+    width: 100%; min-height: 64px; resize: vertical; box-sizing: border-box;
+    background: var(--input-bg, rgba(0,0,0,.25)); color: var(--text, #e8e8ee);
+    border: 1px solid var(--border); border-radius: 10px; padding: 9px 11px;
+    font: inherit; font-size: 13px; outline: none;
+  }
+  .dossier-note:focus { border-color: var(--accent); }
+  .dossier-btn { padding: 6px 12px; font-size: 11px; }
   .cctv-item, .device-item {
     display: flex; justify-content: space-between; align-items: center; padding: 11px 14px;
     background: rgba(7, 8, 11, .5); border: 1px solid var(--border-soft); border-radius: 10px; margin-bottom: 7px;
@@ -336,6 +359,7 @@
     font-size: 34px; font-weight: 900; color: #fff; letter-spacing: 1px;
     display: flex; align-items: center; justify-content: center; gap: 12px;
   }
+  .about-logo .logo-mark { width: 36px; height: 36px; }
   .about-logo span {
     background: linear-gradient(90deg, var(--accent) 0%, var(--accent-light) 100%);
     -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
@@ -361,7 +385,7 @@
 <body>
 
 <div class="sidebar">
-  <div class="logo">☢️ RUST<span>COPILOT</span></div>
+  <div class="logo"><span class="logo-mark"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><circle cx="16" cy="16" r="10"/><line x1="16" y1="1.5" x2="16" y2="7.5"/><line x1="16" y1="24.5" x2="16" y2="30.5"/><line x1="1.5" y1="16" x2="7.5" y2="16"/><line x1="24.5" y1="16" x2="30.5" y2="16"/><circle cx="16" cy="16" r="3.2" fill="currentColor" stroke="none"/></svg></span> RUST<span>COPILOT</span></div>
   <button class="nav-btn active" onclick="openTab('connect', this)">🔌 Подключение и Бот</button>
   <button class="nav-btn" onclick="openTab('map', this)">🗺️ Интерактивная карта</button>
   <button class="nav-btn" onclick="openTab('electric', this)">⚡ Умная электрика</button>
@@ -470,7 +494,7 @@
       <div class="card">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
           <h3>Отслеживаемые игроки (Враги / Соседи)</h3>
-          <button class="secondary" onclick="refreshTracked()">Обновить статус</button>
+          <button class="secondary" onclick="refreshEnemiesNow()">Обновить статус</button>
         </div>
         <div id="tracked-list" class="muted">Список пуст. Введите ID слева и нажмите «Пробить».</div>
       </div>
@@ -489,7 +513,7 @@
       <textarea id="genes_input" rows="4" placeholder="GGGYYY&#10;GGYGYH&#10;XGGYYY"></textarea>
       <div class="row">
         <button class="primary" onclick="calcGenes()">Рассчитать итоговый ген</button>
-        <button onclick="scanGenesScreenshot()">📷 Сканировать с экрана</button>
+        <button class="secondary" onclick="scanGenesScreenshot()">Сканировать с экрана</button>
       </div>
       <div id="genes-result" class="result-box">Итог: ожидаю ввод...</div>
     </div>
@@ -819,7 +843,7 @@
   <div id="about" class="tab">
     <h2>О программе</h2>
     <div class="card about-hero">
-      <div class="about-logo">☢️ RUST<span>COPILOT</span></div>
+      <div class="about-logo"><span class="logo-mark"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><circle cx="16" cy="16" r="10"/><line x1="16" y1="1.5" x2="16" y2="7.5"/><line x1="16" y1="24.5" x2="16" y2="30.5"/><line x1="1.5" y1="16" x2="7.5" y2="16"/><line x1="24.5" y1="16" x2="30.5" y2="16"/><circle cx="16" cy="16" r="3.2" fill="currentColor" stroke="none"/></svg></span> RUST<span>COPILOT</span></div>
       <div class="about-version">v0.7.1</div>
       <p class="muted" style="margin:0 auto; max-width:480px;">Компаньон для Rust: Rust+, умная электрика, рейды, V-Vision</p>
     </div>
