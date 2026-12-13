@@ -16,15 +16,6 @@ function openTab(id, btn) {
   btn.classList.add('active');
 }
 
-function resetLaunchMode() {
-  try {
-    const w = window.__TAURI__.window.getCurrentWindow();
-    w.setFullscreen(!w.isFullscreen());
-  } catch (e) {
-    console.error(e);
-  }
-}
-
 // ---------- внешний вид: темы, масштаб, анимации ----------
 function applyTheme(theme, save = true) {
   const known = ['pro', 'acid', 'steel', 'amethyst'];
