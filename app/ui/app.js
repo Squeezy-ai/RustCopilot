@@ -81,6 +81,18 @@ async function connectRust() {
   }
 }
 
+// После подключения запросить карту и команду.
+listen('server-event').then((unlisten) => {
+  unlisten(async (ev) => {
+    if (String(ev.payload).startsWith('connected:')) {
+      try {
+        await invoke('server_command', { cmd: 'refresh_map' });
+        await invoke('server_command', { cmd: 'refresh' });
+      } catch (e) { /* не критично */ }
+    }
+  });
+});
+
 async function testDiscord() {
   const cfg = collectConfig();
   CFG = cfg;
@@ -453,13 +465,264 @@ async function restoreTweaks() {
   }
 }
 
-// ---------- заглушки для следующих этапов ----------
-function refreshMap() {}
-function addSwitch() {}
-function sendChat() {}
-function loadChat() {}
-function searchPlayer() {}
-function refreshTracked() {}
+// ---------- живые данные: карта ----------
+let mapPollTimer = null;
+let chatPollTimer = null;
+let entityPollTimer = null;
+
+async function refreshMap() {
+  $('map-info').textContent = 'Загружаю карту...';
+  try {
+    const m = await invoke('get_map');
+    if (!m.ok) {
+      $('map-info').textContent = m.error || 'Карта недоступна';
+      return;
+    }
+    renderMap(m);
+    $('map-info').textContent = `Размер ${m.width}×${m.height}, время: ${formatGameTime(m.time)}`;
+  } catch (e) {
+    $('map-info').textContent = 'Ошибка: ' + e;
+  }
+}
+
+function formatGameTime(t) {
+  if (t == null) return '—';
+  const h = Math.floor(t % 24);
+  const min = Math.floor((t - Math.floor(t)) * 60);
+  return `${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}`;
+}
+
+function renderMap(m) {
+  const canvas = $('map-canvas');
+  const ctx = canvas.getContext('2d');
+  const size = canvas.width;
+  const img = new Image();
+  img.onload = () => {
+    ctx.clearRect(0, 0, size, size);
+    ctx.drawImage(img, 0, 0, size, size);
+    // Памятники
+    ctx.font = '11px sans-serif';
+    for (const mon of m.monuments) {
+      const x = (mon.x / m.width) * size;
+      const y = (mon.y / m.height) * size;
+      ctx.fillStyle = '#ce422b';
+      ctx.beginPath();
+      ctx.arc(x, y, 3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,0.85)';
+      ctx.fillText(mon.name, x + 5, y + 3);
+    }
+    // Метки сервера (взрывы, грузы и т.д.)
+    for (const mk of m.markers) {
+      const x = (mk.x / m.width) * size;
+      const y = (mk.y / m.height) * size;
+      ctx.fillStyle = `rgba(250,200,60,${Math.min(1, mk.alpha + 0.2)})`;
+      ctx.beginPath();
+      ctx.arc(x, y, 5, 0, Math.PI * 2);
+      ctx.fill();
+      if (mk.name) {
+        ctx.fillStyle = 'rgba(250,200,60,0.95)';
+        ctx.fillText(mk.name, x + 7, y + 3);
+      }
+    }
+    // Члены команды
+    for (const tm of m.team) {
+      const x = (tm.x / m.width) * size;
+      const y = (tm.y / m.height) * size;
+      ctx.fillStyle = tm.online ? '#35c759' : '#8a8f98';
+      ctx.beginPath();
+      ctx.arc(x, y, 4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#111';
+      ctx.stroke();
+      ctx.fillStyle = tm.online ? '#b6f0c3' : '#c9ccd1';
+      ctx.fillText(tm.name, x + 6, y - 4);
+    }
+  };
+  img.src = 'data:image/jpeg;base64,' + m.jpg;
+}
+
+// ---------- живые данные: электрика ----------
+async function loadEntities() {
+  try {
+    const res = await invoke('get_entities');
+    const el = $('switches-list');
+    if (!res.entities || !res.entities.length) {
+      el.textContent = 'Нет добавленных устройств.';
+      el.classList.add('muted');
+      return;
+    }
+    el.classList.remove('muted');
+    el.innerHTML = '';
+    for (const e of res.entities) {
+      const row = document.createElement('div');
+      row.className = 'device-item';
+      const exp = e.protection_expiry
+        ? new Date(e.protection_expiry * 1000).toLocaleString('ru-RU', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+        : null;
+      const guard = e.has_protection == null ? '' : (e.has_protection ? ' 🛡' : ' ⚠ без защиты');
+      row.innerHTML = `<span><b>${e.name}</b>${guard}${exp ? ` <span class="muted" style="font-size:11px;">щиток до ${exp}</span>` : ''}</span>`;
+      const controls = document.createElement('span');
+      controls.style.display = 'flex';
+      controls.style.gap = '8px';
+      controls.style.alignItems = 'center';
+      if (e.value != null) {
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.checked = e.value;
+        cb.onchange = () => invoke('set_entity', { id: e.id, value: cb.checked });
+        controls.appendChild(cb);
+      }
+      const del = document.createElement('button');
+      del.className = 'secondary';
+      del.textContent = '✖';
+      del.onclick = async () => {
+        await invoke('remove_entity', { id: e.id });
+        loadEntities();
+      };
+      controls.appendChild(del);
+      row.appendChild(controls);
+      el.appendChild(row);
+      for (const it of e.items || []) {
+        const item = document.createElement('div');
+        item.className = 'muted';
+        item.style.fontSize = '12px';
+        item.style.paddingLeft = '16px';
+        item.textContent = `${it.name} (#${it.item_id}): ×${it.qty}`;
+        el.appendChild(item);
+      }
+    }
+  } catch (e) {
+    $('switches-list').textContent = 'Ошибка: ' + e;
+  }
+}
+
+async function addSwitch() {
+  const id = parseInt($('sw_id').value);
+  if (!id) return;
+  const name = $('sw_name').value.trim() || `Устройство ${id}`;
+  try {
+    await invoke('add_entity', { id, name });
+    $('sw_name').value = '';
+    $('sw_id').value = '';
+    loadEntities();
+  } catch (e) {
+    $('switches-list').textContent = 'Ошибка: ' + e;
+  }
+}
+
+// ---------- живые данные: чат ----------
+async function loadChat() {
+  try {
+    const res = await invoke('get_chat');
+    const box = $('chat-box');
+    if (!res.ok && (!res.messages || !res.messages.length)) {
+      box.textContent = 'Подключитесь к серверу, чтобы видеть чат команды...';
+      return;
+    }
+    if (!res.messages || !res.messages.length) {
+      box.textContent = 'Сообщений пока нет.';
+      return;
+    }
+    box.innerHTML = res.messages.map((m) =>
+      `<div><b style="color:${m.color || '#ce422b'}">${m.name}:</b> ${m.message}</div>`
+    ).join('');
+    box.scrollTop = box.scrollHeight;
+  } catch (e) {
+    $('chat-box').textContent = 'Ошибка: ' + e;
+  }
+}
+
+async function sendChat() {
+  const text = $('chat_input').value.trim();
+  if (!text) return;
+  try {
+    await invoke('send_chat', { text });
+    $('chat_input').value = '';
+    setTimeout(loadChat, 500);
+  } catch (e) {
+    $('chat-box').textContent = 'Ошибка: ' + e;
+  }
+}
+
+// ---------- живые данные: трекер ----------
+async function searchPlayer() {
+  const input = $('player_query').value.trim();
+  if (!input) return;
+  $('tracker-results').textContent = 'Пробиваю...';
+  try {
+    const id = await invoke('track_player', { input });
+    $('player_query').value = '';
+    $('tracker-results').textContent = `Игрок ${id} добавлен в отслеживание.`;
+    refreshTracked();
+  } catch (e) {
+    $('tracker-results').textContent = 'Ошибка: ' + e;
+  }
+}
+
+async function refreshTracked() {
+  try {
+    const res = await invoke('get_tracked');
+    const el = $('tracked-list');
+    if (!res.players || !res.players.length) {
+      el.textContent = 'Список пуст. Введите ID слева и нажмите «Пробить».';
+      el.classList.add('muted');
+      return;
+    }
+    el.classList.remove('muted');
+    el.innerHTML = '';
+    for (const p of res.players) {
+      const row = document.createElement('div');
+      row.className = 'device-item';
+      const dot = String(p.online).toLowerCase() === 'online' ? '🟢' : '🔴';
+      row.innerHTML = `<span>${dot} <b>${p.nickname}</b> ${p.server ? `<span class="muted">${p.server}</span>` : ''}</span>`;
+      const controls = document.createElement('span');
+      controls.style.display = 'flex';
+      controls.style.gap = '8px';
+      if (p.bm_url) {
+        const link = document.createElement('a');
+        link.href = p.bm_url;
+        link.target = '_blank';
+        link.textContent = 'BM';
+        controls.appendChild(link);
+      }
+      const del = document.createElement('button');
+      del.className = 'secondary';
+      del.textContent = '✖';
+      del.onclick = async () => {
+        await invoke('untrack_player', { id: p.steam_id });
+        refreshTracked();
+      };
+      controls.appendChild(del);
+      row.appendChild(controls);
+      el.appendChild(row);
+    }
+  } catch (e) {
+    $('tracked-list').textContent = 'Ошибка: ' + e;
+  }
+}
+
+// Переключение вкладок: запуск/остановка живых опросов.
+const _origOpenTab = openTab;
+openTab = function (id, btn) {
+  _origOpenTab(id, btn);
+  clearInterval(mapPollTimer);
+  clearInterval(chatPollTimer);
+  clearInterval(entityPollTimer);
+  mapPollTimer = chatPollTimer = entityPollTimer = null;
+  if (id === 'map') {
+    refreshMap();
+    mapPollTimer = setInterval(refreshMap, 30000);
+  } else if (id === 'chat') {
+    loadChat();
+    chatPollTimer = setInterval(loadChat, 5000);
+  } else if (id === 'electric') {
+    loadEntities();
+    entityPollTimer = setInterval(loadEntities, 4000);
+  } else if (id === 'tracker') {
+    refreshTracked();
+  }
+};
 
 // ---------- init ----------
 (async () => {

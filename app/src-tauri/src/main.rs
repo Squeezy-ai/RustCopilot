@@ -32,6 +32,33 @@ pub struct AppState {
     pub bot_handle: Mutex<Option<bot::BotHandle>>,
     /// Канал ответов UI -> бот ( бот сам забирает их в Telegram).
     pub bot_reply_tx: Mutex<Option<UnboundedSender<String>>>,
+    /// Имена умных устройств: [(entity_id, название)] — devices.json.
+    pub devices: Mutex<Vec<(u32, String)>>,
+    /// Отслеживаемые игроки (трекер) — tracked.json.
+    pub tracked: Mutex<Vec<u64>>,
+    /// Последние статусы отслеживаемых игроков.
+    pub enemy_statuses: Mutex<Vec<enemies::EnemyStatus>>,
+    /// Последнее известное состояние: (онлайн, сервер) — для diff-событий.
+    pub enemy_states: Mutex<std::collections::HashMap<u64, (bool, Option<String>)>>,
+}
+
+fn data_file(name: &str) -> std::path::PathBuf {
+    let dir = Config::data_dir();
+    std::fs::create_dir_all(&dir).ok();
+    dir.join(name)
+}
+
+fn load_json<T: serde::de::DeserializeOwned + Default>(name: &str) -> T {
+    std::fs::read_to_string(data_file(name))
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+fn save_json<T: serde::Serialize>(name: &str, value: &T) {
+    if let Ok(s) = serde_json::to_string_pretty(value) {
+        let _ = std::fs::write(data_file(name), s);
+    }
 }
 
 impl AppState {
@@ -51,6 +78,10 @@ impl AppState {
             alerts: Mutex::new(Some(alerts)),
             bot_handle: Mutex::new(None),
             bot_reply_tx: Mutex::new(None),
+            devices: Mutex::new(load_json::<Vec<(u32, String)>>("devices.json")),
+            tracked: Mutex::new(load_json::<Vec<u64>>("tracked.json")),
+            enemy_statuses: Mutex::new(Vec::new()),
+            enemy_states: Mutex::new(std::collections::HashMap::new()),
         }
     }
 }
@@ -181,6 +212,289 @@ fn server_command(state: State<AppState>, cmd: String) -> Result<(), String> {
         other => return Err(format!("неизвестная команда: {other}")),
     }
     Ok(())
+}
+
+// ---------- живые данные: карта, чат, электрика, трекер ----------
+
+/// Один опрос трекера: обновляет статусы, шлёт алерты и сигнал UI.
+async fn poll_watchers_once(app: AppHandle) {
+    let st = app.state::<AppState>();
+    let ids = st.tracked.lock().unwrap().clone();
+    for id in ids {
+        let Ok(status) = enemies::resolve(id).await else {
+            continue;
+        };
+        let online = status.online_state.eq_ignore_ascii_case("online");
+        let event = {
+            let mut states = st.enemy_states.lock().unwrap();
+            let prev = states.get(&id).cloned();
+            let (ev, new_state) = enemies::diff_states(
+                id,
+                &status.nickname,
+                prev.as_ref(),
+                online,
+                status.server_name.as_deref(),
+            );
+            states.insert(id, new_state);
+            ev
+        };
+        {
+            let mut list = st.enemy_statuses.lock().unwrap();
+            if let Some(old) = list.iter_mut().find(|s| s.steam_id == id) {
+                *old = status.clone();
+            } else {
+                list.push(status.clone());
+            }
+        }
+        if let Some(ev) = event {
+            let (title, text) = match &ev {
+                enemies::EnemyEvent::CameOnline { steam_id, nickname } => {
+                    ("враг в сети", format!("Враг {nickname} ({steam_id}) зашёл в сеть"))
+                }
+                enemies::EnemyEvent::ServerChanged { steam_id, nickname, server } => {
+                    ("враг сменил сервер", format!("Враг {nickname} ({steam_id}) сменил сервер: {server}"))
+                }
+                enemies::EnemyEvent::WentOffline { steam_id, nickname } => {
+                    ("враг оффлайн", format!("Враг {nickname} ({steam_id}) ушёл в оффлайн"))
+                }
+            };
+            let alerts = st.alerts.lock().unwrap();
+            if let Some(a) = &*alerts {
+                a.alert(&format!("RustCopilotPro: {title}"), &text);
+            }
+        }
+    }
+    let _ = app.emit("enemy-status", ());
+}
+
+/// Первая подключённая страница сервера (для всех живых вкладок).
+fn first_server<'a>(manager: &'a ServerManager) -> Result<&'a servers::ServerHandle, String> {
+    manager
+        .servers
+        .first()
+        .ok_or_else(|| "нет подключённых серверов — подключитесь на вкладке «Подключение»".to_string())
+}
+
+#[tauri::command]
+fn get_map(state: State<AppState>) -> serde_json::Value {
+    use base64::Engine;
+    let manager = state.manager.lock().unwrap();
+    let h = match first_server(&manager) {
+        Ok(h) => h,
+        Err(e) => return serde_json::json!({ "ok": false, "error": e }),
+    };
+    let st = h.state.read().unwrap();
+    let Some(map) = &st.map else {
+        return serde_json::json!({
+            "ok": false,
+            "error": "карта ещё не загружена — подключитесь и нажмите «Обновить карту»",
+        });
+    };
+    let to_px = |x: f32, y: f32| st.world_to_map_px(x, y).unwrap_or((x, y));
+    let monuments: Vec<serde_json::Value> = map
+        .monuments
+        .iter()
+        .map(|(name, x, y)| {
+            let (px, py) = to_px(*x, *y);
+            serde_json::json!({ "name": name, "x": px, "y": py })
+        })
+        .collect();
+    let team: Vec<serde_json::Value> = st
+        .team
+        .as_ref()
+        .map(|t| {
+            t.members
+                .iter()
+                .map(|m| {
+                    let (px, py) = to_px(m.x, m.y);
+                    serde_json::json!({
+                        "steam_id": m.steam_id, "name": m.name, "online": m.is_online,
+                        "alive": m.is_alive, "x": px, "y": py,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let markers: Vec<serde_json::Value> = st
+        .markers
+        .iter()
+        .map(|m| {
+            let (px, py) = to_px(m.x, m.y);
+            serde_json::json!({
+                "id": m.id, "type": m.r#type, "x": px, "y": py,
+                "name": m.name.clone().unwrap_or_default(),
+                "color1": m.color1.as_ref().and_then(|c| c.x).unwrap_or(1.0),
+                "alpha": m.alpha.unwrap_or(1.0),
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "ok": true,
+        "width": map.width,
+        "height": map.height,
+        "ocean_margin": map.ocean_margin,
+        "jpg": base64::engine::general_purpose::STANDARD.encode(&map.jpg),
+        "monuments": monuments,
+        "team": team,
+        "markers": markers,
+        "time": st.time.as_ref().map(|t| t.time),
+    })
+}
+
+#[tauri::command]
+fn get_chat(state: State<AppState>) -> serde_json::Value {
+    let manager = state.manager.lock().unwrap();
+    let h = match first_server(&manager) {
+        Ok(h) => h,
+        Err(e) => return serde_json::json!({ "ok": false, "error": e }),
+    };
+    let st = h.state.read().unwrap();
+    let messages: Vec<serde_json::Value> = st
+        .chat
+        .iter()
+        .rev()
+        .take(50)
+        .rev()
+        .map(|m| {
+            serde_json::json!({
+                "steam_id": m.steam_id, "name": m.name,
+                "message": m.message, "color": m.color, "time": m.time,
+            })
+        })
+        .collect();
+    serde_json::json!({ "ok": st.connected, "messages": messages })
+}
+
+#[tauri::command]
+fn send_chat(state: State<AppState>, text: String) -> Result<(), String> {
+    use companion::client::Command as C;
+    let manager = state.manager.lock().unwrap();
+    first_server(&manager)?.send(C::SendTeamMessage(text));
+    Ok(())
+}
+
+#[tauri::command]
+fn get_entities(state: State<AppState>) -> serde_json::Value {
+    let manager = state.manager.lock().unwrap();
+    let h = match first_server(&manager) {
+        Ok(h) => h,
+        Err(e) => return serde_json::json!({ "ok": false, "error": e }),
+    };
+    let st = h.state.read().unwrap();
+    let devices = state.devices.lock().unwrap();
+    let entities: Vec<serde_json::Value> = st
+        .entities
+        .iter()
+        .map(|e| {
+            let name = devices
+                .iter()
+                .find(|(id, _)| *id == e.entity_id)
+                .map(|(_, n)| n.clone())
+                .unwrap_or_else(|| format!("#{}", e.entity_id));
+            let items: Vec<serde_json::Value> = e
+                .items
+                .iter()
+                .map(|(item_id, qty)| {
+                    let name = items::item_name(*item_id).unwrap_or("item");
+                    serde_json::json!({ "name": name, "item_id": item_id, "qty": qty })
+                })
+                .collect();
+            serde_json::json!({
+                "id": e.entity_id, "name": name, "value": e.value,
+                "has_protection": e.has_protection,
+                "protection_expiry": e.protection_expiry,
+                "items": items,
+            })
+        })
+        .collect();
+    serde_json::json!({ "ok": true, "connected": st.connected, "entities": entities })
+}
+
+#[tauri::command]
+fn add_entity(state: State<AppState>, id: u32, name: String) -> Result<(), String> {
+    use companion::client::Command as C;
+    let manager = state.manager.lock().unwrap();
+    {
+        let h = first_server(&manager)?;
+        let mut st = h.state.write().unwrap();
+        if !st.entities.iter().any(|e| e.entity_id == id) {
+            let mut e = companion::EntityState::default();
+            e.entity_id = id;
+            st.entities.push(e);
+        }
+        h.send(C::WatchEntity(id));
+    }
+    let mut devices = state.devices.lock().unwrap();
+    devices.retain(|(eid, _)| *eid != id);
+    devices.push((id, name));
+    save_json("devices.json", &*devices);
+    Ok(())
+}
+
+#[tauri::command]
+fn remove_entity(state: State<AppState>, id: u32) -> Result<(), String> {
+    use companion::client::Command as C;
+    let manager = state.manager.lock().unwrap();
+    let h = first_server(&manager)?;
+    h.state.write().unwrap().entities.retain(|e| e.entity_id != id);
+    h.send(C::UnwatchEntity(id));
+    {
+        let mut devices = state.devices.lock().unwrap();
+        devices.retain(|(eid, _)| *eid != id);
+        save_json("devices.json", &*devices);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn set_entity(state: State<AppState>, id: u32, value: bool) -> Result<(), String> {
+    use companion::client::Command as C;
+    let manager = state.manager.lock().unwrap();
+    first_server(&manager)?.send(C::SetEntityValue { entity_id: id, value });
+    Ok(())
+}
+
+#[tauri::command]
+fn track_player(state: State<AppState>, app: AppHandle, input: String) -> Result<u64, String> {
+    let id = enemies::parse_player_input(&input)
+        .ok_or("Нужен 17-значный SteamID64 или ссылка BattleMetrics")?;
+    {
+        let mut tracked = state.tracked.lock().unwrap();
+        if !tracked.contains(&id) {
+            tracked.push(id);
+            save_json("tracked.json", &*tracked);
+        }
+    }
+    // Сразу опросить статус, чтобы не ждать минуту.
+    state.runtime.spawn(poll_watchers_once(app));
+    Ok(id)
+}
+
+#[tauri::command]
+fn untrack_player(state: State<AppState>, id: u64) -> Result<(), String> {
+    let mut tracked = state.tracked.lock().unwrap();
+    tracked.retain(|&t| t != id);
+    save_json("tracked.json", &*tracked);
+    drop(tracked);
+    state.enemy_statuses.lock().unwrap().retain(|s| s.steam_id != id);
+    state.enemy_states.lock().unwrap().remove(&id);
+    Ok(())
+}
+
+#[tauri::command]
+fn get_tracked(state: State<AppState>) -> serde_json::Value {
+    let statuses = state.enemy_statuses.lock().unwrap();
+    let list: Vec<serde_json::Value> = statuses
+        .iter()
+        .map(|s| {
+            serde_json::json!({
+                "steam_id": s.steam_id, "nickname": s.nickname,
+                "online": s.online_state, "server": s.server_name,
+                "bm_url": s.bm_url,
+            })
+        })
+        .collect();
+    serde_json::json!({ "ok": true, "players": list })
 }
 
 // ---------- калькуляторы / данные ----------
@@ -364,6 +678,16 @@ fn spawn_background(app: AppHandle) {
     let runtime = st.runtime.handle().clone();
     drop(st);
 
+    // Опрос статусов отслеживаемых игроков (раз в минуту).
+    let enemy_app = app.clone();
+    runtime.spawn(async move {
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(60));
+        loop {
+            tick.tick().await;
+            poll_watchers_once(enemy_app.clone()).await;
+        }
+    });
+
     // События подключения/отключения и статусы каждые 2 секунды.
     runtime.spawn(async move {
         let mut tick = tokio::time::interval(std::time::Duration::from_secs(2));
@@ -416,6 +740,16 @@ fn main() {
             tweaks_set_dir,
             tweaks_apply,
             tweaks_restore,
+            get_map,
+            get_chat,
+            send_chat,
+            get_entities,
+            add_entity,
+            remove_entity,
+            set_entity,
+            track_player,
+            untrack_player,
+            get_tracked,
         ])
         .setup(|app| {
             spawn_background(app.handle().clone());

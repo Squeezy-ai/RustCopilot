@@ -20,9 +20,11 @@ prost = "0.14"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "webpki-roots"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+base64 = "0.22"
 toml = "1"
 
 rodio = "0.23"
+image = "0.25"
 directories = "6"
 chrono = { version = "0.4", features = ["serde"] }
 anyhow = "1"
