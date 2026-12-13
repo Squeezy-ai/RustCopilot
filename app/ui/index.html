@@ -140,6 +140,86 @@
   .switch-item input:checked ~ .sw { background: linear-gradient(135deg, var(--accent), #e8422a); box-shadow: 0 0 12px rgba(255, 90, 60, .35); }
   .switch-item input:checked ~ .sw::after { left: 18px; background: #fff; }
   .switch-item .sw-label { font-size: 12px; line-height: 1.45; }
+  .switch-item .sw-title { display: block; font-size: 12.5px; font-weight: 600; color: var(--text); }
+  .switch-item .sw-hint { display: block; font-size: 11px; color: var(--muted); margin-top: 2px; }
+
+  /* ================= рейд-калькулятор ================= */
+  .raid-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 9px; margin-top: 12px; }
+  .raid-tile {
+    background: rgba(7, 8, 11, .5); border: 1px solid var(--border-soft); border-radius: 12px;
+    padding: 12px 13px; cursor: pointer; text-align: left; color: var(--text);
+    transition: all .16s cubic-bezier(.2, .7, .3, 1);
+  }
+  .raid-tile:hover { border-color: rgba(255, 90, 60, .5); background: var(--accent-soft); transform: translateY(-2px); box-shadow: 0 6px 18px rgba(255, 90, 60, .12); }
+  .raid-tile:active { transform: translateY(0); }
+  .raid-tile .rt-icon { font-size: 20px; }
+  .raid-tile .rt-name { font-size: 13px; font-weight: 700; margin-top: 6px; }
+  .raid-tile .rt-cost { font-size: 11px; color: var(--muted); margin-top: 3px; }
+  .raid-tile .rt-cost b { color: var(--accent); }
+  .raid-target {
+    display: flex; align-items: center; gap: 10px; background: rgba(7, 8, 11, .5);
+    border: 1px solid var(--border-soft); border-radius: 12px; padding: 10px 13px; margin-bottom: 8px;
+    transition: border-color .15s;
+  }
+  .raid-target:hover { border-color: var(--border); }
+  .raid-target .rd-icon { font-size: 18px; }
+  .raid-target .rd-name { flex: 1; font-size: 13px; font-weight: 600; }
+  .raid-target .rd-sub { display: block; font-size: 11px; color: var(--muted); font-weight: 400; margin-top: 2px; }
+  .raid-target .rd-count { min-width: 34px; text-align: center; font-weight: 800; font-size: 14px; }
+  .raid-target button { width: 30px; padding: 5px 0; }
+  .raid-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .stat-tile {
+    background: rgba(7, 8, 11, .55); border: 1px solid var(--border-soft); border-radius: 13px;
+    padding: 14px 16px; position: relative; overflow: hidden;
+  }
+  .stat-tile::before { content: ''; position: absolute; inset: 0 0 auto 0; height: 2px; background: linear-gradient(90deg, var(--accent), transparent); opacity: .7; }
+  .stat-tile .st-icon { font-size: 17px; }
+  .stat-tile .st-val { font-size: 26px; font-weight: 900; letter-spacing: .5px; margin-top: 4px; }
+  .stat-tile .st-label { font-size: 11px; color: var(--muted); margin-top: 3px; }
+  .stat-tile.accent .st-val { color: var(--accent); text-shadow: 0 0 18px rgba(255, 90, 60, .35); }
+  .stat-tile.accent::before { background: linear-gradient(90deg, var(--accent), var(--accent-hover), transparent); }
+  .raid-resources {
+    display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px;
+  }
+  .raid-resources .rr {
+    background: rgba(7, 8, 11, .5); border: 1px solid var(--border-soft); border-radius: 10px;
+    padding: 8px 13px; font-size: 12px; color: var(--muted);
+  }
+  .raid-resources .rr b { color: var(--text); font-size: 13px; }
+  .raid-economy {
+    margin-top: 12px; padding: 11px 14px; border-radius: 11px; font-size: 12.5px;
+    background: linear-gradient(90deg, rgba(46, 229, 157, .08), transparent);
+    border: 1px solid rgba(46, 229, 157, .18); color: var(--teal);
+  }
+  .raid-empty { color: var(--muted); font-size: 13px; padding: 18px 0; text-align: center; }
+
+  /* ================= кастомные дропдауны ================= */
+  .hsel-wrap { position: relative; }
+  .hsel-src { display: none !important; }
+  .hsel-btn {
+    width: 100%; text-align: left; color: var(--text); font-size: 13px;
+    background: rgba(7, 8, 11, .6); border: 1px solid var(--border); border-radius: 10px;
+    padding: 11px 34px 11px 13px; cursor: pointer; transition: all .15s ease;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .hsel-btn::after {
+    content: ''; position: absolute; right: 13px; top: 50%; width: 8px; height: 8px;
+    border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted);
+    transform: translateY(-70%) rotate(45deg); transition: transform .2s;
+  }
+  .hsel-wrap.open .hsel-btn::after { transform: translateY(-30%) rotate(-135deg); }
+  .hsel-btn:hover, .hsel-wrap.open .hsel-btn { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .hsel-panel {
+    position: absolute; top: calc(100% + 6px); left: 0; right: 0; z-index: 60;
+    background: #141822; border: 1px solid var(--border); border-radius: 12px;
+    padding: 6px; max-height: 260px; overflow-y: auto; display: none;
+    box-shadow: 0 14px 38px rgba(0, 0, 0, .55);
+  }
+  .hsel-wrap.open .hsel-panel { display: block; animation: hsel-in .14s ease; }
+  @keyframes hsel-in { from { opacity: 0; transform: translateY(-5px); } to { opacity: 1; transform: none; } }
+  .hsel-opt { padding: 9px 11px; border-radius: 8px; font-size: 13px; cursor: pointer; color: var(--text); transition: background .12s; }
+  .hsel-opt:hover { background: var(--accent-soft); }
+  .hsel-opt.sel { background: rgba(255, 90, 60, .16); color: #ffb49f; font-weight: 600; }
 
   .cctv-item, .device-item {
     display: flex; justify-content: space-between; align-items: center; padding: 11px 14px;
@@ -388,18 +468,19 @@
 
   <div id="raid" class="tab">
     <h2>Рейд-калькулятор</h2>
-    <div class="grid-2">
+    <div class="card">
+      <h3>🎯 Цели рейда</h3>
+      <input id="raid_search" placeholder="Поиск: дверь, стена, турель..." oninput="renderRaidGrid()" style="margin-top:10px;">
+      <div id="raid-grid" class="raid-grid"></div>
+    </div>
+    <div class="grid-2" style="margin-top:14px;">
       <div class="card">
-        <h3>🎯 Цели рейда</h3>
-        <div style="display:flex; gap:8px; margin-bottom:12px;">
-          <select id="raid_add" style="flex:1; margin-bottom:0;"></select>
-          <button class="primary" onclick="raidAddTarget()" style="flex-shrink:0;">+ Добавить</button>
-        </div>
+        <h3>📋 Выбранные цели</h3>
         <div id="raid-list"></div>
       </div>
       <div class="card">
         <h3>💣 Итого на всю базу</h3>
-        <div id="raid-result" class="result-box">Добавьте цели слева...</div>
+        <div id="raid-result"></div>
       </div>
     </div>
   </div>

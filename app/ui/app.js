@@ -123,47 +123,66 @@ async function detectServer() {
 
 // ---------- рейд-калькулятор ----------
 const RAID_DB = [
-  { name: 'Деревянная дверь', c4: 1, rockets: 1, satchels: 2, explo: 19, sulfur: 300, desc: '19 разрывных 5.56 или 2 сачели' },
-  { name: 'Железная дверь (Sheet Metal)', c4: 1, rockets: 2, satchels: 4, explo: 63, sulfur: 1575, desc: '1 ракета + 8 разрывных или 63 разрывных 5.56' },
-  { name: 'Гаражная дверь (Garage Door)', c4: 2, rockets: 3, satchels: 9, explo: 150, sulfur: 3750, desc: '3 ракеты или 150 разрывных 5.56' },
-  { name: 'МВК дверь (Armored Door)', c4: 3, rockets: 5, satchels: 15, explo: 250, sulfur: 6250, desc: '5 ракет или 2 C4 + 30 разрывных' },
-  { name: 'Деревянная стена', c4: 1, rockets: 2, satchels: 3, explo: 49, sulfur: 1225, desc: '49 разрывных 5.56 или 3 сачели' },
-  { name: 'Каменная стена', c4: 2, rockets: 4, satchels: 10, explo: 185, sulfur: 4400, desc: '2 C4 (4400 серы) или 4 ракеты (5600 серы)' },
-  { name: 'Железная стена', c4: 4, rockets: 8, satchels: 23, explo: 400, sulfur: 8800, desc: '4 C4 (8800 серы) или 8 ракет (11200 серы)' },
-  { name: 'МВК стена', c4: 8, rockets: 15, satchels: 46, explo: 799, sulfur: 17600, desc: '8 C4 (17600 серы) или 15 ракет (21000 серы)' },
-  { name: 'Автоматическая турель', c4: 1, rockets: 4, satchels: 2, explo: 112, sulfur: 960, desc: '2 сачели (960 серы) или 3 скоростные ракеты (300 серы)' },
-  { name: 'Шкаф с инструментами (TC)', c4: 1, rockets: 1, satchels: 1, explo: 10, sulfur: 250, desc: '10 разрывных 5.56 или 1 сачель' },
-  { name: 'Внешняя каменная стена', c4: 2, rockets: 4, satchels: 10, explo: 185, sulfur: 4400, desc: '2 C4 или 4 ракеты' },
+  { name: 'Деревянная дверь', icon: '🚪', c4: 1, rockets: 1, satchels: 2, explo: 19, sulfur: 300, desc: '19 разрывных 5.56 или 2 сачели' },
+  { name: 'Железная дверь (Sheet Metal)', icon: '🚪', c4: 1, rockets: 2, satchels: 4, explo: 63, sulfur: 1575, desc: '1 ракета + 8 разрывных или 63 разрывных 5.56' },
+  { name: 'Гаражная дверь (Garage Door)', icon: '🚪', c4: 2, rockets: 3, satchels: 9, explo: 150, sulfur: 3750, desc: '3 ракеты или 150 разрывных 5.56' },
+  { name: 'МВК дверь (Armored Door)', icon: '🚪', c4: 3, rockets: 5, satchels: 15, explo: 250, sulfur: 6250, desc: '5 ракет или 2 C4 + 30 разрывных' },
+  { name: 'Деревянная стена', icon: '🧱', c4: 1, rockets: 2, satchels: 3, explo: 49, sulfur: 1225, desc: '49 разрывных 5.56 или 3 сачели' },
+  { name: 'Каменная стена', icon: '🧱', c4: 2, rockets: 4, satchels: 10, explo: 185, sulfur: 4400, desc: '2 C4 (4400 серы) или 4 ракеты (5600 серы)' },
+  { name: 'Железная стена', icon: '🧱', c4: 4, rockets: 8, satchels: 23, explo: 400, sulfur: 8800, desc: '4 C4 (8800 серы) или 8 ракет (11200 серы)' },
+  { name: 'МВК стена', icon: '🧱', c4: 8, rockets: 15, satchels: 46, explo: 799, sulfur: 17600, desc: '8 C4 (17600 серы) или 15 ракет (21000 серы)' },
+  { name: 'Автоматическая турель', icon: '🔫', c4: 1, rockets: 4, satchels: 2, explo: 112, sulfur: 960, desc: '2 сачели (960 серы) или 3 скоростные ракеты (300 серы)' },
+  { name: 'Шкаф с инструментами (TC)', icon: '🧰', c4: 1, rockets: 1, satchels: 1, explo: 10, sulfur: 250, desc: '10 разрывных 5.56 или 1 сачель' },
+  { name: 'Внешняя каменная стена', icon: '🧱', c4: 2, rockets: 4, satchels: 10, explo: 185, sulfur: 4400, desc: '2 C4 или 4 ракеты' },
 ];
+
+// Сера за 1 штуку: C4 — 2200, ракета — 1400 (для расчёта экономии).
+const RAID_SULFUR_C4 = 2200;
+const RAID_SULFUR_ROCKET = 1400;
 
 let RAID_SELECTED = [];
 
 function renderRaidTargets() {
-  $('raid_add').innerHTML = RAID_DB.map((t, i) => `<option value="${i}">${t.name}</option>`).join('');
+  renderRaidGrid();
   renderRaidList();
+}
+
+function renderRaidGrid() {
+  const q = ($('raid_search').value || '').trim().toLowerCase();
+  const el = $('raid-grid');
+  const items = RAID_DB.map((t, i) => ({ t, i })).filter(({ t }) =>
+    !q || t.name.toLowerCase().includes(q) || t.desc.toLowerCase().includes(q));
+  el.innerHTML = items.map(({ t, i }) =>
+    `<button class="raid-tile" onclick="raidAddTarget(${i})">
+      <div class="rt-icon">${t.icon}</div>
+      <div class="rt-name">${t.name}</div>
+      <div class="rt-cost"><b>${t.c4} C4</b> · ${t.rockets} ракет · ${t.satchels} сачелей</div>
+    </button>`).join('');
 }
 
 function renderRaidList() {
   const el = $('raid-list');
   if (!RAID_SELECTED.length) {
-    el.innerHTML = '<p class="muted">Список пуст — выберите конструкцию сверху и нажмите «+ Добавить».</p>';
+    el.innerHTML = '<div class="raid-empty">Список пуст — кликните по плитке выше, чтобы добавить цель.</div>';
   } else {
     el.innerHTML = RAID_SELECTED.map((s, i) => {
       const t = RAID_DB[s.idx];
-      return `<div style="display:flex; align-items:center; gap:8px; background:var(--panel); border:1px solid var(--border); border-radius:8px; padding:8px 10px; margin-bottom:6px;">
-        <span style="flex:1; font-size:13px;">${t.name}</span>
-        <button class="secondary" onclick="raidCount(${i},-1)" style="width:30px; padding:4px 0;">−</button>
-        <b style="min-width:26px; text-align:center;">${s.count}</b>
-        <button class="secondary" onclick="raidCount(${i},1)" style="width:30px; padding:4px 0;">+</button>
-        <button class="secondary" onclick="raidRemove(${i})" style="width:30px; padding:4px 0; color:#ff5566;">✕</button>
+      return `<div class="raid-target">
+        <span class="rd-icon">${t.icon}</span>
+        <span class="rd-name">${t.name}
+          <span class="rd-sub">${t.c4 * s.count} C4 · ${t.rockets * s.count} ракет · ${t.satchels * s.count} сачелей</span>
+        </span>
+        <button class="secondary" onclick="raidCount(${i},-1)">−</button>
+        <span class="rd-count">${s.count}</span>
+        <button class="secondary" onclick="raidCount(${i},1)">+</button>
+        <button class="secondary" onclick="raidRemove(${i})" style="color:#ff5566;">✕</button>
       </div>`;
     }).join('');
   }
   calcRaid();
 }
 
-function raidAddTarget() {
-  const idx = parseInt($('raid_add').value) || 0;
+function raidAddTarget(idx) {
   const ex = RAID_SELECTED.find((s) => s.idx === idx);
   if (ex) ex.count += 1;
   else RAID_SELECTED.push({ idx, count: 1 });
@@ -181,8 +200,8 @@ function raidRemove(i) {
 }
 
 function calcRaid() {
+  const el = $('raid-result');
   let tot = { c4: 0, rockets: 0, satchels: 0, explo: 0, sulfur: 0 };
-  const lines = [];
   for (const s of RAID_SELECTED) {
     const t = RAID_DB[s.idx];
     tot.c4 += t.c4 * s.count;
@@ -190,23 +209,42 @@ function calcRaid() {
     tot.satchels += t.satchels * s.count;
     tot.explo += t.explo * s.count;
     tot.sulfur += t.sulfur * s.count;
-    lines.push(`• ${t.name} × ${s.count} → ${t.desc}`);
   }
-  if (!lines.length) {
-    $('raid-result').textContent = 'Добавьте цели слева...';
+  if (!RAID_SELECTED.length) {
+    el.innerHTML = '<div class="raid-empty">Добавьте цели слева...</div>';
     return;
   }
   const gunpowder = Math.floor(tot.sulfur / 2);
   const charcoal = gunpowder * 3;
   const fmt = (n) => n.toLocaleString('ru-RU');
-  $('raid-result').innerHTML =
-    `<b>🎯 ЦЕЛИ:</b><br>${lines.join('<br>')}<br><br>` +
-    `<b>💣 ВАРИАНТЫ ВЗРЫВЧАТКИ (на всю базу):</b><br>` +
-    `• Только C4: ${tot.c4} шт.<br>` +
-    `• Только Ракеты: ${tot.rockets} шт.<br>` +
-    `• Разрывные 5.56: ${tot.explo} патр. | Сачели: ${tot.satchels} шт.<br><br>` +
-    `<b>🔥 МИНИМУМ РЕСУРСОВ НА КРАФТ (оптимальный микс):</b><br>` +
-    `• Сера: ${fmt(tot.sulfur)} | Порох: ${fmt(gunpowder)} | Уголь: ${fmt(charcoal)}`;
+  const tile = (icon, val, label, accent) =>
+    `<div class="stat-tile${accent ? ' accent' : ''}">
+      <div class="st-icon">${icon}</div>
+      <div class="st-val">${fmt(val)}</div>
+      <div class="st-label">${label}</div>
+    </div>`;
+  // Серная экономия: сколько серы даст самый дешёвый вариант из «только C4» и «только ракеты».
+  const sC4 = tot.c4 * RAID_SULFUR_C4;
+  const sRock = tot.rockets * RAID_SULFUR_ROCKET;
+  let economy = '';
+  if (sC4 > sRock) {
+    economy = `💡 Ракеты вместо C4 сэкономят ≈ <b>${fmt(sC4 - sRock)}</b> серы (${fmt(sRock)} вместо ${fmt(sC4)}).`;
+  } else if (sRock > sC4) {
+    economy = `💡 C4 вместо ракет сэкономят ≈ <b>${fmt(sRock - sC4)}</b> серы (${fmt(sC4)} вместо ${fmt(sRock)}).`;
+  }
+  el.innerHTML =
+    `<div class="raid-tiles">
+      ${tile('💣', tot.c4, 'C4 — оптимальный вариант', true)}
+      ${tile('🚀', tot.rockets, 'Ракеты')}
+      ${tile('🎒', tot.satchels, 'Сачели')}
+      ${tile('🔫', tot.explo, 'Разрывные 5.56, патр.')}
+    </div>
+    <div class="raid-resources">
+      <span class="rr">🔥 Сера: <b>${fmt(tot.sulfur)}</b></span>
+      <span class="rr">🧨 Порох: <b>${fmt(gunpowder)}</b></span>
+      <span class="rr">🪵 Уголь: <b>${fmt(charcoal)}</b></span>
+    </div>
+    ${economy ? `<div class="raid-economy">${economy}</div>` : ''}`;
 }
 
 // ---------- статус сервера ----------
@@ -489,10 +527,14 @@ function twRenderControls(elId, list) {
 function twSwitchHtml(list) {
   return `<div class="tw-grid">` + list.map(([key, label, kind]) => {
     const id = 'tw_' + twId(key);
+    // Заголовок и подсказка: «Bloom (пересветы от света)» → title «Bloom», hint «пересветы от света».
+    const m = label.match(/^(.*?)\s*\((.+)\)\s*$/);
+    const title = m ? m[1] : label;
+    const hint = m ? m[2] : '';
     return `<label class="switch-item" for="${id}">
       <input type="checkbox" id="${id}" data-key="${key}" data-kind="${kind}" onchange="twCheckChanged(this)">
       <span class="sw"></span>
-      <span class="sw-label">${label}</span></label>`;
+      <span class="sw-label"><span class="sw-title">${title}</span>${hint ? `<span class="sw-hint">${hint}</span>` : ''}</span></label>`;
   }).join('') + `</div>`;
 }
 
@@ -1009,6 +1051,52 @@ async function loadColor() {
   } catch (e) { /* по умолчанию */ }
 }
 
+// ---------- кастомные дропдауны (замена старых <select>) ----------
+function enhanceSelect(sel) {
+  if (sel.dataset.enhanced) return;
+  sel.dataset.enhanced = '1';
+  sel.classList.add('hsel-src');
+  const wrap = document.createElement('div');
+  wrap.className = 'hsel-wrap';
+  sel.parentNode.insertBefore(wrap, sel);
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'hsel-btn';
+  const panel = document.createElement('div');
+  panel.className = 'hsel-panel';
+  wrap.appendChild(btn);
+  wrap.appendChild(panel);
+  wrap.appendChild(sel);
+  const label = () => (sel.selectedOptions[0] ? sel.selectedOptions[0].textContent : '');
+  function renderPanel() {
+    panel.innerHTML = '';
+    for (const o of sel.options) {
+      const it = document.createElement('div');
+      it.className = 'hsel-opt' + (o.selected ? ' sel' : '');
+      it.textContent = o.textContent;
+      it.onclick = () => {
+        sel.value = o.value;
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+        btn.textContent = label();
+        close();
+      };
+      panel.appendChild(it);
+    }
+  }
+  function open() { renderPanel(); wrap.classList.add('open'); }
+  function close() { wrap.classList.remove('open'); }
+  btn.textContent = label();
+  btn.onclick = (e) => { e.stopPropagation(); wrap.classList.contains('open') ? close() : open(); };
+  document.addEventListener('click', (e) => { if (!wrap.contains(e.target)) close(); });
+  sel.addEventListener('change', () => { btn.textContent = label(); });
+  // Если код перезаполнил options (например, справочник переработчика) — обновить подпись.
+  new MutationObserver(() => { btn.textContent = label(); }).observe(sel, { childList: true });
+}
+
+function enhanceAllSelects() {
+  document.querySelectorAll('select').forEach(enhanceSelect);
+}
+
 // ---------- init ----------
 (async () => {
   fillConfig(await invoke('get_config'));
@@ -1024,4 +1112,5 @@ async function loadColor() {
   reloadTweaks();
   loadCrosshair();
   loadColor();
+  enhanceAllSelects();
 })();
