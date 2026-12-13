@@ -329,20 +329,28 @@
     </div>
     <div class="tweaks-body" style="display:none;">
       <div class="card" style="margin-bottom:14px;">
-        <h3>⚡ Режимы — одна кнопка</h3>
-        <div style="display:flex; gap:12px; margin-top:10px; flex-wrap:wrap;">
-          <button onclick="presetNight()" style="flex:1; min-width:220px; padding:16px 18px; background:linear-gradient(135deg,#141c33,#0e1322); border:1px solid #35446e; border-radius:10px; cursor:pointer; text-align:left; color:var(--text);">
-            <div style="font-size:17px; font-weight:700; color:#9db8ff;">🌙 Ночной режим</div>
-            <div style="font-size:12px; color:var(--muted); margin-top:6px; line-height:1.5;">Эффекты-затемнители выкл, резкость вкл, шаги громче без приглушения, экран ярче — глобально через видеокарту</div>
+        <h3>🖼️ Режимы V-Vision — как в PRO</h3>
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:10px;">
+          <button onclick="setVisionPreset('normal')" style="padding:14px 16px; background:var(--panel); border:1px solid var(--border); border-radius:10px; cursor:pointer; text-align:left; color:var(--text);">
+            <div style="font-size:15px; font-weight:700;">⚖️ Оригинал</div>
+            <div style="font-size:11px; color:var(--muted); margin-top:4px;">Сброс всех фильтров</div>
           </button>
-          <button onclick="presetDay()" style="flex:1; min-width:220px; padding:16px 18px; background:linear-gradient(135deg,#2a2416,#1a1710); border:1px solid #6e5a35; border-radius:10px; cursor:pointer; text-align:left; color:var(--text);">
-            <div style="font-size:17px; font-weight:700; color:#ffd28a;">☀️ Дневной режим</div>
-            <div style="font-size:12px; color:var(--muted); margin-top:6px; line-height:1.5;">Стандартная картинка: эффекты игры обратно, цветокоррекция выключена</div>
+          <button onclick="setVisionPreset('vvision')" style="padding:14px 16px; background:linear-gradient(135deg,#141c33,#0e1322); border:1px solid #35446e; border-radius:10px; cursor:pointer; text-align:left; color:var(--text);">
+            <div style="font-size:15px; font-weight:700; color:#9db8ff;">👁️ V-Vision</div>
+            <div style="font-size:11px; color:var(--muted); margin-top:4px;">Сочность + чёткость</div>
+          </button>
+          <button onclick="setVisionPreset('night')" style="padding:14px 16px; background:linear-gradient(135deg,#101a2e,#0a1020); border:1px solid #2a3c66; border-radius:10px; cursor:pointer; text-align:left; color:var(--text);">
+            <div style="font-size:15px; font-weight:700; color:#7fa0e0;">🌙 Ночное зрение</div>
+            <div style="font-size:11px; color:var(--muted); margin-top:4px;">Высветление теней</div>
+          </button>
+          <button onclick="setVisionPreset('antiglare')" style="padding:14px 16px; background:linear-gradient(135deg,#2a2416,#1a1710); border:1px solid #6e5a35; border-radius:10px; cursor:pointer; text-align:left; color:var(--text);">
+            <div style="font-size:15px; font-weight:700; color:#ffd28a;">☀️ Анти-блик</div>
+            <div style="font-size:11px; color:var(--muted); margin-top:4px;">День / пустыня</div>
           </button>
         </div>
-        <div style="display:flex; gap:10px; margin-top:12px; align-items:center;">
-          <button class="secondary" onclick="presetReset()">↩ Сбросить всё (бэкап client.cfg)</button>
-          <span class="preset-status muted"></span>
+        <div id="vision-status" class="muted" style="font-size:12px; margin-top:10px;">Активен режим: Оригинал</div>
+        <div style="display:flex; gap:10px; margin-top:8px;">
+          <button class="secondary" onclick="presetReset()">↩ Сбросить твики client.cfg (бэкап)</button>
         </div>
       </div>
       <div class="card">
@@ -362,6 +370,8 @@
         <input id="col_bright" type="range" min="-0.5" max="0.5" step="0.02" value="0" oninput="colorChanged()">
         <label>Контраст: <b id="col_contr_v">1.00</b></label>
         <input id="col_contr" type="range" min="0.5" max="1.5" step="0.02" value="1" oninput="colorChanged()">
+        <label>Насыщенность: <b id="col_sat_v">1.00</b></label>
+        <input id="col_sat" type="range" min="0" max="2" step="0.05" value="1" oninput="colorChanged()">
         <label>Гамма: <b id="col_gamma_v">1.00</b></label>
         <input id="col_gamma" type="range" min="0.5" max="3" step="0.05" value="1" oninput="colorChanged()">
         <div style="display:flex; gap:10px; margin-top:8px; align-items:center;">

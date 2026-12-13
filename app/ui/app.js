@@ -557,66 +557,44 @@ async function restoreTweaks() {
   }
 }
 
-// ---------- пресеты твиков ----------
-const NIGHT_OFF_KEYS = [
-  'effects.ao', 'effects.bloom', 'effects.shafts', 'effects.vignet',
-  'effects.lensdirt', 'effects.motionblur', 'effects.hurtoverlay',
-];
+// ---------- пресеты V-Vision (как в py-версии) ----------
+const VISION_PRESETS = {
+  normal: '⚖️ Оригинал (Сброс)',
+  vvision: '👁️ V-Vision (Сочность + Чёткость)',
+  night: '🌙 Ночное зрение (Высветление теней)',
+  antiglare: '☀️ Анти-блик (День / Пустыня)',
+};
 
-async function presetNight() {
-  if (TW_TEXT == null) { presetStatus('Сначала укажи папку Rust'); return; }
-  // Видимость: гасим всё, что затемняет, включаем резкость и объёмные облака выкл.
-  for (const key of NIGHT_OFF_KEYS) twSetValue(key, 'False');
-  twSetValue('graphics.volumetric_clouds', '0');
-  twSetValue('effects.sharpen', 'True');
-  // Аудио: шаги громче и без приглушения.
-  twSetValue('audio.game', '1');
-  twSetValue('audio.advancedocclusion', 'True');
-  twRenderSliders('tw-audio', TW_AUDIO_SLIDERS);
-  twRenderControls('tw-vision-effects', TW_VISION_CHECKS);
-  twRenderControls('tw-vision-extra', TW_EXTRA_CHECKS);
-  await applyTweaks();
-  // Глобальная цветокоррекция под ночь: сильный подъём теней (гамма) + яркость.
-  // Контраст НЕ снижаем — драйвер отклоняет рампы со смещённой точкой белого.
-  colEnabled = true;
-  $('col_bright').value = 0.1; $('col_contr').value = 1; $('col_gamma').value = 2.6;
-  $('col_btn').textContent = '✖ Выключить';
-  colorChanged();
-  await pushColor();
-  presetStatus('🌙 Ночной применён — перезапусти Rust, если он был открыт');
-}
-
-async function presetDay() {
-  if (TW_TEXT == null) { presetStatus('Сначала укажи папку Rust'); return; }
-  // Стандартная картинка: эффекты обратно.
-  for (const key of NIGHT_OFF_KEYS) twSetValue(key, 'True');
-  twSetValue('graphics.volumetric_clouds', '1');
-  twSetValue('effects.sharpen', 'True');
-  twRenderSliders('tw-audio', TW_AUDIO_SLIDERS);
-  twRenderControls('tw-vision-effects', TW_VISION_CHECKS);
-  twRenderControls('tw-vision-extra', TW_EXTRA_CHECKS);
-  await applyTweaks();
-  // Цветокоррекция выкл, картинка в норму.
-  colEnabled = false;
-  $('col_bright').value = 0; $('col_contr').value = 1; $('col_gamma').value = 1;
-  $('col_bright_v').textContent = '0.00';
-  $('col_contr_v').textContent = '1.00';
-  $('col_gamma_v').textContent = '1.00';
-  $('col_btn').textContent = '🎨 Включить';
-  await pushColor();
-  presetStatus('☀️ Дневной применён — перезапусти Rust, если он был открыт');
+async function setVisionPreset(preset) {
+  const st = $('vision-status');
+  st.textContent = 'Применяю...';
+  try {
+    st.textContent = await invoke('set_vision_preset', { preset });
+    // Слайдеры показывают значения активного пресета.
+    const vals = { normal: [0, 1, 1, 1], vvision: [0.02, 1.12, 1.55, 1], night: [0.16, 1.15, 1.2, 1], antiglare: [-0.06, 1.16, 1.25, 1] }[preset];
+    if (vals) {
+      $('col_bright').value = vals[0]; $('col_contr').value = vals[1];
+      $('col_sat').value = vals[2]; $('col_gamma').value = vals[3];
+      colorChanged();
+    }
+    colEnabled = preset !== 'normal';
+    $('col_btn').textContent = colEnabled ? '✖ Выключить' : '🎨 Включить';
+  } catch (e) {
+    st.textContent = '❌ ' + e;
+  }
 }
 
 async function presetReset() {
   await restoreTweaks();
   colEnabled = false;
-  $('col_bright').value = 0; $('col_contr').value = 1; $('col_gamma').value = 1;
+  $('col_bright').value = 0; $('col_contr').value = 1; $('col_sat').value = 1; $('col_gamma').value = 1;
   $('col_bright_v').textContent = '0.00';
   $('col_contr_v').textContent = '1.00';
+  $('col_sat_v').textContent = '1.00';
   $('col_gamma_v').textContent = '1.00';
   $('col_btn').textContent = '🎨 Включить';
+  $('vision-status').textContent = 'Активен режим: Оригинал';
   await pushColor();
-  presetStatus('Бэкап client.cfg возвращён');
 }
 
 // ---------- живые данные: карта ----------
@@ -927,6 +905,7 @@ let colEnabled = false;
 function colorChanged() {
   $('col_bright_v').textContent = Number($('col_bright').value).toFixed(2);
   $('col_contr_v').textContent = Number($('col_contr').value).toFixed(2);
+  $('col_sat_v').textContent = Number($('col_sat').value).toFixed(2);
   $('col_gamma_v').textContent = Number($('col_gamma').value).toFixed(2);
   if (colEnabled) pushColor();
 }
@@ -939,6 +918,8 @@ async function pushColor() {
         brightness: parseFloat($('col_bright').value),
         contrast: parseFloat($('col_contr').value),
         gamma: parseFloat($('col_gamma').value),
+        saturation: parseFloat($('col_sat').value),
+        vision_preset: colEnabled ? 'custom' : 'normal',
       },
     });
     const st = $('col-status');
@@ -971,11 +952,19 @@ async function loadColor() {
     colEnabled = !!cfg.enabled;
     $('col_bright').value = cfg.brightness;
     $('col_contr').value = cfg.contrast;
+    $('col_sat').value = cfg.saturation ?? 1;
     $('col_gamma').value = cfg.gamma;
     $('col_bright_v').textContent = Number(cfg.brightness).toFixed(2);
     $('col_contr_v').textContent = Number(cfg.contrast).toFixed(2);
+    $('col_sat_v').textContent = Number(cfg.saturation ?? 1).toFixed(2);
     $('col_gamma_v').textContent = Number(cfg.gamma).toFixed(2);
     $('col_btn').textContent = colEnabled ? '✖ Выключить' : '🎨 Включить';
+    const p = cfg.vision_preset || 'normal';
+    if (VISION_PRESETS[p]) {
+      $('vision-status').textContent = 'Активен режим: ' + VISION_PRESETS[p];
+    } else {
+      $('vision-status').textContent = 'Активен режим: Своя настройка (слайдеры)';
+    }
     // Восстановить сохранённую коррекцию (например после перезапуска).
     if (colEnabled) await pushColor();
   } catch (e) { /* по умолчанию */ }

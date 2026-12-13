@@ -356,17 +356,25 @@ fn apply_crosshair(app: &AppHandle, cfg: &CrosshairCfg) -> Result<(), String> {
 #[derive(serde::Serialize, serde::Deserialize, Clone)]
 struct ColorCfg {
     enabled: bool,
-    /// Яркость: -0.5..0.5 (сдвиг).
+    /// Яркость: -0.5..0.5 (через Magnification API).
     brightness: f32,
-    /// Контраст: 0.5..1.5 (1.0 = как есть).
+    /// Контраст: 0.5..1.5 (через Magnification API).
     contrast: f32,
-    /// Гамма: 0.5..2.0 (1.0 = как есть, меньше — светлее).
+    /// Гамма: 0.5..3.0 (гамма-рамп видеокарты, 1.0 = как есть).
     gamma: f32,
+    /// Насыщенность: 0..2 (Magnification API, 1.0 = как есть).
+    #[serde(default = "default_sat")]
+    saturation: f32,
+    /// Активный пресет V-Vision: normal/vvision/night/antiglare.
+    #[serde(default)]
+    vision_preset: String,
 }
+
+fn default_sat() -> f32 { 1.0 }
 
 impl Default for ColorCfg {
     fn default() -> Self {
-        Self { enabled: false, brightness: 0.0, contrast: 1.0, gamma: 1.0 }
+        Self { enabled: false, brightness: 0.0, contrast: 1.0, gamma: 1.0, saturation: 1.0, vision_preset: "normal".into() }
     }
 }
 
@@ -378,9 +386,73 @@ fn get_color_cfg() -> ColorCfg {
 
 #[tauri::command]
 fn set_color_cfg(cfg: ColorCfg) -> Result<(), String> {
-    // Сначала применяем: если драйвер отклонил рамп — не сохраняем его в color.json.
+    // Сначала применяем: если драйвер/API отклонил — не сохраняем в color.json.
     apply_color_ramp(&cfg)?;
+    let (sat, con, bri) = if cfg.enabled {
+        (cfg.saturation, cfg.contrast, cfg.brightness)
+    } else {
+        (1.0, 1.0, 0.0)
+    };
+    mag_apply_color(sat, con, bri)?;
     save_json("color.json", &cfg);
+    Ok(())
+}
+
+/// Пресеты V-Vision как в py-версии: насыщенность + контраст + яркость
+/// через Magnification API (цветовая матрица на весь экран).
+#[tauri::command]
+fn set_vision_preset(preset: String) -> Result<String, String> {
+    let presets: &[(&str, f32, f32, f32, &str)] = &[
+        ("normal",    1.00, 1.00,  0.00, "⚖️ Оригинал (Сброс)"),
+        ("vvision",   1.55, 1.12,  0.02, "👁️ V-Vision (Сочность + Чёткость)"),
+        ("night",     1.20, 1.15,  0.16, "🌙 Ночное зрение (Высветление теней)"),
+        ("antiglare", 1.25, 1.16, -0.06, "☀️ Анти-блик (День / Пустыня)"),
+    ];
+    let Some((name, sat, con, bri, msg)) = presets.iter().find(|(n, ..)| *n == preset) else {
+        return Err(format!("Неизвестный пресет: {preset}"));
+    };
+    let enabled = *name != "normal";
+    let cfg = ColorCfg {
+        enabled,
+        brightness: *bri,
+        contrast: *con,
+        gamma: 1.0,
+        saturation: *sat,
+        vision_preset: name.to_string(),
+    };
+    set_color_cfg(cfg)?;
+    Ok(format!("Активен режим: {msg}"))
+}
+
+/// Цветовая матрица Windows Magnification API: насыщенность, контраст, яркость.
+fn mag_apply_color(sat: f32, contrast: f32, brightness: f32) -> Result<(), String> {
+    use windows::Win32::UI::Magnification::{
+        MagInitialize, MagSetFullscreenColorEffect, MAGCOLOREFFECT,
+    };
+    unsafe {
+        if !MagInitialize().as_bool() {
+            return Err("Не удалось инициализировать Magnification API".into());
+        }
+        let lum_r = 0.2126f32;
+        let lum_g = 0.7152f32;
+        let lum_b = 0.0722f32;
+        let sr = (1.0 - sat) * lum_r;
+        let sg = (1.0 - sat) * lum_g;
+        let sb = (1.0 - sat) * lum_b;
+        let t = (1.0 - contrast) / 2.0 + brightness;
+        let effect = MAGCOLOREFFECT {
+            transform: [
+                contrast * (sr + sat), contrast * sr,          contrast * sr,          0.0, 0.0,
+                contrast * sg,         contrast * (sg + sat),  contrast * sg,          0.0, 0.0,
+                contrast * sb,         contrast * sb,          contrast * (sb + sat),  0.0, 0.0,
+                0.0,                   0.0,                    0.0,                    1.0, 0.0,
+                t,                     t,                      t,                      0.0, 1.0,
+            ],
+        };
+        if !MagSetFullscreenColorEffect(&effect).as_bool() {
+            return Err("Magnification API отклонил цветовую матрицу".into());
+        }
+    }
     Ok(())
 }
 
@@ -394,11 +466,10 @@ fn apply_color_ramp(cfg: &ColorCfg) -> Result<(), String> {
     let identity = |i: u32| ((i as f32 / 255.0) * 32767.0) as u16;
     let mut ramp = [0u16; 768];
     for i in 0..256u32 {
-        let v = if cfg.enabled {
+        let v = if cfg.enabled && (cfg.gamma - 1.0).abs() > f32::EPSILON {
+            // Гамма-рамп: только гамма. Яркость/контраст/насыщенность — через Magnification API.
             let x = i as f32 / 255.0;
-            let mut v = x.powf(1.0 / cfg.gamma.max(0.05));
-            v = (v - 0.5) * cfg.contrast.max(0.05) + 0.5;
-            v += cfg.brightness;
+            let v = x.powf(1.0 / cfg.gamma.max(0.05));
             (v.clamp(0.0, 1.0) * 32767.0) as u16
         } else {
             identity(i)
@@ -1107,12 +1178,14 @@ fn main() {
             set_color_cfg,
             test_discord,
             detect_game_server,
+            set_vision_preset,
         ])
         .setup(|app| {
             spawn_background(app.handle().clone());
             // Если прошлая сессия завершилась аварийно (например, процесс убили),
-            // гамма-рамп мог остаться применённым — сбрасываем цвета в норму при старте.
+            // гамма-рамп или цветовая матрица могли остаться применёнными — сбрасываем.
             let _ = apply_color_ramp(&ColorCfg::default());
+            let _ = mag_apply_color(1.0, 1.0, 0.0);
             // Восстановить прицел, если был включён в прошлой сессии.
             let cfg: CrosshairCfg = load_json("crosshair.json");
             if cfg.enabled {
@@ -1123,9 +1196,10 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|_app, event| {
-            // При выходе вернуть глобальные цвета в норму.
+            // При выходе вернуть глобальные цвета и матрицу в норму.
             if let tauri::RunEvent::Exit = event {
                 let _ = apply_color_ramp(&ColorCfg::default());
+                let _ = mag_apply_color(1.0, 1.0, 0.0);
             }
         });
 }
