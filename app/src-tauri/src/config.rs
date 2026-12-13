@@ -74,6 +74,19 @@ pub struct Config {
     pub notifications: NotificationsCfg,
     #[serde(default)]
     pub ui: UiCfg,
+    /// Rust+ спаривание через FCM (из /credentials add в Rust Companion).
+    #[serde(default)]
+    pub fcm: Option<FcmCredentials>,
+}
+
+/// Учетные данные FCM-спаривания: по ним Rust+ присылает server_id и
+/// player_token при добавлении сервера в мобильном Rust Companion.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct FcmCredentials {
+    pub gcm_android_id: String,
+    pub gcm_security_token: String,
+    pub steam_id: String,
+    pub auth_token: String,
 }
 
 impl Config {
