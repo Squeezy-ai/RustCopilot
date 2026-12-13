@@ -570,8 +570,8 @@ async function setVisionPreset(preset) {
   st.textContent = 'Применяю...';
   try {
     st.textContent = await invoke('set_vision_preset', { preset });
-    // Слайдеры показывают значения активного пресета.
-    const vals = { normal: [0, 1, 1, 1], vvision: [0.02, 1.12, 1.55, 1], night: [0.16, 1.15, 1.2, 1], antiglare: [-0.06, 1.16, 1.25, 1] }[preset];
+    // Слайдеры показывают значения активного пресета (яркость, контраст, насыщенность, гамма).
+    const vals = { normal: [0, 1, 1, 1], vvision: [0.02, 1.12, 1.55, 1], night: [0.16, 1.15, 1.2, 2.2], antiglare: [-0.06, 1.16, 1.25, 0.85] }[preset];
     if (vals) {
       $('col_bright').value = vals[0]; $('col_contr').value = vals[1];
       $('col_sat').value = vals[2]; $('col_gamma').value = vals[3];

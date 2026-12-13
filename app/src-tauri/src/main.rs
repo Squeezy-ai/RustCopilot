@@ -398,17 +398,18 @@ fn set_color_cfg(cfg: ColorCfg) -> Result<(), String> {
     Ok(())
 }
 
-/// Пресеты V-Vision как в py-версии: насыщенность + контраст + яркость
-/// через Magnification API (цветовая матрица на весь экран).
+/// Пресеты V-Vision: насыщенность + контраст + яркость через Magnification API
+/// и гамма через гамма-рамп видеокарты — всё применяется вместе.
 #[tauri::command]
 fn set_vision_preset(preset: String) -> Result<String, String> {
-    let presets: &[(&str, f32, f32, f32, &str)] = &[
-        ("normal",    1.00, 1.00,  0.00, "⚖️ Оригинал (Сброс)"),
-        ("vvision",   1.55, 1.12,  0.02, "👁️ V-Vision (Сочность + Чёткость)"),
-        ("night",     1.20, 1.15,  0.16, "🌙 Ночное зрение (Высветление теней)"),
-        ("antiglare", 1.25, 1.16, -0.06, "☀️ Анти-блик (День / Пустыня)"),
+    // (имя, насыщенность, контраст, яркость, гамма, описание)
+    let presets: &[(&str, f32, f32, f32, f32, &str)] = &[
+        ("normal",    1.00, 1.00,  0.00, 1.00, "⚖️ Оригинал (Сброс)"),
+        ("vvision",   1.55, 1.12,  0.02, 1.00, "👁️ V-Vision (Сочность + Чёткость)"),
+        ("night",     1.20, 1.15,  0.16, 2.20, "🌙 Ночное зрение (Высветление теней)"),
+        ("antiglare", 1.25, 1.16, -0.06, 0.85, "☀️ Анти-блик (День / Пустыня)"),
     ];
-    let Some((name, sat, con, bri, msg)) = presets.iter().find(|(n, ..)| *n == preset) else {
+    let Some((name, sat, con, bri, gamma, msg)) = presets.iter().find(|(n, ..)| *n == preset) else {
         return Err(format!("Неизвестный пресет: {preset}"));
     };
     let enabled = *name != "normal";
@@ -416,7 +417,7 @@ fn set_vision_preset(preset: String) -> Result<String, String> {
         enabled,
         brightness: *bri,
         contrast: *con,
-        gamma: 1.0,
+        gamma: *gamma,
         saturation: *sat,
         vision_preset: name.to_string(),
     };
