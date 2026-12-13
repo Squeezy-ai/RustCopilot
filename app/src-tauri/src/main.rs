@@ -714,6 +714,27 @@ fn load_cfg() -> Config {
 }
 
 fn main() {
+    // Fixed WebView2 Runtime рядом с exe: для систем без установленного рантайма
+    // (например LTSC). Папка WebView2Runtime лежит рядом с exe в бандле
+    // или в src-tauri/ при запуске из target/release.
+    if std::env::var_os("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER").is_none() {
+        if let Some(exe_dir) = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|p| p.to_path_buf()))
+        {
+            let candidates = [
+                exe_dir.join("WebView2Runtime"),
+                exe_dir.join("..").join("..").join("WebView2Runtime"),
+            ];
+            if let Some(rt) = candidates
+                .iter()
+                .find(|p| p.join("msedgewebview2.exe").exists())
+            {
+                std::env::set_var("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", rt);
+            }
+        }
+    }
+
     tracing_subscriber::fmt().with_env_filter(
         tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
     ).init();
