@@ -1361,12 +1361,30 @@ fn system_webview2_installed() -> bool {
         if res.is_ok() && len >= 2 {
             let chars = (len as usize / 2).saturating_sub(1).min(buf.len());
             let pv = String::from_utf16_lossy(&buf[..chars]);
-            if !pv.trim().is_empty() {
+            let pv = pv.trim().to_string();
+            if pv.is_empty() {
+                continue;
+            }
+            // Реестр есть — но нужен и сам рантайм: битая/недоустановленная
+            // копия оставляет ключ pv без файлов и ломает загрузку WebView2
+            // («You may have it installed on another user account»).
+            if webview2_folder_has_binary(&pv) {
                 return true;
             }
         }
     }
     false
+}
+
+/// Файлы рантайма версии `pv` реально существуют на диске?
+fn webview2_folder_has_binary(pv: &str) -> bool {
+    let rel = format!("{pv}\\msedgewebview2.exe");
+    [
+        r"C:\Program Files (x86)\Microsoft\EdgeWebView\Application",
+        r"C:\Program Files\Microsoft\EdgeWebView\Application",
+    ]
+    .iter()
+    .any(|base| std::path::Path::new(base).join(&rel).exists())
 }
 
 /// Скачивает официальный бутстраппер Evergreen (~2 МБ) и тихо устанавливает
