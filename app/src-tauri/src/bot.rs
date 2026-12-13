@@ -351,6 +351,27 @@ pub fn spawn_bot(
                         // Preformatted proactive notification (HTML, see
                         // `format_notification` / `BotNotifier`).
                         telegram::send_html(&client, &bot_token, &allowed_chat_id, rest).await
+                    } else if let Some(payload) = reply_text.strip_prefix("kbdsw2:") {
+                        // Умная электрика с названиями: тройки `id;label;on;...`.
+                        let mut entries: Vec<(String, String, bool)> = Vec::new();
+                        let mut it = payload.split(';');
+                        while let (Some(id), Some(label), Some(on)) = (it.next(), it.next(), it.next()) {
+                            if id.is_empty() || label.is_empty() {
+                                continue;
+                            }
+                            entries.push((id.to_string(), label.to_string(), on == "1"));
+                        }
+                        if entries.is_empty() {
+                            continue;
+                        }
+                        telegram::send_with_markup(
+                            &client,
+                            &bot_token,
+                            &allowed_chat_id,
+                            "🔌 Умная электрика",
+                            &telegram::switch_keyboard_labeled(&entries),
+                        )
+                        .await
                     } else if let Some(payload) = reply_text.strip_prefix("kbdsw:") {
                         // Smart-switch inline keyboard, entries decoded from
                         // the payload (see `encode_switch_kb`).

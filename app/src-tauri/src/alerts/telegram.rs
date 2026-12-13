@@ -273,6 +273,23 @@ pub fn switch_keyboard(entries: &[(String, bool)]) -> serde_json::Value {
     json!({ "inline_keyboard": rows })
 }
 
+/// То же, но с отдельным названием устройства: `(id, label, on)`.
+/// На кнопке видно `label`, в callback уходит числовой `id`
+/// (`sw_on_{id}` / `sw_off_{id}`).
+pub fn switch_keyboard_labeled(entries: &[(String, String, bool)]) -> serde_json::Value {
+    let rows: Vec<serde_json::Value> = entries
+        .iter()
+        .map(|(id, label, on)| {
+            let state = if *on { "✅ ВКЛ" } else { "⚫ ВЫКЛ" };
+            json!([
+                {"text": format!("{state}: {label}"), "callback_data": format!("sw_on_{id}")},
+                {"text": "Переключить", "callback_data": if *on { format!("sw_off_{id}") } else { format!("sw_on_{id}") }},
+            ])
+        })
+        .collect();
+    json!({ "inline_keyboard": rows })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
