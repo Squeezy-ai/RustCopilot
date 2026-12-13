@@ -1329,8 +1329,10 @@ fn chat_bot_reply(
 fn find_system_webview2() -> Option<std::path::PathBuf> {
     use windows::core::{w, PCWSTR};
     use windows::Win32::System::Registry::{
-        RegGetValueW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, REG_VALUE_TYPE,
+        RegGetValueW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ,
+        REG_VALUE_TYPE,
     };
+    // ВРЕМЕННАЯ ОТЛАДКА (wvdbg): битность процесса через env не узнать; пропускаем
     const CLIENTS: &[(HKEY, PCWSTR)] = &[
         (
             HKEY_LOCAL_MACHINE,
@@ -1345,15 +1347,26 @@ fn find_system_webview2() -> Option<std::path::PathBuf> {
             w!("Software\\Microsoft\\EdgeUpdate\\Clients"),
         ),
     ];
-    for (root, subkey) in CLIENTS {
+    // GUID — это ПОДКЛЮЧ внутри Clients, версия хранится в значении "pv".
+    const GUID: &str = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
+    for (root, base) in CLIENTS {
+        // Собираем полный путь подключа: <base>\<GUID>
+        let base_str: String = unsafe { base.to_string().unwrap_or_default() };
+        let full: Vec<u16> = base_str
+            .encode_utf16()
+            .chain(std::iter::once(b'\\' as u16))
+            .chain(GUID.encode_utf16())
+            .chain(std::iter::once(0))
+            .collect();
+        let subkey_full = PCWSTR(full.as_ptr());
         let mut buf = [0u16; 64];
         let mut len = (buf.len() * 2) as u32;
         let mut kind = REG_VALUE_TYPE::default();
         let res = unsafe {
             RegGetValueW(
                 *root,
-                *subkey,
-                w!("{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"),
+                subkey_full,
+                w!("pv"),
                 RRF_RT_REG_SZ,
                 Some(&mut kind),
                 Some(buf.as_mut_ptr().cast()),
@@ -1609,7 +1622,7 @@ fn main() {
         })
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
-        .run(|_app, event| {
+                .run(|_app, event| {
             // При выходе вернуть глобальные цвета и матрицу в норму.
             if let tauri::RunEvent::Exit = event {
                 let _ = apply_color_ramp(&ColorCfg::default());
