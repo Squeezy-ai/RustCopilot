@@ -284,6 +284,16 @@
       <div id="tweaks-nodir-status" class="muted"></div>
     </div>
     <div id="tweaks-body" style="display:none;">
+      <div class="card" style="margin-bottom:14px;">
+        <h3>⚡ Пресеты — одна кнопка</h3>
+        <p class="muted">Ночной — максимум видимости: эффекты-затемнители выключены, резкость включена, шаги громче, глобальная яркость через видеокарту. Дневной — стандартная картинка. Сброс — вернуть бэкап client.cfg.</p>
+        <div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:8px;">
+          <button class="primary" onclick="presetNight()">🌙 Ночной</button>
+          <button class="secondary" onclick="presetDay()">☀️ Дневной</button>
+          <button class="secondary" onclick="presetReset()">↩ Сбросить всё</button>
+          <span id="preset-status" class="muted" style="align-self:center;"></span>
+        </div>
+      </div>
       <div class="grid-2">
         <div class="card">
           <h3>🔊 Аудио</h3>

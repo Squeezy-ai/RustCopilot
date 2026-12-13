@@ -481,6 +481,71 @@ async function restoreTweaks() {
   }
 }
 
+// ---------- пресеты твиков ----------
+function presetStatus(msg) {
+  $('preset-status').textContent = msg;
+}
+
+const NIGHT_OFF_KEYS = [
+  'effects.ao', 'effects.bloom', 'effects.shafts', 'effects.vignet',
+  'effects.lensdirt', 'effects.motionblur', 'effects.hurtoverlay',
+];
+
+async function presetNight() {
+  if (TW_TEXT == null) { presetStatus('Сначала укажи папку Rust'); return; }
+  // Видимость: гасим всё, что затемняет, включаем резкость и объёмные облака выкл.
+  for (const key of NIGHT_OFF_KEYS) twSetValue(key, 'False');
+  twSetValue('graphics.volumetric_clouds', '0');
+  twSetValue('effects.sharpen', 'True');
+  // Аудио: шаги громче и без приглушения.
+  twSetValue('audio.game', '1');
+  twSetValue('audio.advancedocclusion', 'True');
+  twRenderSliders('tw-audio', TW_AUDIO_SLIDERS);
+  twRenderControls('tw-vision-effects', TW_VISION_CHECKS);
+  twRenderControls('tw-vision-extra', TW_EXTRA_CHECKS);
+  await applyTweaks();
+  // Глобальная цветокоррекция под ночь.
+  colEnabled = true;
+  $('col_bright').value = 0.15; $('col_contr').value = 1.05; $('col_gamma').value = 1.6;
+  $('col_btn').textContent = '✖ Выключить';
+  colorChanged();
+  await pushColor();
+  presetStatus('🌙 Ночной применён — перезапусти Rust, если он был открыт');
+}
+
+async function presetDay() {
+  if (TW_TEXT == null) { presetStatus('Сначала укажи папку Rust'); return; }
+  // Стандартная картинка: эффекты обратно.
+  for (const key of NIGHT_OFF_KEYS) twSetValue(key, 'True');
+  twSetValue('graphics.volumetric_clouds', '1');
+  twSetValue('effects.sharpen', 'True');
+  twRenderSliders('tw-audio', TW_AUDIO_SLIDERS);
+  twRenderControls('tw-vision-effects', TW_VISION_CHECKS);
+  twRenderControls('tw-vision-extra', TW_EXTRA_CHECKS);
+  await applyTweaks();
+  // Цветокоррекция выкл, картинка в норму.
+  colEnabled = false;
+  $('col_bright').value = 0; $('col_contr').value = 1; $('col_gamma').value = 1;
+  $('col_bright_v').textContent = '0.00';
+  $('col_contr_v').textContent = '1.00';
+  $('col_gamma_v').textContent = '1.00';
+  $('col_btn').textContent = '🎨 Включить';
+  await pushColor();
+  presetStatus('☀️ Дневной применён — перезапусти Rust, если он был открыт');
+}
+
+async function presetReset() {
+  await restoreTweaks();
+  colEnabled = false;
+  $('col_bright').value = 0; $('col_contr').value = 1; $('col_gamma').value = 1;
+  $('col_bright_v').textContent = '0.00';
+  $('col_contr_v').textContent = '1.00';
+  $('col_gamma_v').textContent = '1.00';
+  $('col_btn').textContent = '🎨 Включить';
+  await pushColor();
+  presetStatus('Бэкап client.cfg возвращён');
+}
+
 // ---------- живые данные: карта ----------
 let mapPollTimer = null;
 let chatPollTimer = null;
