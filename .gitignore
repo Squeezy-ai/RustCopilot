@@ -3,3 +3,5 @@ Cargo.lock.orig
 *.log
 .vibe/
 RustCopilot.exe_extracted/
+/app/src-tauri/target/
+.scratch/

@@ -284,6 +284,7 @@
   <button class="nav-btn" onclick="openTab('items', this)">📖 Справочник предметов</button>
   <button class="nav-btn" onclick="openTab('audio', this)">🔊 Аудио бустер</button>
   <button class="nav-btn" onclick="openTab('vision', this)">👁 V-Vision</button>
+  <button class="nav-btn" onclick="openTab('profiles', this)">💾 Профили настроек</button>
   <button class="nav-btn" onclick="resetLaunchMode()" style="margin-top:auto; margin-bottom:8px; border:1px solid var(--border);">🔄 Сменить режим окна</button>
   <div class="status-box"><span id="status-dot" class="dot"></span><span id="status-text">Отключено от Rust+</span></div>
 </div>
@@ -658,6 +659,25 @@
         </div>
         <div class="tweaks-path muted" style="margin-top:6px; font-size:12px;"></div>
       </div>
+    </div>
+  </div>
+
+  <div id="profiles" class="tab">
+    <h2>Профили настроек</h2>
+    <div class="card">
+      <h3>💾 Сохранить текущие настройки</h3>
+      <p class="muted" style="margin:6px 0 12px;">
+        В профиль входят: подключение к серверу и уведомления (Discord/Telegram), прицел, цветокоррекция V-Vision и список целей рейда.
+      </p>
+      <div style="display:flex; gap:10px;">
+        <input id="profile_name" placeholder="Имя профиля, например: Основной" style="margin-bottom:0;">
+        <button class="primary" onclick="saveProfile()" style="flex-shrink:0;">💾 Сохранить</button>
+      </div>
+      <div id="profile-status" class="muted" style="margin-top:10px;"></div>
+    </div>
+    <div class="card">
+      <h3>📂 Сохранённые профили</h3>
+      <div id="profiles-list" class="muted">Пока нет сохранённых профилей.</div>
     </div>
   </div>
 

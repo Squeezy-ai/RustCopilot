@@ -431,6 +431,60 @@ fn set_vision_preset(preset: String) -> Result<String, String> {
     Ok(format!("Активен режим: {msg}"))
 }
 
+// ---------- профили настроек ----------
+fn profiles_dir() -> std::path::PathBuf {
+    Config::data_dir().join("profiles")
+}
+
+fn profile_file(name: &str) -> Result<std::path::PathBuf, String> {
+    let safe: String = name
+        .chars()
+        .filter(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_'))
+        .collect();
+    let safe = safe.trim();
+    if safe.is_empty() {
+        return Err("Пустое имя профиля".into());
+    }
+    Ok(profiles_dir().join(format!("{safe}.json")))
+}
+
+#[tauri::command]
+fn profiles_list() -> Vec<String> {
+    let mut out: Vec<String> = std::fs::read_dir(profiles_dir())
+        .map(|rd| {
+            rd.filter_map(|e| e.ok())
+                .filter_map(|e| {
+                    let name = e.file_name().to_string_lossy().to_string();
+                    name.strip_suffix(".json").map(|s| s.to_string())
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    out.sort();
+    out
+}
+
+#[tauri::command]
+fn profile_save(name: String, data: serde_json::Value) -> Result<(), String> {
+    let path = profile_file(&name)?;
+    std::fs::create_dir_all(profiles_dir()).map_err(|e| e.to_string())?;
+    let json = serde_json::to_string_pretty(&data).map_err(|e| e.to_string())?;
+    std::fs::write(path, json).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn profile_load(name: String) -> Result<serde_json::Value, String> {
+    let path = profile_file(&name)?;
+    let raw = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    serde_json::from_str(&raw).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn profile_delete(name: String) -> Result<(), String> {
+    let path = profile_file(&name)?;
+    std::fs::remove_file(path).map_err(|e| e.to_string())
+}
+
 /// Цветовая матрица Windows Magnification API: насыщенность, контраст, яркость.
 fn mag_apply_color(sat: f32, contrast: f32, brightness: f32) -> Result<(), String> {
     use windows::Win32::UI::Magnification::{
@@ -1186,6 +1240,10 @@ fn main() {
             test_discord,
             detect_game_server,
             set_vision_preset,
+            profiles_list,
+            profile_save,
+            profile_load,
+            profile_delete,
         ])
         .setup(|app| {
             spawn_background(app.handle().clone());

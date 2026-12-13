@@ -1177,6 +1177,115 @@ function enhanceAllSelects() {
   document.querySelectorAll('select').forEach(enhanceSelect);
 }
 
+// ---------- профили настроек ----------
+function profileData() {
+  return {
+    config: collectConfig(),
+    crosshair: {
+      style: $('ch_style').value,
+      color: $('ch_color').value,
+      size: parseInt($('ch_size').value),
+      opacity: parseFloat($('ch_op').value),
+      enabled: chEnabled,
+    },
+    color: {
+      brightness: parseFloat($('col_bright').value),
+      contrast: parseFloat($('col_contr').value),
+      gamma: parseFloat($('col_gamma').value),
+      saturation: parseFloat($('col_sat').value),
+      enabled: colEnabled,
+    },
+    raid: RAID_SELECTED,
+  };
+}
+
+async function saveProfile() {
+  const name = $('profile_name').value.trim();
+  const st = $('profile-status');
+  if (!name) { st.textContent = 'Введите имя профиля.'; return; }
+  try {
+    await invoke('profile_save', { name, data: profileData() });
+    st.textContent = '✅ Сохранено: ' + name;
+    await renderProfiles();
+  } catch (e) { st.textContent = 'Ошибка: ' + e; }
+}
+
+async function renderProfiles() {
+  const el = $('profiles-list');
+  let list = [];
+  try { list = await invoke('profiles_list'); } catch (e) { el.textContent = 'Ошибка: ' + e; return; }
+  if (!list.length) {
+    el.textContent = 'Пока нет сохранённых профилей.';
+    el.classList.add('muted');
+    return;
+  }
+  el.classList.remove('muted');
+  el.innerHTML = '';
+  for (const name of list) {
+    const row = document.createElement('div');
+    row.className = 'device-item';
+    row.innerHTML = `<span><b>${name}</b></span>`;
+    const controls = document.createElement('span');
+    controls.style.cssText = 'display:flex; gap:8px;';
+    const load = document.createElement('button');
+    load.className = 'secondary';
+    load.textContent = 'Загрузить';
+    load.onclick = () => loadProfile(name);
+    const del = document.createElement('button');
+    del.className = 'secondary';
+    del.textContent = '✖';
+    del.style.color = '#ff5566';
+    del.onclick = async () => {
+      await invoke('profile_delete', { name });
+      renderProfiles();
+    };
+    controls.appendChild(load);
+    controls.appendChild(del);
+    row.appendChild(controls);
+    el.appendChild(row);
+  }
+}
+
+async function loadProfile(name) {
+  const st = $('profile-status');
+  st.textContent = 'Загружаю профиль «' + name + '»...';
+  try {
+    const d = await invoke('profile_load', { name });
+    if (d.config) {
+      CFG = d.config;
+      fillConfig(d.config);
+      await invoke('save_config', { cfg: d.config }).catch(() => {});
+    }
+    if (d.crosshair) {
+      const c = d.crosshair;
+      $('ch_style').value = c.style || 'cross-dot';
+      $('ch_color').value = c.color || '#00ff88';
+      $('ch_size').value = c.size || 24;
+      $('ch_op').value = c.opacity == null ? 0.9 : c.opacity;
+      chEnabled = !!c.enabled;
+      $('ch_btn').textContent = chEnabled ? '✖ Выключить прицел' : '👁 Включить прицел';
+      $('ch_size_v').textContent = $('ch_size').value;
+      $('ch_op_v').textContent = Number($('ch_op').value).toFixed(2);
+      await pushCrosshair().catch(() => {});
+    }
+    if (d.color) {
+      const c = d.color;
+      $('col_bright').value = c.brightness ?? 0;
+      $('col_contr').value = c.contrast ?? 1;
+      $('col_gamma').value = c.gamma ?? 1;
+      $('col_sat').value = c.saturation ?? 1;
+      colEnabled = !!c.enabled;
+      $('col_btn').textContent = colEnabled ? '✖ Выключить' : '🎨 Включить';
+      colorChanged();
+    }
+    if (Array.isArray(d.raid)) {
+      RAID_SELECTED = d.raid;
+      renderRaidList();
+    }
+    st.textContent = '✅ Профиль «' + name + '» загружен.';
+  } catch (e) { st.textContent = 'Ошибка: ' + e; }
+}
+
 // ---------- init ----------
 (async () => {
   fillConfig(await invoke('get_config'));
@@ -1193,4 +1302,5 @@ function enhanceAllSelects() {
   loadCrosshair();
   loadColor();
   enhanceAllSelects();
+  renderProfiles();
 })();
