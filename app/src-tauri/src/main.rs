@@ -297,8 +297,10 @@ fn get_crosshair() -> CrosshairCfg {
 }
 
 #[tauri::command]
-fn set_crosshair(app: AppHandle, cfg: CrosshairCfg) -> Result<(), String> {
+async fn set_crosshair(app: AppHandle, cfg: CrosshairCfg) -> Result<(), String> {
     save_json("crosshair.json", &cfg);
+    // Асинхронная команда: выполняется вне главного потока. Создание/уничтожение
+    // окна из главного потока дедлочит цикл событий (UI зависает).
     apply_crosshair(&app, &cfg)
 }
 
