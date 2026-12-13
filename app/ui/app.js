@@ -767,6 +767,61 @@ async function loadCrosshair() {
   } catch (e) { /* настройки по умолчанию */ }
 }
 
+// ---------- глобальная цветокоррекция ----------
+let colEnabled = false;
+
+function colorChanged() {
+  $('col_bright_v').textContent = Number($('col_bright').value).toFixed(2);
+  $('col_contr_v').textContent = Number($('col_contr').value).toFixed(2);
+  $('col_gamma_v').textContent = Number($('col_gamma').value).toFixed(2);
+  if (colEnabled) pushColor();
+}
+
+async function pushColor() {
+  try {
+    await invoke('set_color_cfg', {
+      cfg: {
+        enabled: colEnabled,
+        brightness: parseFloat($('col_bright').value),
+        contrast: parseFloat($('col_contr').value),
+        gamma: parseFloat($('col_gamma').value),
+      },
+    });
+  } catch (e) { /* не критично */ }
+}
+
+async function toggleColor() {
+  colEnabled = !colEnabled;
+  $('col_btn').textContent = colEnabled ? '✖ Выключить' : '🎨 Включить';
+  await pushColor();
+}
+
+async function resetColor() {
+  colEnabled = false;
+  $('col_bright').value = 0; $('col_contr').value = 1; $('col_gamma').value = 1;
+  $('col_bright_v').textContent = '0.00';
+  $('col_contr_v').textContent = '1.00';
+  $('col_gamma_v').textContent = '1.00';
+  $('col_btn').textContent = '🎨 Включить';
+  await pushColor();
+}
+
+async function loadColor() {
+  try {
+    const cfg = await invoke('get_color_cfg');
+    colEnabled = !!cfg.enabled;
+    $('col_bright').value = cfg.brightness;
+    $('col_contr').value = cfg.contrast;
+    $('col_gamma').value = cfg.gamma;
+    $('col_bright_v').textContent = Number(cfg.brightness).toFixed(2);
+    $('col_contr_v').textContent = Number(cfg.contrast).toFixed(2);
+    $('col_gamma_v').textContent = Number(cfg.gamma).toFixed(2);
+    $('col_btn').textContent = colEnabled ? '✖ Выключить' : '🎨 Включить';
+    // Восстановить сохранённую коррекцию (например после перезапуска).
+    if (colEnabled) await pushColor();
+  } catch (e) { /* по умолчанию */ }
+}
+
 // ---------- init ----------
 (async () => {
   fillConfig(await invoke('get_config'));
@@ -780,4 +835,5 @@ async function loadCrosshair() {
   calcDecay();
   reloadTweaks();
   loadCrosshair();
+  loadColor();
 })();

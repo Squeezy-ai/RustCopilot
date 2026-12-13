@@ -350,6 +350,80 @@ fn apply_crosshair(app: &AppHandle, cfg: &CrosshairCfg) -> Result<(), String> {
     Ok(())
 }
 
+// ---------- глобальная цветокоррекция (гамма-рамп, весь экран) ----------
+
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
+struct ColorCfg {
+    enabled: bool,
+    /// Яркость: -0.5..0.5 (сдвиг).
+    brightness: f32,
+    /// Контраст: 0.5..1.5 (1.0 = как есть).
+    contrast: f32,
+    /// Гамма: 0.5..2.0 (1.0 = как есть, меньше — светлее).
+    gamma: f32,
+}
+
+impl Default for ColorCfg {
+    fn default() -> Self {
+        Self { enabled: false, brightness: 0.0, contrast: 1.0, gamma: 1.0 }
+    }
+}
+
+#[tauri::command]
+fn get_color_cfg() -> ColorCfg {
+    let cfg: ColorCfg = load_json("color.json");
+    cfg
+}
+
+#[tauri::command]
+fn set_color_cfg(cfg: ColorCfg) -> Result<(), String> {
+    save_json("color.json", &cfg);
+    apply_color_ramp(&cfg)
+}
+
+/// Применяет гамма-рамп глобально: цвета меняются во всей системе.
+fn apply_color_ramp(cfg: &ColorCfg) -> Result<(), String> {
+    use windows::Win32::Graphics::Gdi::{CreateDCW, DeleteDC};
+    use windows::Win32::UI::ColorSystem::SetDeviceGammaRamp;
+    use windows::core::PCWSTR;
+
+    // Идентичный рамп = вернуть всё как было.
+    let identity = |i: u32| ((i as f32 / 255.0) * 32767.0) as u16;
+    let mut ramp = [0u16; 768];
+    for i in 0..256u32 {
+        let v = if cfg.enabled {
+            let x = i as f32 / 255.0;
+            let mut v = x.powf(1.0 / cfg.gamma.max(0.05));
+            v = (v - 0.5) * cfg.contrast.max(0.05) + 0.5;
+            v += cfg.brightness;
+            (v.clamp(0.0, 1.0) * 32767.0) as u16
+        } else {
+            identity(i)
+        };
+        ramp[i as usize] = v;
+        ramp[256 + i as usize] = v;
+        ramp[512 + i as usize] = v;
+    }
+    unsafe {
+        let display: Vec<u16> = "DISPLAY\0".encode_utf16().collect();
+        let hdc = CreateDCW(
+            PCWSTR::from_raw(display.as_ptr()),
+            PCWSTR::null(),
+            PCWSTR::null(),
+            None,
+        );
+        if hdc.is_invalid() {
+            return Err("не удалось получить контекст дисплея".into());
+        }
+        let ok = SetDeviceGammaRamp(hdc, ramp.as_ptr() as *const core::ffi::c_void);
+        let _ = DeleteDC(hdc);
+        if !ok.as_bool() {
+            return Err("драйвер отклонил гамма-рамп (слишком экстремальные значения?)".into());
+        }
+    }
+    Ok(())
+}
+
 /// Первая подключённая страница сервера (для всех живых вкладок).
 fn first_server<'a>(manager: &'a ServerManager) -> Result<&'a servers::ServerHandle, String> {
     manager
@@ -856,6 +930,8 @@ fn main() {
             get_tracked,
             get_crosshair,
             set_crosshair,
+            get_color_cfg,
+            set_color_cfg,
         ])
         .setup(|app| {
             spawn_background(app.handle().clone());
@@ -866,6 +942,12 @@ fn main() {
             }
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|_app, event| {
+            // При выходе вернуть глобальные цвета в норму.
+            if let tauri::RunEvent::Exit = event {
+                let _ = apply_color_ramp(&ColorCfg::default());
+            }
+        });
 }

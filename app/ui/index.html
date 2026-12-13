@@ -294,8 +294,21 @@
           <div id="tw-vision-effects"></div>
           <h4 style="margin:12px 0 6px;">Резкость</h4>
           <div id="tw-vision-extra"></div>
-          <h4 style="margin:12px 0 6px;">Цветокоррекция</h4>
-          <div class="muted">Яркость, контраст, насыщенность и гамма (как в V-Vision) подключаются на следующем этапе.</div>
+          <h4 style="margin:12px 0 6px;">Цветокоррекция — весь экран (глобально)</h4>
+          <div class="muted" style="font-size:11px; margin-bottom:8px;">
+            Меняет цвета через видеокарту сразу во всей системе: игра, рабочий стол, любые окна.
+            При выходе из программы цвета возвращаются в норму.
+          </div>
+          <label>Яркость: <b id="col_bright_v">0.00</b></label>
+          <input id="col_bright" type="range" min="-0.5" max="0.5" step="0.02" value="0" oninput="colorChanged()">
+          <label>Контраст: <b id="col_contr_v">1.00</b></label>
+          <input id="col_contr" type="range" min="0.5" max="1.5" step="0.02" value="1" oninput="colorChanged()">
+          <label>Гамма: <b id="col_gamma_v">1.00</b></label>
+          <input id="col_gamma" type="range" min="0.5" max="2" step="0.05" value="1" oninput="colorChanged()">
+          <div style="display:flex; gap:10px; margin-top:8px;">
+            <button class="primary" id="col_btn" onclick="toggleColor()">🎨 Включить</button>
+            <button class="secondary" onclick="resetColor()">Сбросить</button>
+          </div>
           <h4 style="margin:12px 0 6px;">Прицел (оверлей поверх игры)</h4>
           <div class="grid-2" style="gap:10px;">
             <div>
