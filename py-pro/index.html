@@ -1,0 +1,580 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>RustCopilot PRO</title>
+<style>
+  :root {
+    --bg: #0a0d12;
+    --panel: #12151b;
+    --card: #161920;
+    --card2: #1b1f28;
+    --border: #2a2f3d;
+    --text: #e6e9ef;
+    --muted: #8892a6;
+    --accent: #e0482e;
+    --accent-hover: #ff6b4a;
+    --green: #2ecc71;
+    --red: #e74c3c;
+    --yellow: #f1c40f;
+    --blue: #3498db;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; }
+  body {
+    font-family: 'Segoe UI', Tahoma, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    font-size: 14px;
+    overflow: hidden;
+    user-select: none;
+  }
+  input, textarea, button { font-family: inherit; }
+  input, textarea { user-select: text; }
+
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 18px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--border);
+    height: 52px;
+  }
+  .logo { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; }
+  .logo-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); transition: all 0.2s; }
+  .logo-dot.online { background: var(--green); box-shadow: 0 0 10px var(--green); }
+  .status-text { font-size: 12px; color: var(--muted); }
+
+  .layout { display: flex; height: calc(100vh - 52px); }
+
+  .sidenav {
+    width: 200px;
+    background: var(--panel);
+    border-right: 1px solid var(--border);
+    padding: 12px 8px;
+    overflow-y: auto;
+    flex-shrink: 0;
+  }
+  .nav-btn {
+    display: block;
+    width: 100%;
+    text-align: left;
+    padding: 10px 14px;
+    margin-bottom: 4px;
+    background: transparent;
+    color: var(--text);
+    border: none;
+    border-radius: 8px;
+    cursor: pointer;
+    font-size: 13px;
+    font-weight: 600;
+    transition: all 0.15s;
+  }
+  .nav-btn:hover { background: var(--card); }
+  .nav-btn.active { background: var(--accent); color: #fff; }
+
+  .content {
+    flex: 1;
+    padding: 18px 22px;
+    overflow-y: auto;
+    overflow-x: hidden;
+  }
+  .tab { display: none; }
+  .tab.active { display: block; }
+
+  h1, h2, h3 { margin-bottom: 10px; font-weight: 700; }
+  h1 { font-size: 22px; }
+  h2 { font-size: 18px; }
+  h3 { font-size: 14px; color: var(--accent); }
+
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px 18px;
+    margin-bottom: 14px;
+  }
+
+  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+  .row label { font-size: 12px; color: var(--muted); min-width: 110px; }
+
+  input[type="text"], input[type="password"], input[type="number"], textarea, select {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    color: var(--text);
+    border-radius: 6px;
+    padding: 8px 10px;
+    font-size: 13px;
+    outline: none;
+    transition: border 0.15s;
+  }
+  input[type="text"]:focus, input[type="password"]:focus, input[type="number"]:focus, textarea:focus, select:focus {
+    border-color: var(--accent);
+  }
+  input[type="text"], input[type="password"] { flex: 1; min-width: 200px; }
+
+  button {
+    padding: 8px 16px;
+    border: none;
+    border-radius: 6px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+  button.primary { background: var(--accent); color: #fff; }
+  button.primary:hover { background: var(--accent-hover); }
+  button.secondary { background: var(--card2); color: var(--text); }
+  button.secondary:hover { background: var(--border); }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+  .custom-select-wrapper { position: relative; display: inline-block; min-width: 200px; }
+  .custom-select-trigger {
+    display: flex; justify-content: space-between; align-items: center;
+    background: var(--bg); border: 1px solid var(--border); border-radius: 6px;
+    padding: 8px 10px; cursor: pointer; font-size: 13px;
+  }
+  .custom-select-trigger:hover { border-color: var(--accent); }
+  .custom-select-arrow {
+    width: 0; height: 0;
+    border-left: 5px solid transparent; border-right: 5px solid transparent; border-top: 5px solid var(--muted);
+    transition: transform 0.2s;
+  }
+  .custom-select-wrapper.open .custom-select-arrow { transform: rotate(180deg); }
+  .custom-select-options {
+    display: none; position: absolute; top: 100%; left: 0; right: 0;
+    background: var(--card2); border: 1px solid var(--border); border-radius: 6px;
+    margin-top: 4px; max-height: 260px; overflow-y: auto; z-index: 1000;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.5);
+  }
+  .custom-select-wrapper.open .custom-select-options { display: block; }
+  .custom-option { padding: 8px 10px; cursor: pointer; font-size: 13px; }
+  .custom-option:hover { background: var(--border); }
+  .custom-option.selected { background: var(--accent); color: #fff; }
+
+  .num-control { display: inline-flex; align-items: center; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+  .num-control input { border: none; border-radius: 0; text-align: center; width: 70px; }
+  .num-btn {
+    background: var(--card2); color: var(--text); border: none;
+    width: 30px; height: 34px; cursor: pointer; font-size: 16px;
+  }
+  .num-btn:hover { background: var(--border); }
+
+  table { width: 100%; border-collapse: collapse; margin-top: 6px; font-size: 13px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: 12px; }
+  tr:hover td { background: rgba(255,255,255,0.02); }
+
+  #toast-box {
+    position: fixed; bottom: 20px; right: 20px; display: flex; flex-direction: column; gap: 8px;
+    z-index: 9999; pointer-events: none;
+  }
+  .toast-msg {
+    background: var(--card2); border: 1px solid var(--accent); color: var(--text);
+    padding: 10px 16px; border-radius: 8px; font-size: 13px; font-weight: 600;
+    box-shadow: 0 6px 20px rgba(0,0,0,0.5); opacity: 0.95;
+    max-width: 340px;
+  }
+
+  .act-item {
+    background: var(--card2); border-left: 3px solid var(--accent);
+    padding: 8px 10px; margin-bottom: 6px; border-radius: 4px;
+  }
+  .act-top { display: flex; justify-content: space-between; font-size: 12px; font-weight: 700; margin-bottom: 3px; }
+  .act-time { color: var(--muted); font-weight: 400; }
+  .act-desc { font-size: 11px; color: var(--muted); }
+
+  .cctv-item {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 6px 0; border-bottom: 1px solid rgba(255,255,255,0.05);
+    font-size: 13px;
+  }
+  .cctv-item button { padding: 4px 10px; font-size: 11px; }
+
+  .device-item {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 10px 12px; background: var(--card2); border-radius: 8px; margin-bottom: 6px;
+    font-size: 13px;
+  }
+
+  .chat-msg { padding: 6px 0; border-bottom: 1px solid rgba(255,255,255,0.05); font-size: 13px; }
+
+  #chat-box {
+    background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
+    padding: 12px; height: 340px; overflow-y: auto; margin-bottom: 10px; font-size: 13px;
+  }
+
+  #mapCanvas {
+    display: block; width: 100%; max-width: 900px; aspect-ratio: 1/1;
+    background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
+    margin: 10px 0;
+  }
+  #map-status { font-size: 12px; color: var(--muted); margin-bottom: 8px; }
+
+  .timer-card {
+    background: var(--card2); border-left: 3px solid var(--yellow);
+    padding: 10px 12px; border-radius: 6px; margin-bottom: 8px;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .timer-clock { font-family: Consolas, monospace; font-size: 18px; font-weight: 700; color: var(--yellow); }
+
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+
+  pre, textarea.mono {
+    font-family: Consolas, monospace; font-size: 12px; white-space: pre-wrap;
+    background: var(--bg); border: 1px solid var(--border); border-radius: 6px;
+    padding: 10px; color: var(--text); overflow-x: auto;
+  }
+
+  #connect-log {
+    background: var(--bg); border: 1px solid var(--border); border-radius: 6px;
+    padding: 10px; font-size: 12px; font-family: Consolas, monospace;
+    color: var(--muted); white-space: pre-wrap; margin-top: 10px; min-height: 40px;
+  }
+
+  hr { border: none; border-top: 1px solid var(--border); margin: 14px 0; }
+
+  @media (max-width: 900px) {
+    .sidenav { width: 60px; }
+    .nav-btn { text-align: center; padding: 10px 4px; font-size: 11px; }
+    .grid-2 { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <div class="logo">
+    <div class="logo-dot" id="status-dot"></div>
+    <span>RustCopilot PRO</span>
+  </div>
+  <div class="status-text" id="status-text">Не подключено</div>
+</div>
+
+<div class="layout">
+
+  <nav class="sidenav">
+    <button class="nav-btn active" onclick="openTab('connect', this)">🔌 Подключение</button>
+    <button class="nav-btn" onclick="openTab('map', this)">🗺️ Карта</button>
+    <button class="nav-btn" onclick="openTab('chat', this)">💬 Чат команды</button>
+    <button class="nav-btn" onclick="openTab('electric', this)">⚡ Электрика</button>
+    <button class="nav-btn" onclick="openTab('tracker', this)">🕵️ Трекер игроков</button>
+    <button class="nav-btn" onclick="openTab('raid', this)">💣 Калькулятор рейда</button>
+    <button class="nav-btn" onclick="openTab('recycle', this)">♻️ Переработчик</button>
+    <button class="nav-btn" onclick="openTab('genes', this)">🌱 Генетика</button>
+    <button class="nav-btn" onclick="openTab('timers', this)">⏱️ Таймеры</button>
+    <button class="nav-btn" onclick="openTab('items', this)">📦 Предметы</button>
+    <button class="nav-btn" onclick="openTab('cctv', this)">📹 CCTV-коды</button>
+  </nav>
+
+  <main class="content">
+
+    <!-- ================= ПОДКЛЮЧЕНИЕ ================= -->
+    <div id="connect" class="tab active">
+      <h1>🔌 Подключение к Rust+</h1>
+
+      <div class="card">
+        <h3>Быстрая вставка JSON / токена</h3>
+        <p style="font-size:12px; color:var(--muted); margin-bottom:8px;">
+          Вставь JSON из расширения Rustplus.py Link Companion, raw-токен или JSON сервера — всё распознаётся автоматически.
+        </p>
+        <div class="row">
+          <textarea id="quick_json" rows="3" style="flex:1; min-width:280px;" placeholder='{"ip":"...","port":"28082","playerToken":"...","playerId":"..."} или raw-токен eyJ...'></textarea>
+        </div>
+        <div class="row">
+          <button class="primary" onclick="applyQuickJson()">📥 Применить</button>
+        </div>
+        <div id="connect-log"></div>
+      </div>
+
+      <div class="card">
+        <h3>Параметры сервера</h3>
+        <div class="row">
+          <label>IP сервера</label>
+          <input type="text" id="srv_ip" placeholder="например 1.2.3.4">
+          <label>Порт приложения</label>
+          <input type="text" id="srv_port" placeholder="28082" style="max-width:120px;">
+        </div>
+        <div class="row">
+          <label>SteamID64</label>
+          <input type="text" id="steam_id" placeholder="7656119...">
+        </div>
+        <div class="row">
+          <label>Player Token</label>
+          <input type="text" id="player_token" placeholder="из Rust+ паринга">
+        </div>
+        <div class="row">
+          <label>ID сигнализации</label>
+          <input type="text" id="alarm_id" placeholder="опционально">
+        </div>
+        <div class="row">
+          <label>Discord Webhook</label>
+          <input type="text" id="discord_webhook" placeholder="https://discord.com/api/webhooks/...">
+        </div>
+        <div class="row">
+          <label style="display:flex; align-items:center; gap:8px; cursor:pointer;">
+            <input type="checkbox" id="auto_connect" style="width:auto;">
+            Авто-подключение при запуске
+          </label>
+        </div>
+        <hr>
+        <div class="row">
+          <button class="primary" onclick="connectRust()">🔗 Подключиться и сохранить</button>
+          <button class="secondary" onclick="testDiscord()">🧪 Тест Discord</button>
+          <button class="secondary" onclick="sendStatusDiscord()">📊 Сводка в Discord</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Профили серверов</h3>
+        <div class="row">
+          <select id="server_profile_select"></select>
+          <button class="secondary" onclick="loadServerProfile()">📂 Загрузить</button>
+          <button class="primary" onclick="saveCurrentProfile()">💾 Сохранить текущий</button>
+          <button class="secondary" onclick="deleteCurrentProfile()">🗑️ Удалить</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Журнал активности</h3>
+        <div id="activity-feed"></div>
+      </div>
+    </div>
+
+    <!-- ================= КАРТА ================= -->
+    <div id="map" class="tab">
+      <h1>🗺️ Карта сервера</h1>
+      <div class="card">
+        <div class="row">
+          <button class="primary" onclick="refreshMap()">🔄 Обновить карту</button>
+        </div>
+        <div id="map-status">Нажмите «Обновить», чтобы загрузить карту.</div>
+        <canvas id="mapCanvas" width="900" height="900"></canvas>
+      </div>
+    </div>
+
+    <!-- ================= ЧАТ ================= -->
+    <div id="chat" class="tab">
+      <h1>💬 Чат команды</h1>
+      <div class="card">
+        <div id="chat-box">Сообщений пока нет.</div>
+        <div class="row">
+          <input type="text" id="chat_input" placeholder="Сообщение..." onkeydown="if(event.key==='Enter')sendChat()">
+          <button class="primary" onclick="sendChat()">Отправить</button>
+          <button class="secondary" onclick="loadChat()">🔄 Обновить</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ================= ЭЛЕКТРИКА ================= -->
+    <div id="electric" class="tab">
+      <h1>⚡ Умная электрика</h1>
+      <div class="card">
+        <h3>Добавить устройство</h3>
+        <div class="row">
+          <label>Название</label>
+          <input type="text" id="sw_name" placeholder="например Ворота">
+          <label>Entity ID</label>
+          <input type="text" id="sw_id" placeholder="123456">
+        </div>
+        <div class="row">
+          <button class="primary" onclick="addSwitch()">+ Добавить</button>
+        </div>
+      </div>
+      <div class="card">
+        <h3>Устройства</h3>
+        <div id="switches-list">Нет добавленных устройств.</div>
+      </div>
+    </div>
+
+    <!-- ================= ТРЕКЕР ================= -->
+    <div id="tracker" class="tab">
+      <h1>🕵️ Трекер игроков</h1>
+      <div class="card">
+        <h3>Найти игрока</h3>
+        <div class="row">
+          <input type="text" id="player_query" placeholder="SteamID64, ссылка Steam или BattleMetrics">
+          <button class="primary" onclick="searchPlayer()">🔍 Найти</button>
+          <button class="secondary" onclick="refreshTracked()">🔄 Обновить список</button>
+        </div>
+        <div id="tracker-results"></div>
+      </div>
+      <div class="card">
+        <h3>Отслеживаемые игроки</h3>
+        <div id="tracked-list">Список пуст.</div>
+      </div>
+    </div>
+
+    <!-- ================= РЕЙД ================= -->
+    <div id="raid" class="tab">
+      <h1>💣 Калькулятор рейда</h1>
+      <div class="card">
+        <h3>Добавить цель</h3>
+        <div class="row">
+          <select id="raid_target">
+            <option>Деревянная дверь</option>
+            <option>Железная дверь (Sheet Metal)</option>
+            <option>Гаражная дверь (Garage Door)</option>
+            <option>МВК дверь (Armored Door)</option>
+            <option>Деревянная стена</option>
+            <option>Каменная стена</option>
+            <option>Железная стена</option>
+            <option>МВК стена</option>
+            <option>Автоматическая турель</option>
+            <option>Шкаф с инструментами (TC)</option>
+            <option>Внешняя каменная стена</option>
+          </select>
+          <div class="num-control">
+            <button type="button" class="num-btn" onclick="(function(){var e=document.getElementById('raid_count');e.value=Math.max(1,parseInt(e.value||1)-1);calcRaidCart();})()">−</button>
+            <input type="number" id="raid_count" value="1" min="1" step="1" onchange="calcRaidCart()">
+            <button type="button" class="num-btn" onclick="(function(){var e=document.getElementById('raid_count');e.value=parseInt(e.value||1)+1;calcRaidCart();})()">+</button>
+          </div>
+          <button class="primary" onclick="addRaidTarget()">+ Добавить</button>
+          <button class="secondary" onclick="clearRaidTargets()">🗑️ Очистить</button>
+        </div>
+      </div>
+      <div class="card">
+        <h3>Цели</h3>
+        <div id="raid-list">Список пуст.</div>
+      </div>
+      <div class="card">
+        <h3>Результат</h3>
+        <pre id="raid-result">Добавьте цели...</pre>
+      </div>
+    </div>
+
+    <!-- ================= ПЕРЕРАБОТЧИК ================= -->
+    <div id="recycle" class="tab">
+      <h1>♻️ Калькулятор переработчика</h1>
+      <div class="card">
+        <h3>Тип переработчика</h3>
+        <div class="row">
+          <select id="rec_type">
+            <option value="green">🟢 Зелёный (РТ)</option>
+            <option value="safe">🟡 Жёлтый (сейф-зона)</option>
+            <option value="red">🔴 Красный (Электростанция)</option>
+          </select>
+          <select id="rec_power">
+            <option value="powered">Запитан</option>
+            <option value="unpowered">Без питания</option>
+            <option value="max">Макс. питание (Ур.4)</option>
+          </select>
+        </div>
+        <h3 style="margin-top:14px;">Добавить компонент</h3>
+        <div class="row">
+          <select id="rec_item">
+            <option>Шестеренки (Gears)</option>
+            <option>Пружина (Spring)</option>
+            <option>Металлическая труба (Pipe)</option>
+            <option>Микросхема (Tech Trash)</option>
+            <option>Листовой металл (Sheet Metal)</option>
+            <option>Корпус полуавтомата (Semi Body)</option>
+            <option>Корпус винтовки (Rifle Body)</option>
+            <option>Корпус СМГ (SMG Body)</option>
+            <option>Металлические лезвия (Blades)</option>
+            <option>Дорожные знаки (Road Signs)</option>
+            <option>Швейный набор (Sewing Kit)</option>
+            <option>Верёвка (Rope)</option>
+            <option>Брезент (Tarp)</option>
+            <option>Пропановый баллон</option>
+            <option>Камера видеонаблюдения (CCTV)</option>
+            <option>Ноутбук (Targeting Computer)</option>
+            <option>Предохранитель (Electric Fuse)</option>
+          </select>
+          <input type="number" id="rec_count" value="1" min="1" step="1" style="max-width:100px;">
+          <button class="primary" onclick="addRecycleItem()">+ Добавить</button>
+          <button class="secondary" onclick="clearRecycleList()">🗑️ Очистить</button>
+        </div>
+      </div>
+      <div class="card">
+        <h3>Список</h3>
+        <div id="rec-list">Список пуст.</div>
+      </div>
+      <div class="card">
+        <h3>Результат</h3>
+        <pre id="rec-result">Итоговый выход ресурсов: 0</pre>
+      </div>
+    </div>
+
+    <!-- ================= ГЕНЕТИКА ================= -->
+    <div id="genes" class="tab">
+      <h1>🌱 Генетика (кроссбридинг)</h1>
+      <div class="card">
+        <h3>Саженцы (по 6 букв: G, Y, H, W, X)</h3>
+        <div class="row">
+          <textarea id="genes_input" rows="5" style="flex:1; min-width:280px;" placeholder="GYHWXX&#10;GGYYHH&#10;..."></textarea>
+        </div>
+        <div class="row">
+          <button class="primary" onclick="calcGenes()">🌱 Рассчитать</button>
+          <button class="secondary" onclick="scanGenesFromGame()">📸 Захватить с экрана</button>
+          <button class="secondary" onclick="toggleGeneOverlay()">🌱 Мини-оверлей</button>
+        </div>
+        <img id="gene-preview-img" style="display:none; max-width:100%; margin-top:10px; border-radius:8px;">
+      </div>
+      <div class="card">
+        <h3>Результат</h3>
+        <pre id="genes-result"></pre>
+      </div>
+    </div>
+
+    <!-- ================= ТАЙМЕРЫ ================= -->
+    <div id="timers" class="tab">
+      <h1>⏱️ Таймеры</h1>
+      <div class="card">
+        <h3>Кастомный таймер</h3>
+        <div class="row">
+          <input type="text" id="custom_timer_name" placeholder="Название (например Крафт C4)">
+          <input type="number" id="custom_timer_min" value="5" min="1" step="1" style="max-width:100px;">
+          <span style="font-size:12px; color:var(--muted);">мин</span>
+          <button class="primary" onclick="startCustomTimer()">▶️ Запустить</button>
+        </div>
+        <hr>
+        <h3>Быстрые события</h3>
+        <div class="row">
+          <button class="secondary" onclick="startEventTimer('💧 Нефтевышка', 900)">Нефтевышка (15 мин)</button>
+          <button class="secondary" onclick="startEventTimer('💀 Брэдли', 3600)">Брэдли (60 мин)</button>
+          <button class="secondary" onclick="startEventTimer('🚁 Вертолёт', 2700)">Вертолёт (45 мин)</button>
+          <button class="secondary" onclick="startEventTimer('🚀 Ракетная шахта', 1800)">Ракетная шахта (30 мин)</button>
+        </div>
+      </div>
+      <div class="card">
+        <h3>Активные таймеры</h3>
+        <div id="active-timers-list">Активных таймеров пока нет.</div>
+      </div>
+    </div>
+
+    <!-- ================= ПРЕДМЕТЫ ================= -->
+    <div id="items" class="tab">
+      <h1>📦 База предметов</h1>
+      <div class="card">
+        <div class="row">
+          <input type="text" id="item_search" placeholder="Поиск..." oninput="filterItems()">
+          <select id="item_cat" onchange="filterItems()">
+            <option value="ALL">Все категории</option>
+            <option value="Оружие">Оружие</option>
+            <option value="Рейд">Рейд</option>
+            <option value="Постройки">Постройки</option>
+            <option value="Компоненты">Компоненты</option>
+            <option value="Электрика">Электрика</option>
+          </select>
+        </div>
+        <div id="items-list"></div>
+      </div>
+    </div>
+
+    <!-- ================= CCTV ================= -->
+    <div id="cctv" class="tab">
+      <h1>📹 CCTV-коды монументов</h1>
+      <div id="cctv-container"></div>
+    </div>
+
+  </main>
+</div>
+
+<div id="toast-box"></div>
+
+</body>
+</html>

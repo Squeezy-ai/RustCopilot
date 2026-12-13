@@ -378,8 +378,10 @@ fn get_color_cfg() -> ColorCfg {
 
 #[tauri::command]
 fn set_color_cfg(cfg: ColorCfg) -> Result<(), String> {
+    // Сначала применяем: если драйвер отклонил рамп — не сохраняем его в color.json.
+    apply_color_ramp(&cfg)?;
     save_json("color.json", &cfg);
-    apply_color_ramp(&cfg)
+    Ok(())
 }
 
 /// Применяет гамма-рамп глобально: цвета меняются во всей системе.
@@ -942,6 +944,9 @@ fn main() {
         ])
         .setup(|app| {
             spawn_background(app.handle().clone());
+            // Если прошлая сессия завершилась аварийно (например, процесс убили),
+            // гамма-рамп мог остаться применённым — сбрасываем цвета в норму при старте.
+            let _ = apply_color_ramp(&ColorCfg::default());
             // Восстановить прицел, если был включён в прошлой сессии.
             let cfg: CrosshairCfg = load_json("crosshair.json");
             if cfg.enabled {
