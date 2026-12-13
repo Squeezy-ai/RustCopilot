@@ -504,10 +504,10 @@ async function presetNight() {
   twRenderControls('tw-vision-effects', TW_VISION_CHECKS);
   twRenderControls('tw-vision-extra', TW_EXTRA_CHECKS);
   await applyTweaks();
-  // Глобальная цветокоррекция под ночь: сильный подъём теней (гамма)
-  // + сниженный контраст, ночь становится как день. Как в старом PRO.
+  // Глобальная цветокоррекция под ночь: сильный подъём теней (гамма) + яркость.
+  // Контраст НЕ снижаем — драйвер отклоняет рампы со смещённой точкой белого.
   colEnabled = true;
-  $('col_bright').value = 0.08; $('col_contr').value = 0.8; $('col_gamma').value = 2.6;
+  $('col_bright').value = 0.1; $('col_contr').value = 1; $('col_gamma').value = 2.6;
   $('col_btn').textContent = '✖ Выключить';
   colorChanged();
   await pushColor();
@@ -869,7 +869,12 @@ async function pushColor() {
         gamma: parseFloat($('col_gamma').value),
       },
     });
-  } catch (e) { /* не критично */ }
+    const st = $('col-status');
+    if (st) st.textContent = '';
+  } catch (e) {
+    const st = $('col-status');
+    if (st) st.textContent = '⚠ Драйвер отклонил коррекцию: ' + e;
+  }
 }
 
 async function toggleColor() {
