@@ -67,6 +67,18 @@ impl Theme {
         }
     }
 
+    /// Самый тёмный фон (result-box, строки списков, чат) — свой для каждой темы.
+    pub fn extreme_bg(&self) -> Color32 {
+        match self.name.as_str() {
+            "Light" => Color32::from_rgb(250, 249, 246),
+            "Nord" => Color32::from_rgb(36, 41, 51),       // тёмный Nord
+            "Cyberpunk" => Color32::from_rgb(10, 8, 20),   // #0a0814
+            "Dark" => Color32::from_rgb(13, 13, 15),
+            "PRO Dark" => Color32::from_rgb(15, 17, 21),   // #0f1115
+            _ => Color32::from_rgb(20, 16, 12),            // Rust Orange
+        }
+    }
+
     pub fn apply(&self, ctx: &egui::Context) {
         let (accent, _bg, panel) = self.colors();
         let mut v = if self.name == "Light" { Visuals::light() } else { Visuals::dark() };
@@ -79,10 +91,7 @@ impl Theme {
         v.widgets.active.bg_fill = accent.gamma_multiply(0.55);
         v.widgets.inactive.bg_fill = accent.gamma_multiply(0.16);
         // Поля ввода: фон основного фона и обводка #2a2f3d, фокус — акцент.
-        v.extreme_bg_color = match self.name.as_str() {
-            "Light" => Color32::from_rgb(250, 249, 246),
-            _ => Color32::from_rgb(15, 17, 21), // #0f1115
-        };
+        v.extreme_bg_color = self.extreme_bg();
         let input_stroke = match self.name.as_str() {
             "Light" => Color32::from_rgb(210, 206, 198),
             _ => Color32::from_rgb(42, 47, 61), // #2a2f3d

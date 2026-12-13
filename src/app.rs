@@ -128,7 +128,10 @@ pub struct RustCopilotApp {
     // recycler tab
     recycler_idx: usize,
     recycler_count: u32,
-    recycler_safe: bool,
+    /// Какой переработчик (индекс в crate::recycler::PLACES).
+    recycler_place: usize,
+    /// Уровень электростанции: множитель x1.0–x3.0.
+    recycler_level: f32,
     recycler_list: Vec<(&'static str, u32)>,
     // decay tab
     decay_sel: usize,
@@ -238,7 +241,8 @@ impl RustCopilotApp {
             camera_code: String::new(),
             recycler_idx: 0,
             recycler_count: 1,
-            recycler_safe: false,
+            recycler_place: 0,
+            recycler_level: 1.0,
             recycler_list: Vec::new(),
             decay_sel: 0,
             decay_hp_text: "250".into(),
@@ -607,6 +611,10 @@ impl RustCopilotApp {
 impl eframe::App for RustCopilotApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        // Живая смена темы: применяем сразу при выборе, без «Сохранить».
+        if self.theme.name != self.cfg.ui.theme || (self.theme.font_scale - self.cfg.ui.font_scale).abs() > 1e-6 {
+            self.theme = Theme::from_cfg(&self.cfg.ui.theme, self.cfg.ui.font_scale);
+        }
         self.theme.apply(&ctx);
         self.pump_events();
         self.pump_bot();
@@ -757,10 +765,7 @@ impl RustCopilotApp {
     /// Тёмный результат-бокс с оранжевой полосой слева (класс `.result-box`).
     fn result_box(theme: &Theme, ui: &mut egui::Ui, content: impl Into<String>) {
         let accent = theme.accent();
-        let bg = match theme.name.as_str() {
-            "Light" => Color32::from_rgb(245, 243, 238),
-            _ => Color32::from_rgb(15, 17, 21), // #0f1115
-        };
+        let bg = theme.extreme_bg();
         let resp = egui::Frame::new()
             .fill(bg)
             .corner_radius(6.0)
@@ -779,10 +784,7 @@ impl RustCopilotApp {
 
     /// Тёмная строка-элемент списка (класс `.device-item` / `.cctv-item`).
     fn dark_item(theme: &Theme, ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
-        let bg = match theme.name.as_str() {
-            "Light" => Color32::from_rgb(245, 243, 238),
-            _ => Color32::from_rgb(15, 17, 21), // #0f1115
-        };
+        let bg = theme.extreme_bg();
         egui::Frame::new()
             .fill(bg)
             .corner_radius(6.0)
@@ -1207,11 +1209,8 @@ impl RustCopilotApp {
         let mut send_clicked = false;
         let mut refresh_clicked = false;
         Self::card(&self.theme, ui, |ui| {
-            // Чат-бокс на самом тёмном фоне, как в старом PRO.
-            let chat_bg = match self.theme.name.as_str() {
-                "Light" => Color32::from_rgb(245, 243, 238),
-                _ => Color32::from_rgb(15, 17, 21), // #0f1115
-            };
+            // Чат-бокс на самом тёмном фоне темы.
+            let chat_bg = self.theme.extreme_bg();
             egui::Frame::new()
                 .fill(chat_bg)
                 .corner_radius(6.0)
@@ -1670,14 +1669,24 @@ impl RustCopilotApp {
                 ui.set_min_width(w);
                 ui.label(RichText::new("Добавить компоненты").strong().size(15.0));
                 ui.add_space(8.0);
-                ui.label(RichText::new("Тип переработчика").weak());
-                egui::ComboBox::from_id_salt("recycler_type")
-                    .selected_text(if self.recycler_safe { "Сейф-зона (80%)" } else { "Обычный монумент (100%)" })
+                ui.label(RichText::new("Какой переработчик").weak());
+                let places = crate::recycler::PLACES;
+                egui::ComboBox::from_id_salt("recycler_place")
+                    .selected_text(places[self.recycler_place.min(places.len() - 1)].0)
                     .width(ui.available_width() - 8.0)
                     .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut self.recycler_safe, false, "Обычный монумент (100%)");
-                        ui.selectable_value(&mut self.recycler_safe, true, "Сейф-зона (80%)");
+                        for (i, (name, _)) in places.iter().enumerate() {
+                            ui.selectable_value(&mut self.recycler_place, i, *name);
+                        }
                     });
+                ui.add_space(4.0);
+                ui.label(RichText::new("Уровень электростанции (множитель выхода)").weak());
+                let lvl_text = format!("×{:.1}", self.recycler_level);
+                ui.add(
+                    egui::Slider::new(&mut self.recycler_level, 1.0..=3.0)
+                        .step_by(0.1)
+                        .text(lvl_text),
+                );
                 ui.add_space(4.0);
                 ui.label(RichText::new("Компонент").weak());
                 egui::ComboBox::from_id_salt("recycler_item2")
@@ -1724,11 +1733,12 @@ impl RustCopilotApp {
                     }
                 }
                 ui.add_space(4.0);
-                // Итоговый выход по всему списку.
+                // Итоговый выход по всему списку: место × уровень электростанции.
+                let mult = crate::recycler::place_mult(self.recycler_place, self.recycler_level);
                 let mut scrap_total: u32 = 0;
                 let mut items_total: Vec<(String, u32)> = Vec::new();
                 for (name, count) in &self.recycler_list {
-                    if let Some(res) = crate::recycler::recycle(name, *count, self.recycler_safe) {
+                    if let Some(res) = crate::recycler::recycle_line(name, *count, mult) {
                         scrap_total += res.scrap;
                         for (iname, icount) in res.items {
                             if let Some(e) = items_total.iter_mut().find(|(n, _)| *n == iname) {
@@ -1739,7 +1749,7 @@ impl RustCopilotApp {
                         }
                     }
                 }
-                let mut out = format!("Итоговый выход ресурсов: {scrap_total} скрапа");
+                let mut out = format!("Итоговый выход ресурсов: {scrap_total} скрапа (множитель ×{mult:.2})");
                 for (iname, icount) in &items_total {
                     out.push_str(&format!("\n{iname}: {icount}"));
                 }
