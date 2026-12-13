@@ -1322,9 +1322,11 @@ fn chat_bot_reply(
     })
 }
 
-/// Системный Evergreen-рантайм WebView2 установлен? (не пустое значение pv
-/// в реестре — как это проверяет сам WebView2Loader.)
-fn system_webview2_installed() -> bool {
+/// Найти системный Evergreen-рантайм: вернуть папку с msedgewebview2.exe.
+/// Проверяем и реестр (pv), и файлы на диске — битая установка оставляет
+/// ключ pv без файлов и ломает загрузку WebView2
+/// («You may have it installed on another user account»).
+fn find_system_webview2() -> Option<std::path::PathBuf> {
     use windows::core::{w, PCWSTR};
     use windows::Win32::System::Registry::{
         RegGetValueW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, REG_VALUE_TYPE,
@@ -1365,26 +1367,18 @@ fn system_webview2_installed() -> bool {
             if pv.is_empty() {
                 continue;
             }
-            // Реестр есть — но нужен и сам рантайм: битая/недоустановленная
-            // копия оставляет ключ pv без файлов и ломает загрузку WebView2
-            // («You may have it installed on another user account»).
-            if webview2_folder_has_binary(&pv) {
-                return true;
+            for base in [
+                r"C:\Program Files (x86)\Microsoft\EdgeWebView\Application",
+                r"C:\Program Files\Microsoft\EdgeWebView\Application",
+            ] {
+                let dir = std::path::Path::new(base).join(&pv);
+                if dir.join("msedgewebview2.exe").exists() {
+                    return Some(dir);
+                }
             }
         }
     }
-    false
-}
-
-/// Файлы рантайма версии `pv` реально существуют на диске?
-fn webview2_folder_has_binary(pv: &str) -> bool {
-    let rel = format!("{pv}\\msedgewebview2.exe");
-    [
-        r"C:\Program Files (x86)\Microsoft\EdgeWebView\Application",
-        r"C:\Program Files\Microsoft\EdgeWebView\Application",
-    ]
-    .iter()
-    .any(|base| std::path::Path::new(base).join(&rel).exists())
+    None
 }
 
 /// Скачивает официальный бутстраппер Evergreen (~2 МБ) и тихо устанавливает
@@ -1421,12 +1415,12 @@ fn install_webview2() -> bool {
     }
     // Реестр обновляется не мгновенно — даём установщику дописать ключи.
     for _ in 0..10 {
-        if system_webview2_installed() {
+        if find_system_webview2().is_some() {
             return true;
         }
         std::thread::sleep(std::time::Duration::from_millis(500));
     }
-    system_webview2_installed()
+    find_system_webview2().is_some()
 }
 
 /// Ни встроенного, ни системного рантайма: предложить автоустановку в один
@@ -1495,46 +1489,30 @@ fn warn_no_webview2(found_local: bool, bad_env: Option<String>) -> ! {
 }
 
 fn main() {
-    // Fixed WebView2 Runtime рядом с exe: для систем без установленного рантайма
-    // (например LTSC). Папка WebView2Runtime лежит рядом с exe в бандле
-    // или в src-tauri/ при запуске из target/release.
-    let mut local_runtime = false;
-    if std::env::var_os("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER").is_none() {
-        if let Some(exe_dir) = std::env::current_exe()
-            .ok()
-            .and_then(|p| p.parent().map(|p| p.to_path_buf()))
-        {
-            let candidates = [
-                exe_dir.join("WebView2Runtime"),
-                exe_dir.join("..").join("..").join("WebView2Runtime"),
-            ];
-            if let Some(rt) = candidates
-                .iter()
-                .find(|p| p.join("msedgewebview2.exe").exists())
-            {
-                std::env::set_var("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", rt);
-            } else {
-                local_runtime = candidates
-                    .first()
-                    .is_some_and(|p| p.exists() && p.read_dir().map(|d| d.count() > 0).unwrap_or(false));
-            }
-        }
-    }
+    // Встроенный WebView2 Runtime рядом с exe: для систем без установленного
+    // рантайма (например LTSC). Папка WebView2Runtime лежит рядом с exe
+    // в бандле или в src-tauri/ при запуске из target/release.
+    let local_runtime = std::env::current_exe().ok().and_then(|p| {
+        p.parent().map(|dir| dir.join("WebView2Runtime").join("msedgewebview2.exe").exists())
+    }).unwrap_or(false);
 
-    // Дружелюбная проверка ДО создания окна: если рантайма нет (или переменная
-    // среды указывает на пустую папку) — объясняем по-русски, что делать.
-    match (
-        std::env::var_os("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER"),
-        system_webview2_installed(),
-    ) {
-        (Some(env), _) => {
-            let env = std::path::PathBuf::from(&env);
-            if !env.join("msedgewebview2.exe").exists() {
-                warn_no_webview2(local_runtime, Some(env.display().to_string()));
-            }
-        }
-        (None, false) => warn_no_webview2(local_runtime, None),
-        (None, true) => {}
+    // ВАЖНО: всегда подставляем ПРОВЕРЕННЫЙ рантайм и игнорируем чужие
+    // значения переменной. Пользователи, пытавшиеся чинить WebView2, часто
+    // оставляют системную WEBVIEW2_BROWSER_EXECUTABLE_FOLDER, указывающую
+    // на пустую папку или вообще на копию браузера Edge (версию загрузчик
+    // прочитает, а движок создать — нет). Приоритет: встроенная папка
+    // WebView2Runtime рядом с exe → системный Evergreen из реестра →
+    // автоустановка/инструкция.
+    let local = std::env::current_exe().ok().and_then(|p| {
+        let dir = p.parent()?;
+        [dir.join("WebView2Runtime"), dir.join("..").join("..").join("WebView2Runtime")]
+            .into_iter()
+            .find(|c| c.join("msedgewebview2.exe").exists())
+            .map(|c| c.canonicalize().unwrap_or(c))
+    });
+    match local.or_else(find_system_webview2) {
+        Some(dir) => std::env::set_var("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", dir),
+        None => warn_no_webview2(local_runtime, None),
     }
 
     // Очистка HTTP-кэша WebView2: без этого после обновления exe WebView2

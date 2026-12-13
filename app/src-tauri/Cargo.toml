@@ -10,6 +10,7 @@ prost-build = "0.14"
 protoc-bin-vendored = "3"
 
 [dependencies]
+wry = "0.58"
 tauri = { version = "2", features = [] }
 
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net"] }
