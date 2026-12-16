@@ -368,20 +368,19 @@ mod tests {
     fn components_confidence_marked() {
         let components = components();
         assert_eq!(components.len(), 14);
-        for entry in &components {
-            // Approximate entries are exactly those flagged by the coordinator.
-            if entry.confidence == Confidence::Verified {
-                assert!(
-                    entry.name.starts_with("HQM") || entry.name.starts_with("Шестеренки"),
-                    "{:?} should be Approximate",
-                    entry.name
-                );
-            }
-        }
+
+        // These two entries are the only ones explicitly verified. Match their
+        // full localized labels instead of relying on an English name prefix.
+        let verified_names: Vec<_> = components
+            .iter()
+            .filter(|entry| entry.confidence == Confidence::Verified)
+            .map(|entry| entry.name)
+            .collect();
         assert_eq!(
-            components.iter().filter(|c| c.confidence == Confidence::Verified).count(),
-            2
+            verified_names,
+            vec!["Металл высокого качества (HQM)", "Шестеренки (Gears)"]
         );
+
         let spring = components
             .iter()
             .find(|c| c.name == "Пружина (Spring)")
