@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  frontend:
+    name: Frontend syntax
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Check JavaScript syntax
+        run: |
+          node --check app/ui/app.js
+          node --check app/ui/crosshair.js
+
+  windows:
+    name: Windows checks and NSIS build
+    runs-on: windows-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Check Rust backend
+        working-directory: app/src-tauri
+        run: cargo check --locked
+      - name: Run Rust tests
+        working-directory: app/src-tauri
+        run: cargo test --locked
+      - name: Install Tauri CLI
+        run: cargo install tauri-cli --version "^2.0.0" --locked
+      - name: Build Windows NSIS installer
+        working-directory: app/src-tauri
+        run: cargo tauri build --bundles nsis
