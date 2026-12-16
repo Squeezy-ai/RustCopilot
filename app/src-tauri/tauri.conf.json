@@ -27,8 +27,8 @@
     "targets": ["nsis"],
     "windows": {
       "webviewInstallMode": {
-        "type": "fixedRuntime",
-        "path": "./WebView2Runtime"
+        "type": "downloadBootstrapper",
+        "silent": true
       }
     },
     "icon": ["icons/icon.ico"]
