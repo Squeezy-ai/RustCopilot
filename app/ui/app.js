@@ -3,6 +3,35 @@ const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 
 const $ = (id) => document.getElementById(id);
+
+// Данные Rust/Steam/игрового чата могут содержать произвольный HTML.
+// Экранируем их перед вставкой в шаблоны innerHTML.
+function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, (ch) => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;',
+  })[ch]);
+}
+
+function safeHttpsUrl(value) {
+  if (typeof value !== 'string' || !value.trim()) return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+function safeChatColor(value) {
+  return typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value)
+    ? value
+    : '#ce422b';
+}
+
 let CFG = null;
 let RECYCLER_DB = [];
 let KNOWLEDGE = null;
@@ -590,7 +619,7 @@ function renderRecList() {
     recList.forEach(([name, count], i) => {
       const row = document.createElement('div');
       row.className = 'device-item';
-      row.innerHTML = `<span>${name} ×${count}</span>`;
+      row.innerHTML = `<span>${escapeHtml(name)} ×${count}</span>`;
       const del = document.createElement('button');
       del.className = 'secondary';
       del.textContent = '✖';
@@ -663,7 +692,7 @@ function renderKnowledge() {
   $('items-list').innerHTML =
     '<table><tr><th>Предмет</th><th>Категория</th><th>Крафт / Рейд / Характеристики</th><th>Где падает / Переработка</th></tr>' +
     filtered
-      .map(([name, category, info, where]) => `<tr><td><b>${name}</b></td><td>${category}</td><td>${info}</td><td class="muted">${where}</td></tr>`)
+      .map(([name, category, info, where]) => `<tr><td><b>${escapeHtml(name)}</b></td><td>${escapeHtml(category)}</td><td>${escapeHtml(info)}</td><td class="muted">${escapeHtml(where)}</td></tr>`)
       .join('') +
     '</table>';
 }
@@ -1008,7 +1037,7 @@ async function loadEntities() {
         ? new Date(e.protection_expiry * 1000).toLocaleString('ru-RU', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
         : null;
       const guard = e.has_protection == null ? '' : (e.has_protection ? ' 🛡' : ' ⚠ без защиты');
-      row.innerHTML = `<span><b>${e.name}</b>${guard}${exp ? ` <span class="muted" style="font-size:11px;">щиток до ${exp}</span>` : ''}</span>`;
+      row.innerHTML = `<span><b>${escapeHtml(e.name)}</b>${guard}${exp ? ` <span class="muted" style="font-size:11px;">щиток до ${escapeHtml(exp)}</span>` : ''}</span>`;
       const controls = document.createElement('span');
       controls.style.display = 'flex';
       controls.style.gap = '8px';
@@ -1072,7 +1101,7 @@ async function loadChat() {
       return;
     }
     box.innerHTML = res.messages.map((m) =>
-      `<div><b style="color:${m.color || '#ce422b'}">${m.name}:</b> ${m.message}</div>`
+      `<div><b style="color:${safeChatColor(m.color)}">${escapeHtml(m.name)}:</b> ${escapeHtml(m.message)}</div>`
     ).join('');
     box.scrollTop = box.scrollHeight;
   } catch (e) {
@@ -1131,12 +1160,13 @@ async function refreshTracked() {
       // пробелы (\p{Z}), все combining-метки (\p{M}), хангльские филлеры.
       const INVIS = /[\p{C}\p{Z}\p{M}\u115F\u1160\u3164\u2800\uFFA0]/gu;
       const hasName = p.nickname && String(p.nickname).replace(INVIS, '').length > 0;
-      const name = hasName ? `<b>${p.nickname}</b>` : `<b class="muted">SteamID ${p.steam_id}</b>`;
-      const sub = hasName ? `<span class="muted">· ${p.steam_id}</span>` : '';
+      const steamId = escapeHtml(p.steam_id);
+      const name = hasName ? `<b>${escapeHtml(p.nickname)}</b>` : `<b class="muted">SteamID ${steamId}</b>`;
+      const sub = hasName ? `<span class="muted">· ${steamId}</span>` : '';
       const stKnown = st === 'online' || st === 'offline';
       const stTxt = !hasName ? (stKnown ? '<span class="muted">· ник скрыт (невидимые символы)</span>' : '<span class="muted">· статус не получен (профиль скрыт или ID неверный)</span>') : '';
-      const game = p.game && String(p.game).trim() ? `<span class="muted">· 🎮 ${p.game}</span>` : '';
-      const srv = p.server ? `<span class="muted">${p.server}</span>` : '';
+      const game = p.game && String(p.game).trim() ? `<span class="muted">· 🎮 ${escapeHtml(p.game)}</span>` : '';
+      const srv = p.server ? `<span class="muted">${escapeHtml(p.server)}</span>` : '';
       row.innerHTML = `<span>${dot} ${name} ${sub}${stTxt} ${game} ${srv}</span>`;
       const controls = document.createElement('span');
       controls.style.display = 'flex';
@@ -1148,10 +1178,12 @@ async function refreshTracked() {
       dos.title = 'Досье';
       dos.onclick = () => toggleDossier(p, panel);
       controls.appendChild(dos);
-      if (p.bm_url) {
+      const bmUrl = safeHttpsUrl(p.bm_url);
+      if (bmUrl) {
         const link = document.createElement('a');
-        link.href = p.bm_url;
+        link.href = bmUrl;
         link.target = '_blank';
+        link.rel = 'noopener noreferrer';
         link.textContent = 'BM';
         controls.appendChild(link);
       }
@@ -1196,17 +1228,18 @@ async function toggleDossier(p, panel) {
   openDossiers.add(id);
   panel.innerHTML = '<span class="muted">Загрузка досье…</span>';
   const facts = [];
-  if (p.realname) facts.push(`Имя: ${p.realname}`);
-  if (p.location) facts.push(`Локация: ${p.location}`);
-  if (p.member_since) facts.push(`В Steam с ${p.member_since}`);
+  if (p.realname) facts.push(`Имя: ${escapeHtml(p.realname)}`);
+  if (p.location) facts.push(`Локация: ${escapeHtml(p.location)}`);
+  if (p.member_since) facts.push(`В Steam с ${escapeHtml(p.member_since)}`);
   facts.push(p.vac_banned ? '<span style="color:#ff5555">⚠ VAC-бан</span>' : 'VAC: чисто');
-  if (p.game) facts.push(`Сейчас: 🎮 ${p.game}`);
+  if (p.game) facts.push(`Сейчас: 🎮 ${escapeHtml(p.game)}`);
   const note = await invoke('get_dossier', { id: String(p.steam_id) }).catch(() => '');
+  const avatarUrl = safeHttpsUrl(p.avatar);
   panel.innerHTML = `
     <div class="dossier-head">
-      ${p.avatar ? `<img class="dossier-avatar" src="${p.avatar}" alt="">` : ''}
+      ${avatarUrl ? `<img class="dossier-avatar" src="${escapeHtml(avatarUrl)}" alt="">` : ''}
       <div>
-        <div><b>${hasNameOf(p)}</b> <span class="muted">· ${p.steam_id}</span></div>
+        <div><b>${escapeHtml(hasNameOf(p))}</b> <span class="muted">· ${escapeHtml(p.steam_id)}</span></div>
         <div class="muted" style="font-size:12px">${facts.join(' · ')}</div>
       </div>
     </div>
@@ -1230,10 +1263,6 @@ function hasNameOf(p) {
   const INVIS = /[\p{C}\p{Z}\p{M}\u115F\u1160\u3164\u2800\uFFA0]/gu;
   const n = p.nickname && String(p.nickname).replace(INVIS, '');
   return n ? p.nickname : `SteamID ${p.steam_id}`;
-}
-
-function escapeHtml(s) {
-  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
 // Переключение вкладок: запуск/остановка живых опросов.
@@ -1480,7 +1509,7 @@ async function renderProfiles() {
   for (const name of list) {
     const row = document.createElement('div');
     row.className = 'device-item';
-    row.innerHTML = `<span><b>${name}</b></span>`;
+    row.innerHTML = `<span><b>${escapeHtml(name)}</b></span>`;
     const controls = document.createElement('span');
     controls.style.cssText = 'display:flex; gap:8px;';
     const load = document.createElement('button');
@@ -1548,7 +1577,7 @@ async function loadProfile(name) {
   const rd = await invoke('recycler_data');
   PLACES = rd.places;
   RECYCLER_DB = rd.db;
-  $('rec_item').innerHTML = RECYCLER_DB.map((e) => `<option>${e.item}</option>`).join('');
+  $('rec_item').innerHTML = RECYCLER_DB.map((e) => `<option>${escapeHtml(e.item)}</option>`).join('');
   KNOWLEDGE = await invoke('knowledge_data');
   renderCctv();
   renderKnowledge();
