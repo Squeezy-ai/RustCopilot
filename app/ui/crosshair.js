@@ -60,18 +60,34 @@ const STYLES = {
 
 function render(cfg) {
   const el = document.getElementById('ch');
-  const s = Math.max(6, cfg.size) / 2;
-  const c = cfg.color || '#00ff88';
-  const draw = STYLES[cfg.style] || STYLES['cross-dot'];
+  if (!el || !cfg || typeof cfg !== 'object') return;
+
+  // These values come from the persisted app config and cross-window events.
+  // Validate them before interpolating into SVG markup or CSS attributes.
+  const rawSize = Number(cfg.size);
+  const size = Number.isFinite(rawSize) ? Math.min(60, Math.max(8, rawSize)) : 24;
+  const rawOpacity = Number(cfg.opacity);
+  const opacity = Number.isFinite(rawOpacity)
+    ? Math.min(1, Math.max(0.2, rawOpacity))
+    : 0.9;
+  const color = typeof cfg.color === 'string' && /^#[0-9a-f]{6}$/i.test(cfg.color)
+    ? cfg.color.toLowerCase()
+    : '#00ff88';
+  const style = typeof cfg.style === 'string' && Object.prototype.hasOwnProperty.call(STYLES, cfg.style)
+    ? cfg.style
+    : 'cross-dot';
+
+  const s = size / 2;
+  const draw = STYLES[style];
   el.innerHTML = `
-    <svg width="${cfg.size * 4}" height="${cfg.size * 4}" style="opacity:${cfg.opacity}; overflow:visible;"
+    <svg width="${size * 4}" height="${size * 4}" style="opacity:${opacity}; overflow:visible;"
          viewBox="${-s * 2} ${-s * 2} ${s * 4} ${s * 4}">
       <defs>
         <filter id="holo" x="-50%" y="-50%" width="200%" height="200%">
           <feDropShadow dx="0" dy="0" stdDeviation="1.2" flood-color="#ffffff" flood-opacity="0.8"/>
         </filter>
       </defs>
-      ${draw(s, c)}
+      ${draw(s, color)}
     </svg>`;
 }
 
