@@ -527,14 +527,14 @@ fn apply_color_ramp(cfg: &ColorCfg) -> Result<(), String> {
     use windows::core::PCWSTR;
 
     // Идентичный рамп = вернуть всё как было.
-    let identity = |i: u32| ((i as f32 / 255.0) * 32767.0) as u16;
+    let identity = |i: u32| ((i as f32 / 255.0) * 65535.0) as u16;
     let mut ramp = [0u16; 768];
     for i in 0..256u32 {
         let v = if cfg.enabled && (cfg.gamma - 1.0).abs() > f32::EPSILON {
             // Гамма-рамп: только гамма. Яркость/контраст/насыщенность — через Magnification API.
             let x = i as f32 / 255.0;
             let v = x.powf(1.0 / cfg.gamma.max(0.05));
-            (v.clamp(0.0, 1.0) * 32767.0) as u16
+            (v.clamp(0.0, 1.0) * 65535.0) as u16
         } else {
             identity(i)
         };
