@@ -35,6 +35,8 @@ jobs:
       - name: Run Rust tests
         working-directory: app/src-tauri
         run: cargo test --locked
+      - name: Install NSIS
+        run: choco install nsis -y --no-progress
       - name: Install Tauri CLI
         run: cargo install tauri-cli --version "^2.0.0" --locked
       - name: Build Windows NSIS installer
