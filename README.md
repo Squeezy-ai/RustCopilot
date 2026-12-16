@@ -1,6 +1,8 @@
 # RustCopilotPro
 
-Настольный компаньон для игры **Rust** (Facepunch) — восстановленная и расширенная версия идей RustCopilot. Написан на Rust, интерфейс — egui/eframe, данные из игры — через официальный протокол **Rust+ companion** (relay Facepunch, protobuf `rustplus.proto`).
+Актуальная релизная версия 0.7.5 — настольное приложение для **Rust** (Facepunch) на **Tauri 2** с Rust-бэкендом и WebView-интерфейсом. Данные игры поступают через Rust+ Companion (WebSocket и protobuf `rustplus.proto`).
+
+> В репозитории есть две реализации: актуальная Tauri-версия находится в `app/src-tauri/`, интерфейс — в `app/ui/`. Корневые `Cargo.toml` и `src/` — прежняя eframe/egui-версия. Сборка из корня запускает legacy-клиент, а не релиз 0.7.5.
 
 ## Возможности
 
@@ -13,16 +15,36 @@
 - **Калькулятор генетики** — скрещивание генов Y/G/H/X/W с правилом большинства и приоритетом tie-break G > Y > H > X > W, подбор лучшего родителя под цель.
 - **Уведомления** — Telegram, Discord (webhook), звук (rodio), всплывашки в приложении; антиспам-дедупликация.
 - **Telegram-бот** — управление из телеги: `/status`, `/time`, `/players`, `/help`.
-- **ИИ-ассистент** — любой OpenAI-совместимый API (по умолчанию настраивается бесплатный провайдер).
 - **Кастомизация** — 5 тем (Rust Orange, Dark, Nord, Cyberpunk, Light) + масштаб шрифта.
 
-## Сборка
+## Сборка актуальной версии (Tauri 2)
+
+Релизное приложение собирается на Windows из каталога `app/src-tauri`, а не из корня репозитория.
+
+Требуются Rust stable, MSVC toolchain и Visual Studio Build Tools с компонентом C++, Tauri CLI 2, а также каталог WebView2 Fixed Runtime по пути `app/src-tauri/WebView2Runtime` (он указан в `tauri.conf.json` для NSIS-установщика).
+
+Установка Tauri CLI (один раз):
 
 ```powershell
-cargo build --release
+cargo install tauri-cli --version "^2.0.0" --locked
 ```
 
-Готовый бинарник: `target/release/rustcopilotpro.exe`. Требуются Rust (stable, MSVC) и VS Build Tools с компонентом C++.
+Сборка приложения и NSIS-установщика:
+
+```powershell
+cd app/src-tauri
+cargo tauri build --bundles nsis
+```
+
+Проверка компиляции Rust-бэкенда без создания установщика:
+
+```powershell
+cd app/src-tauri
+cargo check
+cargo test
+```
+
+Путь к фиксированному WebView2 Runtime должен существовать для создания настроенного установщика.
 
 ## Как подключить сервер (паринг Rust+)
 
@@ -39,29 +61,30 @@ cargo build --release
 - Конфиг: `%APPDATA%\RustCopilotPro\config.toml` — серверы, уведомления, ИИ, тема.
 - База трекера: там же, `tracker.json`.
 
-## Архитектура
+## Архитектура актуальной версии
 
 ```
-src/
-├── main.rs            — точка входа, модули
-├── app.rs             — GUI (egui): вкладки Map/Team/Chat/Devices/Events/Genetics/Assistant/Settings
-├── servers.rs         — ServerManager: по tokio-задаче на сервер (параллельные сессии)
-├── companion/         — клиент Rust+: relay WebSocket, protobuf, состояние сервера
-│   ├── client.rs      — подключение, запросы/ответы, broadcast-события
-│   ├── client_events.rs — события для алертов/таймеров/трекера
-│   └── mod.rs         — ServerState, конвертация координат
-├── alerts/            — уведомления: telegram, discord, sound, rules (дедуп)
-├── bot.rs             — Telegram-бот (транспорт)
-├── assistant.rs       — ИИ-ассистент (OpenAI-совместимый API)
-├── genetics.rs        — калькулятор генетики
-├── timers.rs          — таймеры игровых событий
-├── tracker.rs         — база игроков + события
-├── items.rs           — словари предметов и монументов
-├── config.rs          — TOML-конфиг
-└── theme.rs           — темы и шрифты
+app/
+├── ui/
+│   ├── index.html       — интерфейс
+│   └── app.js           — логика интерфейса и вызовы Tauri
+└── src-tauri/
+    ├── src/main.rs      — Tauri-команды и состояние приложения
+    ├── src/companion/   — Rust+ WebSocket-клиент, protobuf и состояние сервера
+    ├── src/alerts/      — уведомления
+    ├── src/bot.rs       — Telegram-бот
+    ├── src/config.rs    — конфигурация
+    ├── src/enemies.rs   — трекер врагов
+    ├── src/genetics.rs  — калькулятор генетики
+    ├── src/knowledge.rs — справочные данные
+    ├── src/power.rs     — калькулятор электрики
+    ├── src/recycler.rs  — калькулятор переработчика
+    ├── src/timers.rs    — таймеры
+    ├── src/tracker.rs   — база игроков
+    └── src/tweaks.rs    — игровые настройки
 ```
 
-Параллелизм: GUI-поток (eframe) + tokio-рунтайм в фоне; по задаче на каждое соединение, события летят в GUI через неблокирующие каналы, состояние серверов — `Arc<RwLock<ServerState>>`.
+Корневые `src/` и `Cargo.toml` оставлены как legacy eframe/egui-версия и не являются исходниками релизного Tauri-приложения 0.7.5.
 
 ## Команда разработки
 
