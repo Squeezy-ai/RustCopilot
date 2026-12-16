@@ -158,6 +158,22 @@ listen('server-event').then((unlisten) => {
   });
 });
 
+async function testTelegram() {
+  const cfg = collectConfig();
+  CFG = cfg;
+  await invoke('save_config', { cfg });
+  const log = $('bot-log');
+  log.textContent = 'Отправляю тестовое сообщение в Telegram...';
+  try {
+    log.textContent = await invoke('test_telegram', {
+      botToken: $('tg_token').value.trim(),
+      chatId: $('tg_chat').value.trim(),
+    });
+  } catch (e) {
+    log.textContent = String(e);
+  }
+}
+
 async function testDiscord() {
   const cfg = collectConfig();
   CFG = cfg;
