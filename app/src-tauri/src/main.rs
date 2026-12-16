@@ -579,6 +579,19 @@ async fn test_discord(webhook: String) -> Result<String, String> {
     Ok("✅ Сообщение отправлено в Discord!".into())
 }
 
+#[tauri::command]
+async fn test_telegram(bot_token: String, chat_id: String) -> Result<String, String> {
+    let token = bot_token.trim();
+    let chat = chat_id.trim();
+    if token.is_empty() || chat.is_empty() {
+        return Err("Укажите Bot Token и Chat ID".into());
+    }
+    alerts::telegram::send(token, chat, "✅ RustCopilot подключён! Тестовое сообщение успешно доставлено.")
+        .await
+        .map_err(|e| format!("Не удалось отправить сообщение в Telegram: {e:#}"))?;
+    Ok("✅ Тестовое сообщение отправлено в Telegram!".into())
+}
+
 /// Детект игрового сервера: по имени через BattleMetrics или из процессов/логов Rust.
 #[tauri::command]
 async fn detect_game_server(query: String) -> Result<serde_json::Value, String> {
@@ -1606,6 +1619,7 @@ fn main() {
             get_color_cfg,
             set_color_cfg,
             test_discord,
+            test_telegram,
             detect_game_server,
             set_vision_preset,
             profiles_list,
