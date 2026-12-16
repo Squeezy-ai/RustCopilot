@@ -21,7 +21,7 @@
 
 Релизное приложение собирается на Windows из каталога `app/src-tauri`, а не из корня репозитория.
 
-Требуются Rust stable, MSVC toolchain и Visual Studio Build Tools с компонентом C++, Tauri CLI 2, а также каталог WebView2 Fixed Runtime по пути `app/src-tauri/WebView2Runtime` (он указан в `tauri.conf.json` для NSIS-установщика).
+Требуются Rust stable, MSVC toolchain и Visual Studio Build Tools с компонентом C++, а также Tauri CLI 2. NSIS-установщик настроен на загрузку небольшого официального WebView2 Bootstrapper во время установки, только когда WebView2 Runtime ещё не установлен. Для этого в момент установки требуется интернет-соединение; отдельную папку `WebView2Runtime` в репозитории хранить не нужно.
 
 Установка Tauri CLI (один раз):
 
@@ -40,11 +40,11 @@ cargo tauri build --bundles nsis
 
 ```powershell
 cd app/src-tauri
-cargo check
-cargo test
+cargo check --locked
+cargo test --locked
 ```
 
-Путь к фиксированному WebView2 Runtime должен существовать для создания настроенного установщика.
+CI дополнительно проверяет синтаксис JavaScript, выполняет `cargo check` и `cargo test` на Windows и собирает NSIS-установщик. Для локальной проверки используй те же команды из `app/src-tauri`.
 
 ## Как подключить сервер (паринг Rust+)
 
@@ -58,8 +58,13 @@ cargo test
 
 ## Где что хранится
 
-- Конфиг: `%APPDATA%\RustCopilotPro\config.toml` — серверы, уведомления, ИИ, тема.
-- База трекера: там же, `tracker.json`.
+Приложение использует `directories::ProjectDirs::from("app", "rustcopilotpro", "RustCopilotPro")`. На Windows файлы находятся в разных каталогах:
+
+- Настройки: `%APPDATA%\rustcopilotpro\RustCopilotPro\config\config.toml` — серверы, уведомления и параметры интерфейса.
+- Настройки игровых твиков: `%APPDATA%\rustcopilotpro\RustCopilotPro\config\tweaks.json`.
+- Данные приложения: `%APPDATA%\rustcopilotpro\RustCopilotPro\data\` — `tracker.json`, `dossier.json` и каталог `profiles\` с профилями.
+
+`%APPDATA%` обычно указывает на `C:\Users\<пользователь>\AppData\Roaming`. Важно: `config` и `data` — отдельные подкаталоги, поэтому база трекера не лежит рядом с `config.toml`.
 
 ## Архитектура актуальной версии
 
@@ -86,6 +91,12 @@ app/
 
 Корневые `src/` и `Cargo.toml` оставлены как legacy eframe/egui-версия и не являются исходниками релизного Tauri-приложения 0.7.5.
 
-## Команда разработки
+## Проверки
 
-Проект восстанавливался конвейером из четырёх агентов: координатор (архитектура, GUI, сборка), core-logic (генетика/таймеры/трекер), alerts-ai (уведомления/бот/ассистент), reviewer (cargo check, тесты). Чаты агентов живут отдельными сессиями и могут дорабатывать свои модули по запросу.
+В GitHub Actions запускаются:
+
+- `node --check` для `app/ui/app.js` и `app/ui/crosshair.js`;
+- `cargo check --locked` и `cargo test --locked` для Tauri-бэкенда на Windows;
+- сборка NSIS-установщика командой `cargo tauri build --bundles nsis`.
+
+Локальные Rust-команды нужно выполнять из `app/src-tauri`. Корневой `Cargo.toml` относится к legacy eframe/egui-версии.
