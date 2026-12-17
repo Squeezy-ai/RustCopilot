@@ -1,7 +1,49 @@
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
+mod u64_string {
+    use serde::{Deserialize, Deserializer, Serializer};
+    use serde::de::{self, Visitor};
+    use std::fmt;
 
+    pub fn serialize<S>(value: &u64, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        serializer.serialize_str(&value.to_string())
+    }
+
+    pub fn deserialize<'de, D>(deserializer: D) -> Result<u64, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        struct U64Visitor;
+
+        impl<'de> Visitor<'de> for U64Visitor {
+            type Value = u64;
+
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("a u64 integer or decimal string")
+            }
+
+            fn visit_u64<E>(self, value: u64) -> Result<u64, E>
+            where
+                E: de::Error,
+            {
+                Ok(value)
+            }
+
+            fn visit_str<E>(self, value: &str) -> Result<u64, E>
+            where
+                E: de::Error,
+            {
+                value.parse().map_err(E::custom)
+            }
+        }
+
+        deserializer.deserialize_any(U64Visitor)
+    }
+}
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct ServerProfile {
     pub id: String,
@@ -11,6 +53,7 @@ pub struct ServerProfile {
     /// Rust+ pairing: player token (int32)
     pub player_token: i32,
     /// SteamID64 of the paired account
+    #[serde(with = "u64_string")]
     pub steam_id: u64,
     /// Optional direct connection (legacy mode): server IP with Rust+ port (usually 28082).
     /// When set, the client connects straight to the game server instead of the Facepunch relay.
