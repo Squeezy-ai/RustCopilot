@@ -42,10 +42,36 @@ jobs:
       - name: Build Windows NSIS installer
         working-directory: app/src-tauri
         run: cargo tauri build --bundles nsis
+      - name: Package portable ZIP
+        shell: pwsh
+        run: |
+          $portable = "app/src-tauri/target/release/portable"
+          New-Item -ItemType Directory -Force -Path $portable | Out-Null
+          $app = "app/src-tauri/target/release/rustcopilotpro-tauri.exe"
+          if (!(Test-Path $app)) { throw "Portable executable not found: $app" }
+          Copy-Item $app "$portable/RustCopilotPro.exe"
+          @"
+          RustCopilot PRO 0.7.6 — Portable
+
+          Run RustCopilotPro.exe to start the application.
+          Microsoft Edge WebView2 Runtime is required. On most Windows 10/11
+          systems it is already installed. If the app does not start, install
+          the Evergreen WebView2 Runtime from Microsoft.
+
+          This portable build does not install WebView2 or create shortcuts.
+          "@ | Set-Content "$portable/README.txt" -Encoding UTF8
+          Compress-Archive -Path "$portable/*" -DestinationPath "app/src-tauri/target/release/RustCopilotPro-Portable.zip" -Force
       - name: Upload Windows installer
         uses: actions/upload-artifact@v4
         with:
           name: RustCopilotPro-Windows-NSIS
           path: app/src-tauri/target/release/bundle/nsis/*.exe
+          if-no-files-found: error
+          retention-days: 30
+      - name: Upload portable ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: RustCopilotPro-Windows-Portable
+          path: app/src-tauri/target/release/RustCopilotPro-Portable.zip
           if-no-files-found: error
           retention-days: 30
