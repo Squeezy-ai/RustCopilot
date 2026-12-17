@@ -158,6 +158,23 @@ listen('server-event').then((unlisten) => {
   });
 });
 
+async function testTelegram() {
+  const log = $('bot-log');
+  log.textContent = 'Подготавливаю проверку Telegram...';
+  try {
+    const cfg = collectConfig();
+    CFG = cfg;
+    await invoke('save_config', { cfg });
+    log.textContent = 'Отправляю тестовое сообщение в Telegram...';
+    log.textContent = await invoke('test_telegram', {
+      botToken: $('tg_token').value.trim(),
+      chatId: $('tg_chat').value.trim(),
+    });
+  } catch (e) {
+    log.textContent = 'Ошибка проверки Telegram: ' + String(e);
+  }
+}
+
 async function testDiscord() {
   const cfg = collectConfig();
   CFG = cfg;
@@ -550,23 +567,27 @@ function appendLog(id, line) {
 }
 
 async function toggleBot() {
-  const cfg = collectConfig();
-  CFG = cfg;
-  await invoke('save_config', { cfg });
-  if (botRunning) {
-    await invoke('stop_bot');
-    botRunning = false;
-    $('bot_btn').textContent = 'Запустить бота';
-    appendLog('bot-log', 'бот остановлен');
-  } else {
-    try {
+  const log = $('bot-log');
+  try {
+    const cfg = collectConfig();
+    CFG = cfg;
+    log.textContent = 'Сохраняю настройки Telegram...';
+    await invoke('save_config', { cfg });
+    if (botRunning) {
+      log.textContent = 'Останавливаю Telegram-бота...';
+      await invoke('stop_bot');
+      botRunning = false;
+      $('bot_btn').textContent = 'Запустить бота';
+      appendLog('bot-log', 'бот остановлен');
+    } else {
+      log.textContent = 'Запускаю Telegram-бота...';
       await invoke('start_bot');
       botRunning = true;
       $('bot_btn').textContent = 'Остановить бота';
       appendLog('bot-log', 'бот запущен');
-    } catch (e) {
-      appendLog('bot-log', 'ошибка: ' + e);
     }
+  } catch (e) {
+    appendLog('bot-log', 'ошибка: ' + String(e));
   }
 }
 
