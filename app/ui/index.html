@@ -635,8 +635,7 @@
   <div id="audio" class="tab">
     <h2>Аудио бустер</h2>
     <div class="tweaks-warning card" style="border-left:3px solid #e0a030;">
-      ⚠ Закройте Rust, нажмите «Применить», затем запустите игру — настройки читаются при старте.
-      Запущенная игра перезапишет client.cfg при выходе.
+      Игровые параметры применяются к client.cfg. Для них закройте Rust перед нажатием «Применить»: игра может перезаписать файл при выходе.
     </div>
     <div class="tweaks-nodir card" style="display:none;">
       <h3>client.cfg не найден</h3>
@@ -704,26 +703,6 @@
         <div id="tw-vision-extra"></div>
       </div>
       <div class="card" style="margin-top:14px;">
-        <h3>🎨 Цветокоррекция — весь экран (глобально)</h3>
-        <div class="muted" style="font-size:11px; margin-bottom:8px;">
-          Меняет цвета через видеокарту сразу во всей системе: игра, рабочий стол, любые окна.
-          При выходе из программы цвета возвращаются в норму.
-        </div>
-        <label>Яркость: <b id="col_bright_v">0.00</b></label>
-        <input id="col_bright" type="range" min="-0.5" max="0.5" step="0.02" value="0" oninput="colorChanged()">
-        <label>Контраст: <b id="col_contr_v">1.00</b></label>
-        <input id="col_contr" type="range" min="0.5" max="1.5" step="0.02" value="1" oninput="colorChanged()">
-        <label>Насыщенность: <b id="col_sat_v">1.00</b></label>
-        <input id="col_sat" type="range" min="0" max="2" step="0.05" value="1" oninput="colorChanged()">
-        <label>Гамма: <b id="col_gamma_v">1.00</b></label>
-        <input id="col_gamma" type="range" min="0.5" max="3" step="0.05" value="1" oninput="colorChanged()">
-        <div style="display:flex; gap:10px; margin-top:8px; align-items:center;">
-          <button class="primary" id="col_btn" onclick="toggleColor()">🎨 Включить</button>
-          <button class="secondary" onclick="resetColor()">Сбросить</button>
-          <span id="col-status" class="muted"></span>
-        </div>
-      </div>
-      <div class="card" style="margin-top:14px;">
         <h3>👁 Прицел (оверлей поверх игры)</h3>
         <div class="grid-2" style="gap:10px;">
           <div>
@@ -775,6 +754,26 @@
           <span class="tweaks-status muted"></span>
         </div>
         <div class="tweaks-path muted" style="margin-top:6px; font-size:12px;"></div>
+      </div>
+    </div>
+    <div class="card" style="margin-top:14px;">
+      <h3>🎨 Глобальная цветокоррекция Windows</h3>
+      <div class="muted" style="font-size:11px; margin-bottom:8px;">
+        Меняет цвета через видеокарту сразу во всей системе: игра, рабочий стол, любые окна.
+        При выходе из программы цвета возвращаются в норму.
+      </div>
+      <label>Яркость: <b id="col_bright_v">0.00</b></label>
+      <input id="col_bright" type="range" min="-0.5" max="0.5" step="0.02" value="0" oninput="colorChanged()">
+      <label>Контраст: <b id="col_contr_v">1.00</b></label>
+      <input id="col_contr" type="range" min="0.5" max="1.5" step="0.02" value="1" oninput="colorChanged()">
+      <label>Насыщенность: <b id="col_sat_v">1.00</b></label>
+      <input id="col_sat" type="range" min="0" max="2" step="0.05" value="1" oninput="colorChanged()">
+      <label>Гамма: <b id="col_gamma_v">1.00</b></label>
+      <input id="col_gamma" type="range" min="0.5" max="3" step="0.05" value="1" oninput="colorChanged()">
+      <div style="display:flex; gap:10px; margin-top:8px; align-items:center;">
+        <button class="primary" id="col_btn" onclick="toggleColor()">🎨 Включить</button>
+        <button class="secondary" onclick="resetColor()">Сбросить</button>
+        <span id="col-status" class="muted"></span>
       </div>
     </div>
   </div>
