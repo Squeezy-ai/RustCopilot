@@ -66,6 +66,13 @@ export async function createInitialAccount(
       "SELECT id FROM bootstrap_state WHERE id = 'initial' LIMIT 1",
     ).first<{ id: string }>();
     if (claimed) return { status: "already_claimed" };
+
+    // Also fail closed if an account was created by another supported path
+    // before bootstrap was attempted (for example, a future identity flow).
+    const existingAccount = await db.prepare(
+      "SELECT id FROM accounts LIMIT 1",
+    ).first<{ id: string }>();
+    if (existingAccount) return { status: "already_claimed" };
     throw cause;
   }
 
