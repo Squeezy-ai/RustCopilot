@@ -124,6 +124,7 @@ async fn session(
     send_req!(get_map, AppEmpty {}, "getMap");
     send_req!(get_map_markers, AppEmpty {}, "getMapMarkers");
     send_req!(get_team_info, AppEmpty {}, "getTeamInfo");
+    send_req!(get_team_chat, AppEmpty {}, "getTeamChat");
     send_req!(get_time, AppEmpty {}, "getTime");
     send_req!(set_subscription, AppFlag { value: true }, "setSubscription");
 
@@ -275,6 +276,15 @@ fn apply_response(
         "getTeamInfo" => {
             if let Some(ti) = resp.team_info {
                 s.team = Some(ti);
+            }
+        }
+        "getTeamChat" => {
+            if let Some(chat) = resp.team_chat {
+                s.chat = chat.messages;
+                if s.chat.len() > 500 {
+                    let excess = s.chat.len() - 500;
+                    s.chat.drain(..excess);
+                }
             }
         }
         "getEntityInfo" => {
