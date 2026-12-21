@@ -51,7 +51,7 @@ impl AppState {
 }
 
 #[tauri::command]
-fn get_config(state: State<AppState>) -> Config {
+fn get_config(state: State<'_, AppState>) -> Config {
     state.config.lock().unwrap().clone()
 }
 
