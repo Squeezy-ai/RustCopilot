@@ -4,9 +4,9 @@ import {
   readSyncDocument,
   validateSyncDocument,
   writeSyncDocument,
+  type SyncDocument,
 } from "../src/sync";
 import type { AuthPrincipal, D1Database } from "../src/auth";
-import type { SyncDocument } from "../src/sync";
 
 const principal: AuthPrincipal = { accountId: "account-a", deviceId: "device-a" };
 const valid: SyncDocument = {
