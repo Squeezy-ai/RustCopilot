@@ -78,13 +78,13 @@ Do not store raw pairing codes. Store only a cryptographic hash. Pairing codes m
 
 ## Worker foundation implemented
 
-The isolated Worker project lives in `cloud/worker/` and is intentionally health-only at this stage.
+The isolated Worker project lives in `cloud/worker/`. The public HTTP surface remains health-only; authentication primitives are being added internally before any protected route is exposed.
 
 - `GET /api/v1/health` returns the service name, API version, and health status.
 - Browser CORS is disabled unless an exact origin is added to `ALLOWED_ORIGINS`.
 - Unknown API routes return a structured 404 with a request ID.
 - The initial D1 migration is in `cloud/worker/migrations/0001_initial.sql`.
-- No account, pairing, heartbeat, or sync route is exposed yet. The schema is groundwork only; authentication and ownership checks must exist before those routes are added.
+- No account, pairing, heartbeat, or sync route is exposed yet. The schema is groundwork only. The internal auth module creates 256-bit opaque bearer tokens, stores only SHA-256 hashes, enforces a maximum 30-day session lifetime, and checks session, device, and account status when authenticating. These primitives are not yet wired to HTTP routes; pairing/bootstrap and rate limiting must be implemented before public account flows.
 
 ### Local development
 
