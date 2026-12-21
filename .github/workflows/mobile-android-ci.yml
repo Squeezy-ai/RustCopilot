@@ -4,11 +4,12 @@ on:
   push:
     branches:
       - feature/mobilecopilot-android-backend
+      - audit/android-ecosystem-readiness
     paths:
       - "MobileCopilot/mobile-copilot/**"
       - ".github/workflows/mobile-android-ci.yml"
   pull_request:
-    branches: [master]
+    branches: [master, feature/mobilecopilot-android-backend]
     paths:
       - "MobileCopilot/mobile-copilot/**"
       - ".github/workflows/mobile-android-ci.yml"
