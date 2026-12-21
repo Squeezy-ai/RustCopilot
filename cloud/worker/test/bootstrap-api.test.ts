@@ -19,6 +19,7 @@ describe("first account bootstrap route", () => {
       prepare: () => ({
         bind: () => ({ first: async () => ({ attempts: 1 }) }),
       }),
+      batch: async () => [],
     };
     const response = await worker.fetch(
       new Request("https://cloud.example.test/api/v1/bootstrap", {
@@ -47,7 +48,10 @@ describe("first account bootstrap route", () => {
   });
 
   it("requires Cloudflare caller identity before reading the request body", async () => {
-    const db = { prepare: () => { throw new Error("database should not be queried"); } };
+    const db = {
+      prepare: () => { throw new Error("database should not be queried"); },
+      batch: async () => [],
+    };
     const response = await worker.fetch(
       new Request("https://cloud.example.test/api/v1/bootstrap", {
         method: "POST",
