@@ -29,12 +29,15 @@ The Windows agent remains the authority for live Rust+ connections and game/serv
 ## Current API surface
 
 - `GET /api/v1/health` — public service status and API version.
+- `POST /api/v1/bootstrap` — create the first account and its first device using a one-time operator-configured Worker secret (only while no account exists).
 - `POST /api/v1/devices/pairing-codes` — authenticated device creates a short-lived code for another device on its account.
 - `POST /api/v1/devices/enroll` — redeem a one-time code and create a device session.
 - `GET /api/v1/devices` — list active devices of the authenticated account.
 - `DELETE /api/v1/devices/{deviceId}` — revoke a device of the authenticated account and all its active sessions.
 - `GET /api/v1/sync` — read the authenticated account's safe settings document and revision.
 - `PUT /api/v1/sync` — create/update the complete allow-listed settings document with revision preconditions.
+
+Initial account bootstrap requires `BOOTSTRAP_SECRET` (at least 32 characters), a configured D1 binding, and `PAIRING_RATE_LIMIT_SECRET` (at least 32 characters). The bootstrap secret is compared server-side, is never stored or returned, and the initial account/device/session plus a singleton bootstrap claim are written in one atomic D1 batch. Only one first-account request can succeed. The setup endpoint is rate-limited to five attempts per 15-minute window using the Cloudflare caller IP. After bootstrap, remove/rotate the `BOOTSTRAP_SECRET` Worker secret; the durable D1 claim still prevents reuse.
 
 Enrollment requires a configured D1 binding and a `PAIRING_RATE_LIMIT_SECRET` of at least 32 characters. The secret is a Worker secret, never a frontend value or repository file. The endpoint hashes the Cloudflare-provided caller IP with HMAC-SHA-256 before storing a rate-limit key. The rate limiter allows five attempts per 15-minute window. Pairing codes expire after five minutes by default, are stored only as SHA-256 hashes, and can be consumed once.
 
@@ -99,6 +102,7 @@ The sync allow-list explicitly excludes Rust+/Steam credentials, server profiles
 - `pairing_codes`: hashed code, initiating device, expiry, consumed timestamp.
 - `sessions`: hashed opaque bearer token, account/device ownership, expiry, revoked timestamp.
 - `pairing_rate_limits`: HMAC-hashed caller key and bounded attempt window.
+- `bootstrap_state`: singleton marker proving that initial account creation has already happened.
 - `sync_documents`: account ID, schema version, revision, JSON payload, updated timestamp.
 
 ## Security and privacy rules
@@ -123,13 +127,13 @@ npm test
 npm run dev
 ```
 
-Before any deployment, create a separate D1 database and add its generated ID under a `[[d1_databases]]` binding in `wrangler.toml`. Configure `ALLOWED_ORIGINS` with exact browser origins and add `PAIRING_RATE_LIMIT_SECRET` using the Cloudflare secret mechanism. Do not use wildcard origins or put the secret in source control. Do not deploy until the separate Worker name, Cloudflare account, database, and target environment have been confirmed.
+Before any deployment, create a separate D1 database and add its generated ID under a `[[d1_databases]]` binding in `wrangler.toml`. Apply migrations in order. Configure `ALLOWED_ORIGINS` with exact browser origins and add `PAIRING_RATE_LIMIT_SECRET` and a randomly generated `BOOTSTRAP_SECRET` (at least 32 characters) using the Cloudflare secret mechanism. Use the bootstrap secret only once from a trusted local setup client, then remove/rotate it. Never place either secret in source control or frontend code. Do not use wildcard origins or put the secret in source control. Do not deploy until the separate Worker name, Cloudflare account, database, and target environment have been confirmed.
 
 ## Compatibility and roadmap
 
 - Cloud support will be opt-in; existing local and offline workflows remain unchanged.
 - Windows remains the primary Rust+ agent. Android and web are companion clients.
-- Next: account bootstrap/identity provider and heartbeat, then opt-in client integration after the API and security review. Device management and the first versioned settings-sync API are implemented in draft branches and require review before deployment.
+- Next: identity provider and heartbeat, then opt-in client integration after the API and security review. Device management and the first versioned settings-sync API are implemented in draft branches and require review before deployment.
 - Google OIDC and billing come only after device/account flows are stable.
 - Durable Objects and R2 are deferred until live sessions or exports require them.
 
