@@ -718,7 +718,7 @@ describe("settings sync routes", () => {
     expect(allowedHeaders).toContain("If-None-Match");
     expect(allowedHeaders).toContain("Authorization");
 
-    const disallowed = await worker.fetch(
+    const otherAllowedMethod = await worker.fetch(
       new Request(`${BASE}/api/v1/sync`, {
         method: "OPTIONS",
         headers: {
@@ -728,7 +728,7 @@ describe("settings sync routes", () => {
       }),
       env,
     );
-    expect(disallowed.status).toBe(204);
+    expect(otherAllowedMethod.status).toBe(204);
 
     const rejectedOrigin = await worker.fetch(
       new Request(`${BASE}/api/v1/sync`, {
