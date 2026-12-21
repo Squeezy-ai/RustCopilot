@@ -12,7 +12,7 @@ describe("pairing attempt rate limit", () => {
         return {
           bind: (...args: unknown[]) => {
             values = args;
-            return { first: async <T>() => ({ attempts: 3 }) as T },
+            return { first: async () => ({ attempts: 3 }) },
           };
         };
       },
@@ -27,7 +27,7 @@ describe("pairing attempt rate limit", () => {
   it("blocks attempts above the limit", async () => {
     const db = {
       prepare: () => ({
-        bind: () => ({ first: async <T>() => ({ attempts: 6 }) as T }),
+        bind: () => ({ first: async () => ({ attempts: 6 }) }),
       }),
     } as unknown as D1Database;
     expect(await allowPairingAttempt(db, "b".repeat(43), 1000)).toBe(false);
