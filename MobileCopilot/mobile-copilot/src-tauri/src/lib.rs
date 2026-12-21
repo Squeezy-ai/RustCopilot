@@ -57,7 +57,7 @@ fn get_config(state: State<'_, AppState>) -> Config {
 
 #[tauri::command]
 fn connect_rustplus(
-    state: State<AppState>,
+    state: State<'_, AppState>,
     ip: String,
     port: u16,
     steam_id: String,
@@ -117,7 +117,7 @@ fn connect_rustplus(
 }
 
 #[tauri::command]
-fn disconnect_server(state: State<AppState>) {
+fn disconnect_server(state: State<'_, AppState>) {
     state.server.lock().unwrap().take();
 }
 
@@ -134,7 +134,7 @@ struct ServerStatus {
 }
 
 #[tauri::command]
-fn get_server_status(state: State<AppState>) -> ServerStatus {
+fn get_server_status(state: State<'_, AppState>) -> ServerStatus {
     let guard = state.server.lock().unwrap();
     let Some(server) = guard.as_ref() else {
         return ServerStatus {
@@ -172,7 +172,7 @@ struct ChatResult {
 }
 
 #[tauri::command]
-fn get_chat(state: State<AppState>) -> ChatResult {
+fn get_chat(state: State<'_, AppState>) -> ChatResult {
     let messages = state.server.lock().unwrap().as_ref().map(|server| {
         server.state.read().unwrap().chat.iter().map(|m| ChatMessage {
             name: m.name.clone(),
@@ -185,7 +185,7 @@ fn get_chat(state: State<AppState>) -> ChatResult {
 }
 
 #[tauri::command]
-fn send_chat(state: State<AppState>, text: String) -> Result<(), String> {
+fn send_chat(state: State<'_, AppState>, text: String) -> Result<(), String> {
     let message = text.trim();
     if message.is_empty() {
         return Err("Сообщение пустое".into());
@@ -203,12 +203,12 @@ struct TrackedResult {
 }
 
 #[tauri::command]
-fn get_tracked(state: State<AppState>) -> TrackedResult {
+fn get_tracked(state: State<'_, AppState>) -> TrackedResult {
     TrackedResult { ok: true, players: state.tracked.lock().unwrap().clone() }
 }
 
 #[tauri::command]
-async fn track_player(state: State<AppState>, input: String) -> Result<String, String> {
+async fn track_player(state: State<'_, AppState>, input: String) -> Result<String, String> {
     let normalized = normalize_player_input(&input)?;
     let player = resolve_player(&normalized).await?;
     let message = format!("Игрок добавлен: {}", player.nickname);
@@ -222,7 +222,7 @@ async fn track_player(state: State<AppState>, input: String) -> Result<String, S
 }
 
 #[tauri::command]
-fn untrack_player(state: State<AppState>, id: String) {
+fn untrack_player(state: State<'_, AppState>, id: String) {
     state.tracked.lock().unwrap().retain(|p| p.steam_id != id);
 }
 
