@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import worker from "../src/index";
+import type { D1Database } from "../src/auth";
 
 describe("first account bootstrap route", () => {
   it("fails closed when the bootstrap secret or database is not configured", async () => {
@@ -30,7 +31,7 @@ describe("first account bootstrap route", () => {
     const db = {
       prepare: () => statement,
       batch: async () => [],
-    };
+    } as unknown as D1Database;
     const response = await worker.fetch(
       new Request("https://cloud.example.test/api/v1/bootstrap", {
         method: "POST",
@@ -63,7 +64,7 @@ describe("first account bootstrap route", () => {
         throw new Error("database should not be queried");
       },
       batch: async () => [],
-    };
+    } as unknown as D1Database;
     const response = await worker.fetch(
       new Request("https://cloud.example.test/api/v1/bootstrap", {
         method: "POST",
