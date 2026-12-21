@@ -15,10 +15,14 @@ describe("first account bootstrap route", () => {
   });
 
   it("rate-limits before checking the one-time setup credential", async () => {
+    const statement = {
+      bind: () => statement,
+      run: async () => ({}),
+      first: async () => ({ attempts: 1 }),
+      all: async () => ({ results: [] }),
+    };
     const db = {
-      prepare: () => ({
-        bind: () => ({ first: async () => ({ attempts: 1 }) }),
-      }),
+      prepare: () => statement,
       batch: async () => [],
     };
     const response = await worker.fetch(
@@ -49,7 +53,9 @@ describe("first account bootstrap route", () => {
 
   it("requires Cloudflare caller identity before reading the request body", async () => {
     const db = {
-      prepare: () => { throw new Error("database should not be queried"); },
+      prepare: () => {
+        throw new Error("database should not be queried");
+      },
       batch: async () => [],
     };
     const response = await worker.fetch(
