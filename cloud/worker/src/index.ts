@@ -2,6 +2,7 @@ import { authenticateRequest, createAccessSession, type D1Database } from "./aut
 import { issuePairingCode, consumePairingCode } from "./pairing";
 import { allowPairingAttempt } from "./pairing-rate-limit";
 import { isValidDeviceId, listDevices, revokeDevice } from "./devices";
+import { readSyncDocument, validateSyncDocument, writeSyncDocument } from "./sync";
 
 export interface Env {
   ALLOWED_ORIGINS?: string;
@@ -11,8 +12,8 @@ export interface Env {
 
 const SERVICE_NAME = "rustcopilot-cloud-api";
 const API_VERSION = "v1";
-const ALLOWED_METHODS = "GET, POST, DELETE, OPTIONS";
-const ALLOWED_HEADERS = "Content-Type, Authorization, X-Request-Id";
+const ALLOWED_METHODS = "GET, POST, PUT, DELETE, OPTIONS";
+const ALLOWED_HEADERS = "Content-Type, Authorization, X-Request-Id, If-Match, If-None-Match";
 const MAX_BODY_BYTES = 4096;
 
 function jsonResponse(body: Record<string, unknown>, status: number, requestId: string, extraHeaders: HeadersInit = {}): Response {
@@ -43,10 +44,10 @@ function error(code: string, message: string): Record<string, unknown> {
   return { ok: false, error: { code, message } };
 }
 
-async function readJson(request: Request): Promise<Record<string, unknown> | null> {
+async function readJson(request: Request, maxBytes = MAX_BODY_BYTES): Promise<Record<string, unknown> | null> {
   if (!request.headers.get("Content-Type")?.toLowerCase().startsWith("application/json")) return null;
   const declaredLength = Number(request.headers.get("Content-Length") ?? "0");
-  if (!Number.isFinite(declaredLength) || declaredLength > MAX_BODY_BYTES) return null;
+  if (!Number.isFinite(declaredLength) || declaredLength > maxBytes) return null;
   if (!request.body) return null;
 
   const reader = request.body.getReader();
@@ -57,7 +58,7 @@ async function readJson(request: Request): Promise<Record<string, unknown> | nul
       const { done, value } = await reader.read();
       if (done) break;
       totalBytes += value.byteLength;
-      if (totalBytes > MAX_BODY_BYTES) {
+      if (totalBytes > maxBytes) {
         await reader.cancel();
         return null;
       }
@@ -74,7 +75,7 @@ async function readJson(request: Request): Promise<Record<string, unknown> | nul
     offset += chunk.byteLength;
   }
   try {
-    const value: unknown = JSON.parse(new TextDecoder().decode(bytes));
+    const value: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
     if (!value || typeof value !== "object" || Array.isArray(value)) return null;
     return value as Record<string, unknown>;
   } catch {
@@ -103,7 +104,7 @@ export default {
     if (request.method === "OPTIONS") {
       if (!origin) return new Response(null, { status: 204, headers: { "Cache-Control": "no-store", "X-Request-Id": requestId } });
       const requestedMethod = request.headers.get("Access-Control-Request-Method");
-      if (requestedMethod && !["GET", "POST", "DELETE"].includes(requestedMethod)) {
+      if (requestedMethod && !["GET", "POST", "PUT", "DELETE"].includes(requestedMethod)) {
         return jsonResponse(error("METHOD_NOT_ALLOWED", "Requested method is not allowed."), 405, requestId);
       }
       cors.set("X-Request-Id", requestId);
@@ -219,6 +220,68 @@ export default {
         );
       } catch {
         return jsonResponse(error("DEVICES_UNAVAILABLE", "Device could not be revoked."), 503, requestId, cors);
+      }
+    }
+
+
+    if (url.pathname === "/api/v1/sync" && (request.method === "GET" || request.method === "PUT")) {
+      if (!env.DB) return jsonResponse(error("SERVICE_UNAVAILABLE", "Cloud database is not configured."), 503, requestId, cors);
+      let principal;
+      try {
+        principal = await authenticateRequest(request, env.DB);
+      } catch {
+        return jsonResponse(error("SERVICE_UNAVAILABLE", "Authentication is unavailable."), 503, requestId, cors);
+      }
+      if (!principal) return jsonResponse(error("UNAUTHORIZED", "A valid device session is required."), 401, requestId, cors);
+
+      if (request.method === "GET") {
+        try {
+          const result = await readSyncDocument(env.DB, principal);
+          if (result.status === "unsupported") {
+            return jsonResponse({ ok: false, error: { code: "SYNC_SCHEMA_UNSUPPORTED", message: "This settings document uses an unsupported schema version." }, schemaVersion: result.schemaVersion, revision: result.revision }, 409, requestId, cors);
+          }
+          return jsonResponse({ ok: true, document: result.document, revision: result.revision, updatedAt: result.updatedAt }, 200, requestId, cors);
+        } catch {
+          return jsonResponse(error("SYNC_UNAVAILABLE", "Settings could not be loaded."), 503, requestId, cors);
+        }
+      }
+
+      const ifMatch = request.headers.get("If-Match");
+      const ifNoneMatch = request.headers.get("If-None-Match");
+      if (ifMatch !== null && ifNoneMatch !== null) {
+        return jsonResponse(error("INVALID_PRECONDITION", "Use If-Match or If-None-Match, not both."), 400, requestId, cors);
+      }
+      if (ifMatch === null && ifNoneMatch === null) {
+        return jsonResponse(error("PRECONDITION_REQUIRED", "A revision precondition is required."), 428, requestId, cors);
+      }
+      let expectedRevision: number | null;
+      if (ifNoneMatch !== null) {
+        if (ifNoneMatch.trim() !== "*") return jsonResponse(error("INVALID_PRECONDITION", "If-None-Match must be * for the first write."), 400, requestId, cors);
+        expectedRevision = null;
+      } else {
+        const match = ifMatch!.trim().match(/^"([1-9][0-9]*)"$/);
+        if (!match || !Number.isSafeInteger(Number(match[1]))) {
+          return jsonResponse(error("INVALID_PRECONDITION", "If-Match must contain a quoted positive revision."), 400, requestId, cors);
+        }
+        expectedRevision = Number(match[1]);
+      }
+
+      const body = await readJson(request, 8 * 1024);
+      if (!body) return jsonResponse(error("INVALID_REQUEST", "A valid JSON document up to 8 KiB is required."), 400, requestId, cors);
+      const document = validateSyncDocument(body);
+      if (!document) return jsonResponse(error("INVALID_SYNC_DOCUMENT", "Settings document does not match the strict v1 allow-list."), 400, requestId, cors);
+
+      try {
+        const result = await writeSyncDocument(env.DB, principal, document, expectedRevision);
+        if (result.status === "unsupported") {
+          return jsonResponse({ ok: false, error: { code: "SYNC_SCHEMA_UNSUPPORTED", message: "This settings document uses an unsupported schema version." }, schemaVersion: result.schemaVersion, revision: result.revision }, 409, requestId, cors);
+        }
+        if (result.status === "conflict") {
+          return jsonResponse({ ok: false, error: { code: "SYNC_CONFLICT", message: "Settings changed on another device. Fetch the latest revision before retrying." }, revision: result.revision }, 409, requestId, cors);
+        }
+        return jsonResponse({ ok: true, revision: result.revision, updatedAt: result.updatedAt }, 200, requestId, cors);
+      } catch {
+        return jsonResponse(error("SYNC_UNAVAILABLE", "Settings could not be saved."), 503, requestId, cors);
       }
     }
 
