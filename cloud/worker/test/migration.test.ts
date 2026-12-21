@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 const initialMigration = readFileSync(new URL("../migrations/0001_initial.sql", import.meta.url), "utf8");
 const sessionMigration = readFileSync(new URL("../migrations/0002_sessions.sql", import.meta.url), "utf8");
+const rateLimitMigration = readFileSync(new URL("../migrations/0003_pairing_rate_limits.sql", import.meta.url), "utf8");
 
 describe("initial D1 migration contract", () => {
   it("creates the account, identity, device, pairing, and sync tables", () => {
@@ -29,6 +30,12 @@ describe("initial D1 migration contract", () => {
     expect(sessionMigration).toContain("CREATE TABLE IF NOT EXISTS sessions");
     expect(sessionMigration).toContain("CHECK (expires_at > created_at)");
     expect(sessionMigration).toContain("REFERENCES devices(id) ON DELETE CASCADE");
+  });
+
+  it("creates storage for atomic pairing attempt limits", () => {
+    expect(rateLimitMigration).toContain("CREATE TABLE IF NOT EXISTS pairing_rate_limits");
+    expect(rateLimitMigration).toContain("key_hash TEXT PRIMARY KEY NOT NULL");
+    expect(rateLimitMigration).toContain("attempts INTEGER NOT NULL CHECK (attempts > 0)");
   });
 
   it("records the device that initiated a pairing code without making it an authority", () => {
