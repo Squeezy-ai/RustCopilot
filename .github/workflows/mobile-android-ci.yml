@@ -46,6 +46,22 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
+      - name: Generate Tauri placeholder icon
+        working-directory: MobileCopilot/mobile-copilot/src-tauri
+        run: |
+          python3 - <<'PY'
+          import os, struct, zlib
+          os.makedirs("icons", exist_ok=True)
+          w = h = 64
+          raw = b"".join(b"\x00" + bytes([38, 99, 235, 255]) * w for _ in range(h))
+          def chunk(kind, data):
+              return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xffffffff)
+          png = b"\x89PNG\r\n\x1a\n"
+          png += chunk(b"IHDR", struct.pack(">2I5B", w, h, 8, 6, 0, 0, 0))
+          png += chunk(b"IDAT", zlib.compress(raw))
+          png += chunk(b"IEND", b"")
+          open("icons/icon.png", "wb").write(png)
+          PY
       - name: Check Rust backend for Android ARM64
         working-directory: MobileCopilot/mobile-copilot/src-tauri
         env:
@@ -78,6 +94,22 @@ jobs:
       - name: Install frontend dependencies
         working-directory: MobileCopilot/mobile-copilot
         run: npm install
+      - name: Generate Tauri placeholder icon
+        working-directory: MobileCopilot/mobile-copilot/src-tauri
+        run: |
+          python3 - <<'PY'
+          import os, struct, zlib
+          os.makedirs("icons", exist_ok=True)
+          w = h = 64
+          raw = b"".join(b"\x00" + bytes([38, 99, 235, 255]) * w for _ in range(h))
+          def chunk(kind, data):
+              return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xffffffff)
+          png = b"\x89PNG\r\n\x1a\n"
+          png += chunk(b"IHDR", struct.pack(">2I5B", w, h, 8, 6, 0, 0, 0))
+          png += chunk(b"IDAT", zlib.compress(raw))
+          png += chunk(b"IEND", b"")
+          open("icons/icon.png", "wb").write(png)
+          PY
       - name: Initialize Android project
         working-directory: MobileCopilot/mobile-copilot
         run: npx tauri android init
