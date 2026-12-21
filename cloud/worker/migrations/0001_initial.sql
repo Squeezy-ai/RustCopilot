@@ -35,6 +35,7 @@ CREATE INDEX IF NOT EXISTS idx_devices_account
 CREATE TABLE IF NOT EXISTS pairing_codes (
   id TEXT PRIMARY KEY NOT NULL,
   account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  created_by_device_id TEXT REFERENCES devices(id) ON DELETE SET NULL,
   code_hash TEXT NOT NULL UNIQUE,
   created_at INTEGER NOT NULL,
   expires_at INTEGER NOT NULL,
