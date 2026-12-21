@@ -19,5 +19,5 @@
     }],
     "security": { "csp": null }
   },
-  "bundle": { "active": true, "targets": ["apk", "aab"] }
+  "bundle": { "active": true }
 }
