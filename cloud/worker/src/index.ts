@@ -56,7 +56,13 @@ export default {
 
     if (request.method === "OPTIONS") {
       if (!origin) {
-        return jsonResponse({ ok: true }, 204, requestId);
+        return new Response(null, {
+          status: 204,
+          headers: {
+            "Cache-Control": "no-store",
+            "X-Request-Id": requestId,
+          },
+        });
       }
       const requestedMethod = request.headers.get("Access-Control-Request-Method");
       if (requestedMethod && requestedMethod !== "GET") {
