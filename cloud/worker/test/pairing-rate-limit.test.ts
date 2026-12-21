@@ -21,7 +21,7 @@ describe("pairing attempt rate limit", () => {
     expect(await allowPairingAttempt(db, "a".repeat(43), 1000)).toBe(true);
     expect(query).toContain("ON CONFLICT(key_hash) DO UPDATE");
     expect(query).toContain("RETURNING attempts");
-    expect(values).toEqual(["a".repeat(43), 1000, 1000, -800, -800]);
+    expect(values).toEqual(["a".repeat(43), 1000, 1000, 100, 100]);
   });
 
   it("blocks attempts above the limit", async () => {
