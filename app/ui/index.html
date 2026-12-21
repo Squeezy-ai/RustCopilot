@@ -635,8 +635,8 @@
   <div id="audio" class="tab">
     <h2>Аудио бустер</h2>
     <div class="tweaks-warning card" style="border-left:3px solid #e0a030;">
-      ⚠ Закройте Rust, нажмите «Применить», затем запустите игру — настройки читаются при старте.
-      Запущенная игра перезапишет client.cfg при выходе.
+      Игровые параметры в блоке «Видимость ночью» изменяют client.cfg. Для их применения закройте Rust и нажмите «Применить»: игра может перезаписать файл при выходе.
+      Глобальные режимы V-Vision выше действуют сразу на весь экран Windows и не требуют Rust.
     </div>
     <div class="tweaks-nodir card" style="display:none;">
       <h3>client.cfg не найден</h3>
@@ -670,7 +670,6 @@
       ⚠ Закройте Rust, нажмите «Применить», затем запустите игру — настройки читаются при старте.
       Запущенная игра перезапишет client.cfg при выходе.
     </div>
-    <div class="tweaks-body" style="display:none;">
       <div class="card" style="margin-bottom:14px;">
         <h3>🖼️ Режимы V-Vision — как в PRO</h3>
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:10px;">
@@ -696,32 +695,13 @@
           <button class="secondary" onclick="presetReset()">↩ Сбросить твики client.cfg (бэкап)</button>
         </div>
       </div>
+    <div class="tweaks-body" style="display:none;">
       <div class="card">
         <h3>👁 Видимость ночью</h3>
         <p class="muted">Отключаем затемняющие эффекты: виньетку, bloom, motion blur, пелену при ранении.</p>
         <div id="tw-vision-effects"></div>
         <h4 style="margin:12px 0 6px;">Резкость</h4>
         <div id="tw-vision-extra"></div>
-      </div>
-      <div class="card" style="margin-top:14px;">
-        <h3>🎨 Цветокоррекция — весь экран (глобально)</h3>
-        <div class="muted" style="font-size:11px; margin-bottom:8px;">
-          Меняет цвета через видеокарту сразу во всей системе: игра, рабочий стол, любые окна.
-          При выходе из программы цвета возвращаются в норму.
-        </div>
-        <label>Яркость: <b id="col_bright_v">0.00</b></label>
-        <input id="col_bright" type="range" min="-0.5" max="0.5" step="0.02" value="0" oninput="colorChanged()">
-        <label>Контраст: <b id="col_contr_v">1.00</b></label>
-        <input id="col_contr" type="range" min="0.5" max="1.5" step="0.02" value="1" oninput="colorChanged()">
-        <label>Насыщенность: <b id="col_sat_v">1.00</b></label>
-        <input id="col_sat" type="range" min="0" max="2" step="0.05" value="1" oninput="colorChanged()">
-        <label>Гамма: <b id="col_gamma_v">1.00</b></label>
-        <input id="col_gamma" type="range" min="0.5" max="3" step="0.05" value="1" oninput="colorChanged()">
-        <div style="display:flex; gap:10px; margin-top:8px; align-items:center;">
-          <button class="primary" id="col_btn" onclick="toggleColor()">🎨 Включить</button>
-          <button class="secondary" onclick="resetColor()">Сбросить</button>
-          <span id="col-status" class="muted"></span>
-        </div>
       </div>
       <div class="card" style="margin-top:14px;">
         <h3>👁 Прицел (оверлей поверх игры)</h3>
@@ -777,6 +757,25 @@
         <div class="tweaks-path muted" style="margin-top:6px; font-size:12px;"></div>
       </div>
     </div>
+      <div class="card" style="margin-top:14px;">
+        <h3>🎨 Глобальная цветокоррекция Windows</h3>
+        <div class="muted" style="font-size:11px; margin-bottom:8px;">
+          Изменяет изображение всего экрана Windows — Rust, рабочий стол, браузер и другие окна. Нажмите «Сбросить», чтобы вернуть нейтральные значения.
+        </div>
+        <label>Яркость: <b id="col_bright_v">0.00</b></label>
+        <input id="col_bright" type="range" min="-0.5" max="0.5" step="0.02" value="0" oninput="colorChanged()">
+        <label>Контраст: <b id="col_contr_v">1.00</b></label>
+        <input id="col_contr" type="range" min="0.5" max="1.5" step="0.02" value="1" oninput="colorChanged()">
+        <label>Насыщенность: <b id="col_sat_v">1.00</b></label>
+        <input id="col_sat" type="range" min="0" max="2" step="0.05" value="1" oninput="colorChanged()">
+        <label>Гамма: <b id="col_gamma_v">1.00</b></label>
+        <input id="col_gamma" type="range" min="0.5" max="3" step="0.05" value="1" oninput="colorChanged()">
+        <div style="display:flex; gap:10px; margin-top:8px; align-items:center;">
+          <button class="primary" id="col_btn" onclick="toggleColor()">🎨 Включить</button>
+          <button class="secondary" onclick="resetColor()">Сбросить</button>
+          <span id="col-status" class="muted"></span>
+        </div>
+      </div>
   </div>
 
   <div id="profiles" class="tab">
