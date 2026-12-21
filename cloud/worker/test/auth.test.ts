@@ -9,20 +9,20 @@ function fakeDatabase(row: { account_id: string; device_id: string } | null = nu
         first: async <T>() => row as T | null,
       }),
     }),
-  };
+  } as unknown as D1Database;
 }
 
 describe("opaque access sessions", () => {
   it("creates a high-entropy bearer token and stores only its hash", async () => {
     let inserted: unknown[] = [];
-    const db: D1Database = {
+    const db = {
       prepare: () => ({
         bind: (...values: unknown[]) => {
           inserted = values;
           return { run: async () => ({ success: true }), first: async () => null };
         },
       }),
-    };
+    } as unknown as D1Database;
 
     const session = await createAccessSession(db, "account-1", "device-1", 1000, 3600);
     expect(session.token).toMatch(/^[A-Za-z0-9_-]{43}$/);
