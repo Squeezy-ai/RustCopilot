@@ -1397,9 +1397,10 @@ async function toggleColor() {
 
 async function resetColor() {
   colEnabled = false;
-  $('col_bright').value = 0; $('col_contr').value = 1; $('col_gamma').value = 1;
+  $('col_bright').value = 0; $('col_contr').value = 1; $('col_sat').value = 1; $('col_gamma').value = 1;
   $('col_bright_v').textContent = '0.00';
   $('col_contr_v').textContent = '1.00';
+  $('col_sat_v').textContent = '1.00';
   $('col_gamma_v').textContent = '1.00';
   $('col_btn').textContent = '🎨 Включить';
   await pushColor();
