@@ -122,7 +122,13 @@ async function preloadServerForm() {
 }
 
 async function refreshChat() {
-  const chat = await invoke("get_chat");
+  let chat;
+  try {
+    chat = await invoke("get_chat");
+  } catch (error) {
+    console.error("Не удалось обновить чат:", error);
+    return;
+  }
   if (!chat?.ok) return;
   const container = byId("chat-messages");
   const fragment = document.createDocumentFragment();
@@ -141,7 +147,13 @@ async function refreshChat() {
 }
 
 async function refreshTracker() {
-  const tracker = await invoke("get_tracked");
+  let tracker;
+  try {
+    tracker = await invoke("get_tracked");
+  } catch (error) {
+    console.error("Не удалось обновить трекер:", error);
+    return;
+  }
   if (!tracker?.ok) return;
   const container = byId("tracker-list");
   const players = Array.isArray(tracker.players) ? tracker.players : [];
@@ -177,7 +189,13 @@ async function refreshTracker() {
 }
 
 async function refreshServer() {
-  const status = await invoke("get_server_status");
+  let status;
+  try {
+    status = await invoke("get_server_status");
+  } catch (error) {
+    console.error("Не удалось обновить статус сервера:", error);
+    return;
+  }
   const container = byId("server-status");
   const online = Boolean(status?.connected);
   byId("header-status").textContent = online ? "CONNECTED" : "OFFLINE";

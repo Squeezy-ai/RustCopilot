@@ -17,7 +17,7 @@ struct ServerHandle {
     tx: mpsc::UnboundedSender<Command>,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, serde::Deserialize)]
 struct TrackedPlayer {
     steam_id: String,
     nickname: String,
@@ -33,6 +33,27 @@ struct AppState {
     tracked: Mutex<Vec<TrackedPlayer>>,
 }
 
+fn tracked_path() -> std::path::PathBuf {
+    Config::data_dir().join("tracked.json")
+}
+
+fn load_tracked() -> Vec<TrackedPlayer> {
+    std::fs::read_to_string(tracked_path())
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+fn save_tracked(players: &[TrackedPlayer]) {
+    let path = tracked_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(s) = serde_json::to_string_pretty(players) {
+        let _ = std::fs::write(path, s);
+    }
+}
+
 impl AppState {
     fn new() -> Self {
         let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -45,7 +66,7 @@ impl AppState {
             runtime,
             config: Mutex::new(config),
             server: Mutex::new(None),
-            tracked: Mutex::new(Vec::new()),
+            tracked: Mutex::new(load_tracked()),
         }
     }
 }
@@ -218,12 +239,15 @@ async fn track_player(state: State<'_, AppState>, input: String) -> Result<Strin
     } else {
         list.push(player);
     }
+    save_tracked(&list);
     Ok(message)
 }
 
 #[tauri::command]
 fn untrack_player(state: State<'_, AppState>, id: String) {
-    state.tracked.lock().unwrap().retain(|p| p.steam_id != id);
+    let mut list = state.tracked.lock().unwrap();
+    list.retain(|p| p.steam_id != id);
+    save_tracked(&list);
 }
 
 fn normalize_player_input(input: &str) -> Result<String, String> {
