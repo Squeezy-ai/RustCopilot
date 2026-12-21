@@ -47,7 +47,7 @@ describe("RustCopilot Cloud API foundation", () => {
 
   it("does not expose unimplemented API routes", async () => {
     const response = await worker.fetch(
-      new Request("https://cloud.example.test/api/v1/devices"),
+      new Request("https://cloud.example.test/api/v1/sync"),
       env,
     );
 
@@ -64,7 +64,7 @@ describe("RustCopilot Cloud API foundation", () => {
         method: "OPTIONS",
         headers: {
           Origin: "https://app.example.test",
-          "Access-Control-Request-Method": "DELETE",
+          "Access-Control-Request-Method": "PUT",
         },
       }),
       env,

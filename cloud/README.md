@@ -31,12 +31,48 @@ The Windows agent remains the authority for live Rust+ connections and game/serv
 - `GET /api/v1/health` — public service status and API version.
 - `POST /api/v1/devices/pairing-codes` — authenticated device creates a short-lived code for another device on its account.
 - `POST /api/v1/devices/enroll` — redeem a one-time code and create a device session.
+- `GET /api/v1/devices` — list active devices of the authenticated account.
+- `DELETE /api/v1/devices/{deviceId}` — revoke a device of the authenticated account and all its active sessions.
 
 Enrollment requires a configured D1 binding and a `PAIRING_RATE_LIMIT_SECRET` of at least 32 characters. The secret is a Worker secret, never a frontend value or repository file. The endpoint hashes the Cloudflare-provided caller IP with HMAC-SHA-256 before storing a rate-limit key. The rate limiter allows five attempts per 15-minute window. Pairing codes expire after five minutes by default, are stored only as SHA-256 hashes, and can be consumed once.
 
 The pairing-code endpoint requires a valid existing device bearer session. Enrollment returns a new opaque access token once; only its hash is stored in D1. Keep that token on the enrolled device and never log it. Browser CORS remains exact-origin allow-list only.
 
-These are initial enrollment routes, not a complete account system. Account creation/identity login, device listing/revocation, heartbeat, sync, and Google login are not implemented yet. Do not expose the service publicly until a separate D1 database, Worker secrets, allowed origins, and deployment target have been reviewed.
+### Device management
+
+Both device management routes require `Authorization: Bearer <access token>` for an active account, device, and unexpired session. Missing or invalid tokens return `401 UNAUTHORIZED`.
+
+`GET /api/v1/devices` returns only active (non-revoked) devices owned by the authenticated account:
+
+```json
+{
+  "ok": true,
+  "devices": [
+    {
+      "id": "11111111-1111-4111-8111-111111111111",
+      "platform": "windows",
+      "displayName": "Gaming PC",
+      "appVersion": "2.0.0",
+      "createdAt": 1766323200,
+      "lastSeenAt": 1766326800,
+      "revokedAt": null
+    }
+  ]
+}
+```
+
+Responses never include access tokens, token hashes, pairing codes, or other secrets.
+
+`DELETE /api/v1/devices/{deviceId}` validates the device ID as a UUID, revokes the device owned by the authenticated account, and revokes all of its active sessions in D1. A device owned by another account is reported as `404 DEVICE_NOT_FOUND`; device IDs are never an authorization credential.
+
+- First revocation returns `200` with `alreadyRevoked: false`.
+- A repeated revocation is idempotent: it returns `200` with `alreadyRevoked: true` and the original `revokedAt`.
+- Malformed device IDs return `400 INVALID_REQUEST`.
+- Unknown device IDs return `404 DEVICE_NOT_FOUND`.
+- A device may revoke itself. The response sets `currentSessionRevoked: true`, and every session of that device, including the calling session, becomes invalid immediately. The client must delete its stored token after this response.
+- Database failures return `503` with a structured error code.
+
+These routes are not a complete account system. Account creation/identity login, heartbeat, sync, and Google login are not implemented yet. Do not expose the service publicly until a separate D1 database, Worker secrets, allowed origins, and deployment target have been reviewed.
 
 ## Data model
 
@@ -76,7 +112,7 @@ Before any deployment, create a separate D1 database and add its generated ID un
 
 - Cloud support will be opt-in; existing local and offline workflows remain unchanged.
 - Windows remains the primary Rust+ agent. Android and web are companion clients.
-- Next: account bootstrap/identity provider, device listing and revocation, heartbeat, then a versioned allow-listed settings-sync envelope.
+- Next: account bootstrap/identity provider, heartbeat, then a versioned allow-listed settings-sync envelope. Device listing and revocation are implemented in the Worker and require review before deployment.
 - Google OIDC and billing come only after device/account flows are stable.
 - Durable Objects and R2 are deferred until live sessions or exports require them.
 

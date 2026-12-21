@@ -1,6 +1,7 @@
 import { authenticateRequest, createAccessSession, type D1Database } from "./auth";
 import { issuePairingCode, consumePairingCode } from "./pairing";
 import { allowPairingAttempt } from "./pairing-rate-limit";
+import { isValidDeviceId, listDevices, revokeDevice } from "./devices";
 
 export interface Env {
   ALLOWED_ORIGINS?: string;
@@ -10,7 +11,7 @@ export interface Env {
 
 const SERVICE_NAME = "rustcopilot-cloud-api";
 const API_VERSION = "v1";
-const ALLOWED_METHODS = "GET, POST, OPTIONS";
+const ALLOWED_METHODS = "GET, POST, DELETE, OPTIONS";
 const ALLOWED_HEADERS = "Content-Type, Authorization, X-Request-Id";
 const MAX_BODY_BYTES = 4096;
 
@@ -102,7 +103,7 @@ export default {
     if (request.method === "OPTIONS") {
       if (!origin) return new Response(null, { status: 204, headers: { "Cache-Control": "no-store", "X-Request-Id": requestId } });
       const requestedMethod = request.headers.get("Access-Control-Request-Method");
-      if (requestedMethod && !["GET", "POST"].includes(requestedMethod)) {
+      if (requestedMethod && !["GET", "POST", "DELETE"].includes(requestedMethod)) {
         return jsonResponse(error("METHOD_NOT_ALLOWED", "Requested method is not allowed."), 405, requestId);
       }
       cors.set("X-Request-Id", requestId);
@@ -166,6 +167,58 @@ export default {
         return jsonResponse({ ok: true, device: { id: deviceId, platform, displayName }, accessToken: session.token, expiresAt: session.expiresAt }, 201, requestId, cors);
       } catch {
         return jsonResponse(error("ENROLLMENT_FAILED", "Device enrollment could not be completed. Request a new pairing code and try again."), 503, requestId, cors);
+      }
+    }
+
+    if (url.pathname === "/api/v1/devices" && request.method === "GET") {
+      if (!env.DB) return jsonResponse(error("SERVICE_UNAVAILABLE", "Cloud database is not configured."), 503, requestId, cors);
+      let principal;
+      try {
+        principal = await authenticateRequest(request, env.DB);
+      } catch {
+        return jsonResponse(error("SERVICE_UNAVAILABLE", "Authentication is unavailable."), 503, requestId, cors);
+      }
+      if (!principal) return jsonResponse(error("UNAUTHORIZED", "A valid device session is required."), 401, requestId, cors);
+      try {
+        const devices = await listDevices(env.DB, principal);
+        return jsonResponse({ ok: true, devices }, 200, requestId, cors);
+      } catch {
+        return jsonResponse(error("DEVICES_UNAVAILABLE", "Devices could not be loaded."), 503, requestId, cors);
+      }
+    }
+
+    const devicePathPrefix = "/api/v1/devices/";
+    if (url.pathname.startsWith(devicePathPrefix) && request.method === "DELETE") {
+      if (!env.DB) return jsonResponse(error("SERVICE_UNAVAILABLE", "Cloud database is not configured."), 503, requestId, cors);
+      const deviceId = url.pathname.slice(devicePathPrefix.length);
+      let principal;
+      try {
+        principal = await authenticateRequest(request, env.DB);
+      } catch {
+        return jsonResponse(error("SERVICE_UNAVAILABLE", "Authentication is unavailable."), 503, requestId, cors);
+      }
+      if (!principal) return jsonResponse(error("UNAUTHORIZED", "A valid device session is required."), 401, requestId, cors);
+      if (!deviceId || deviceId.includes("/") || !isValidDeviceId(deviceId)) {
+        return jsonResponse(error("INVALID_REQUEST", "Device ID is invalid."), 400, requestId, cors);
+      }
+      try {
+        const result = await revokeDevice(env.DB, principal.accountId, deviceId);
+        if (result.status === "not_found") {
+          return jsonResponse(error("DEVICE_NOT_FOUND", "Device not found."), 404, requestId, cors);
+        }
+        return jsonResponse(
+          {
+            ok: true,
+            device: result.device,
+            alreadyRevoked: result.status === "already_revoked",
+            currentSessionRevoked: principal.deviceId === deviceId,
+          },
+          200,
+          requestId,
+          cors,
+        );
+      } catch {
+        return jsonResponse(error("DEVICES_UNAVAILABLE", "Device could not be revoked."), 503, requestId, cors);
       }
     }
 
