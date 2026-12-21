@@ -344,7 +344,7 @@ describe("device management routes", () => {
     expect(state.devices.find((device) => device.id === DEVICE_A2)?.revoked_at).toBeNull();
   });
 
-  it("allows DELETE in browser preflight and rejects other methods", async () => {
+  it("allows supported DELETE and PUT preflight methods and rejects unsupported methods", async () => {
     const env = { ALLOWED_ORIGINS: "https://app.example.test" };
     const allowed = await worker.fetch(
       new Request(`${BASE}/api/v1/devices/${DEVICE_A2}`, {
@@ -364,7 +364,7 @@ describe("device management routes", () => {
         method: "OPTIONS",
         headers: {
           Origin: "https://app.example.test",
-          "Access-Control-Request-Method": "PUT",
+          "Access-Control-Request-Method": "PATCH",
         },
       }),
       env,
