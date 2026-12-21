@@ -68,7 +68,7 @@ async function connectServer() {
   const demo = byId("srv-demo").checked;
   const port = rawPort ? Number(rawPort) : 0;
 
-  if (!demo && (!serverId || !/^\\d{17}$/.test(steam) || !/^-?\\d+$/.test(token))) {
+  if (!demo && (!serverId || steam.length !== 17 || !/^[0-9]+$/.test(steam) || !/^-?[0-9]+$/.test(token))) {
     alert("Для Rust+ нужны Server ID, SteamID64 из 17 цифр и числовой Player Token.");
     return;
   }
