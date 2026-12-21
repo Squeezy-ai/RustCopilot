@@ -64,6 +64,27 @@ describe("first account bootstrap", () => {
     expect(batchCalls).toBe(1);
   });
 
+  it("refuses bootstrap when an account already exists without a bootstrap marker", async () => {
+    const db = {
+      prepare: (sql: string) => ({
+        bind: () => ({ sql }),
+        first: async () => sql.includes("SELECT id FROM accounts")
+          ? { id: "existing-account" }
+          : null,
+      }),
+      batch: async () => {
+        throw new Error("initial account already exists");
+      },
+    } as unknown as D1Database;
+
+    const result = await createInitialAccount(db, {
+      displayName: "Another PC",
+      platform: "windows",
+      nowSeconds: 1000,
+    });
+    expect(result).toEqual({ status: "already_claimed" });
+  });
+
   it("rejects invalid device names before touching the database", async () => {
     const db = {} as D1Database;
     await expect(createInitialAccount(db, {
