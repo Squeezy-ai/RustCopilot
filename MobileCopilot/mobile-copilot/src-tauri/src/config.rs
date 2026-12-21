@@ -1,0 +1,176 @@
+use anyhow::Context;
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+mod u64_string {
+    use serde::{Deserialize, Deserializer, Serializer};
+    use serde::de::{self, Visitor};
+    use std::fmt;
+
+    pub fn serialize<S>(value: &u64, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        serializer.serialize_str(&value.to_string())
+    }
+
+    pub fn deserialize<'de, D>(deserializer: D) -> Result<u64, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        struct U64Visitor;
+
+        impl<'de> Visitor<'de> for U64Visitor {
+            type Value = u64;
+
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("a u64 integer or decimal string")
+            }
+
+            fn visit_u64<E>(self, value: u64) -> Result<u64, E>
+            where
+                E: de::Error,
+            {
+                Ok(value)
+            }
+
+            fn visit_str<E>(self, value: &str) -> Result<u64, E>
+            where
+                E: de::Error,
+            {
+                value.parse().map_err(E::custom)
+            }
+        }
+
+        deserializer.deserialize_any(U64Visitor)
+    }
+}
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ServerProfile {
+    pub id: String,
+    pub name: String,
+    /// Rust+ pairing: server id from Facepunch companion
+    pub server_id: String,
+    /// Rust+ pairing: player token (int32)
+    pub player_token: i32,
+    /// SteamID64 of the paired account
+    #[serde(with = "u64_string")]
+    pub steam_id: u64,
+    /// Optional direct connection (legacy mode): server IP with Rust+ port (usually 28082).
+    /// When set, the client connects straight to the game server instead of the Facepunch relay.
+    #[serde(default)]
+    pub ip: Option<String>,
+    #[serde(default)]
+    pub port: Option<u16>,
+    /// Demo profile: no network at all, synthetic data for trying the app.
+    #[serde(default)]
+    pub demo: bool,
+    #[serde(default = "default_enabled")]
+    pub enabled: bool,
+}
+
+fn default_enabled() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct TelegramCfg {
+    pub bot_token: String,
+    pub chat_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct NotificationsCfg {
+    #[serde(default)]
+    pub telegram: TelegramCfg,
+    /// Full Discord webhook URL
+    pub discord_webhook: String,
+    pub sound_enabled: bool,
+    pub popup_enabled: bool,
+    /// Alert on explosion (raid) markers
+    pub on_raid: bool,
+    /// Alert on alarm/smart-device triggers
+    pub on_alarm: bool,
+    /// Alert when a tracked player changes status
+    pub on_tracker: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UiCfg {
+    pub theme: String,
+    pub font_scale: f32,
+}
+
+impl Default for UiCfg {
+    fn default() -> Self {
+        Self {
+            theme: "PRO Dark".into(),
+            font_scale: 1.0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct Config {
+    #[serde(default)]
+    pub servers: Vec<ServerProfile>,
+    #[serde(default)]
+    pub notifications: NotificationsCfg,
+    #[serde(default)]
+    pub ui: UiCfg,
+    /// Rust+ спаривание через FCM (из /credentials add в Rust Companion).
+    #[serde(default)]
+    pub fcm: Option<FcmCredentials>,
+}
+
+/// Учетные данные FCM-спаривания: по ним Rust+ присылает server_id и
+/// player_token при добавлении сервера в мобильном Rust Companion.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct FcmCredentials {
+    pub gcm_android_id: String,
+    pub gcm_security_token: String,
+    pub steam_id: String,
+    pub auth_token: String,
+}
+
+impl Config {
+    pub fn dir() -> PathBuf {
+        let base = directories::ProjectDirs::from("app", "rustcopilotpro", "RustCopilotPro")
+            .map(|d| d.config_dir().to_path_buf())
+            .unwrap_or_else(|| PathBuf::from("."));
+        base
+    }
+
+    pub fn path() -> PathBuf {
+        Self::dir().join("config.toml")
+    }
+
+    pub fn data_dir() -> PathBuf {
+        directories::ProjectDirs::from("app", "rustcopilotpro", "RustCopilotPro")
+            .map(|d| d.data_dir().to_path_buf())
+            .unwrap_or_else(|| PathBuf::from("."))
+    }
+
+    pub fn load() -> anyhow::Result<Self> {
+        let path = Self::path();
+        if !path.exists() {
+            let cfg = Config::default();
+            cfg.save()?;
+            return Ok(cfg);
+        }
+        let raw = std::fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
+        let mut cfg: Config = toml::from_str(&raw).with_context(|| format!("parse {}", path.display()))?;
+        // Миграция старого дефолта: тема по умолчанию теперь PRO Dark (как в старой версии).
+        if cfg.ui.theme == "Dark" {
+            cfg.ui.theme = "PRO Dark".into();
+        }
+        Ok(cfg)
+    }
+
+    pub fn save(&self) -> anyhow::Result<()> {
+        let dir = Self::dir();
+        std::fs::create_dir_all(&dir)?;
+        let raw = toml::to_string_pretty(self)?;
+        std::fs::write(Self::path(), raw)?;
+        Ok(())
+    }
+}
