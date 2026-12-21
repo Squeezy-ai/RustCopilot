@@ -45,9 +45,9 @@ describe("RustCopilot Cloud API foundation", () => {
     expect(response.headers.get("Access-Control-Allow-Origin")).toBeNull();
   });
 
-  it("does not expose unimplemented API routes", async () => {
+  it("does not expose unknown API routes", async () => {
     const response = await worker.fetch(
-      new Request("https://cloud.example.test/api/v1/sync"),
+      new Request("https://cloud.example.test/api/v1/not-implemented"),
       env,
     );
 
@@ -64,7 +64,7 @@ describe("RustCopilot Cloud API foundation", () => {
         method: "OPTIONS",
         headers: {
           Origin: "https://app.example.test",
-          "Access-Control-Request-Method": "PUT",
+          "Access-Control-Request-Method": "PATCH",
         },
       }),
       env,
