@@ -520,6 +520,23 @@ fn mag_apply_color(sat: f32, contrast: f32, brightness: f32) -> Result<(), Strin
     Ok(())
 }
 
+/// Convert an 8-bit ramp index to the full 16-bit Windows gamma-ramp range.
+fn gamma_ramp_identity_value(i: u32) -> u16 {
+    ((i.min(255) as f32 / 255.0) * 65535.0).round() as u16
+}
+
+#[cfg(test)]
+mod gamma_ramp_tests {
+    use super::gamma_ramp_identity_value;
+
+    #[test]
+    fn identity_ramp_uses_full_windows_range() {
+        assert_eq!(gamma_ramp_identity_value(0), 0);
+        assert_eq!(gamma_ramp_identity_value(128), 32896);
+        assert_eq!(gamma_ramp_identity_value(255), 65535);
+    }
+}
+
 /// Применяет гамма-рамп глобально: цвета меняются во всей системе.
 fn apply_color_ramp(cfg: &ColorCfg) -> Result<(), String> {
     use windows::Win32::Graphics::Gdi::{CreateDCW, DeleteDC};
@@ -527,14 +544,14 @@ fn apply_color_ramp(cfg: &ColorCfg) -> Result<(), String> {
     use windows::core::PCWSTR;
 
     // Идентичный рамп = вернуть всё как было.
-    let identity = |i: u32| ((i as f32 / 255.0) * 32767.0) as u16;
+    let identity = gamma_ramp_identity_value;
     let mut ramp = [0u16; 768];
     for i in 0..256u32 {
         let v = if cfg.enabled && (cfg.gamma - 1.0).abs() > f32::EPSILON {
             // Гамма-рамп: только гамма. Яркость/контраст/насыщенность — через Magnification API.
             let x = i as f32 / 255.0;
             let v = x.powf(1.0 / cfg.gamma.max(0.05));
-            (v.clamp(0.0, 1.0) * 32767.0) as u16
+            (v.clamp(0.0, 1.0) * 65535.0) as u16
         } else {
             identity(i)
         };
