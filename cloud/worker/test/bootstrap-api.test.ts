@@ -15,7 +15,13 @@ describe("first account bootstrap route", () => {
   });
 
   it("rate-limits before checking the one-time setup credential", async () => {
-    const statement = {
+    let statement: {
+      bind: () => typeof statement;
+      run: () => Promise<unknown>;
+      first: () => Promise<{ attempts: number }>;
+      all: () => Promise<{ results: unknown[] }>;
+    };
+    statement = {
       bind: () => statement,
       run: async () => ({}),
       first: async () => ({ attempts: 1 }),
