@@ -12,8 +12,8 @@ describe("pairing attempt rate limit", () => {
         return {
           bind: (...args: unknown[]) => {
             values = args;
-            return { first: async () => ({ attempts: 3 }) },
-          };
+            return { first: async () => ({ attempts: 3 }) };
+          },
         };
       },
     } as unknown as D1Database;
