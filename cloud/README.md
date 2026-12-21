@@ -33,6 +33,8 @@ The Windows agent remains the authority for live Rust+ connections and game/serv
 - `POST /api/v1/devices/enroll` — redeem a one-time code and create a device session.
 - `GET /api/v1/devices` — list active devices of the authenticated account.
 - `DELETE /api/v1/devices/{deviceId}` — revoke a device of the authenticated account and all its active sessions.
+- `GET /api/v1/sync` — read the authenticated account's safe settings document and revision.
+- `PUT /api/v1/sync` — create/update the complete allow-listed settings document with revision preconditions.
 
 Enrollment requires a configured D1 binding and a `PAIRING_RATE_LIMIT_SECRET` of at least 32 characters. The secret is a Worker secret, never a frontend value or repository file. The endpoint hashes the Cloudflare-provided caller IP with HMAC-SHA-256 before storing a rate-limit key. The rate limiter allows five attempts per 15-minute window. Pairing codes expire after five minutes by default, are stored only as SHA-256 hashes, and can be consumed once.
 
@@ -72,7 +74,22 @@ Responses never include access tokens, token hashes, pairing codes, or other sec
 - A device may revoke itself. The response sets `currentSessionRevoked: true`, and every session of that device, including the calling session, becomes invalid immediately. The client must delete its stored token after this response.
 - Database failures return `503` with a structured error code.
 
-These routes are not a complete account system. Account creation/identity login, heartbeat, sync, and Google login are not implemented yet. Do not expose the service publicly until a separate D1 database, Worker secrets, allowed origins, and deployment target have been reviewed.
+These routes are not a complete account system. Account creation/identity login, heartbeat, and Google login are not implemented yet. Do not expose the service publicly until a separate D1 database, Worker secrets, allowed origins, and deployment target have been reviewed.
+
+
+### Settings synchronization
+
+Both sync routes require an active device bearer session. The account ID is derived only from that authenticated session; clients cannot choose an account ID.
+
+The v1 document contains only UI theme/font scale and notification preferences. The server rejects unknown keys, missing fields, wrong types, unsupported schema versions, and request bodies larger than 8 KiB. Reads of a new account return defaults at revision `0` without creating a database row. Successful first writes create revision `1`; later writes increment the revision exactly once.
+
+- `GET /api/v1/sync` returns `{ ok, document, revision, updatedAt }`.
+- `PUT /api/v1/sync` requires `If-None-Match: *` for the first write or `If-Match: "<revision>"` for an existing document.
+- Missing preconditions return `428 PRECONDITION_REQUIRED`; stale writes return `409 SYNC_CONFLICT` with the current revision.
+- Unsupported stored schema versions return `409 SYNC_SCHEMA_UNSUPPORTED` and are never overwritten by v1.
+- Responses use `Cache-Control: no-store`; CORS permits the conditional headers only for exact configured origins.
+
+The sync allow-list explicitly excludes Rust+/Steam credentials, server profiles and identifiers, FCM credentials, Telegram bot/chat credentials, Discord webhooks, OAuth/API tokens, pairing codes, live server state, and private messages. Sync is account-level preferences only, not a backup of local application configuration.
 
 ## Data model
 
@@ -112,7 +129,7 @@ Before any deployment, create a separate D1 database and add its generated ID un
 
 - Cloud support will be opt-in; existing local and offline workflows remain unchanged.
 - Windows remains the primary Rust+ agent. Android and web are companion clients.
-- Next: account bootstrap/identity provider, heartbeat, then a versioned allow-listed settings-sync envelope. Device listing and revocation are implemented in the Worker and require review before deployment.
+- Next: account bootstrap/identity provider and heartbeat, then opt-in client integration after the API and security review. Device management and the first versioned settings-sync API are implemented in draft branches and require review before deployment.
 - Google OIDC and billing come only after device/account flows are stable.
 - Durable Objects and R2 are deferred until live sessions or exports require them.
 
