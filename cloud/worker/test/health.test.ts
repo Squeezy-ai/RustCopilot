@@ -58,13 +58,13 @@ describe("RustCopilot Cloud API foundation", () => {
     });
   });
 
-  it("rejects non-GET preflight methods", async () => {
+  it("rejects preflight methods outside the API allow-list", async () => {
     const response = await worker.fetch(
       new Request("https://cloud.example.test/api/v1/health", {
         method: "OPTIONS",
         headers: {
           Origin: "https://app.example.test",
-          "Access-Control-Request-Method": "POST",
+          "Access-Control-Request-Method": "DELETE",
         },
       }),
       env,
