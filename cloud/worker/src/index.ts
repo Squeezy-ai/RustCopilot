@@ -1,4 +1,5 @@
 import { authenticateRequest, createAccessSession, type D1Database } from "./auth";
+import { createInitialAccount } from "./bootstrap";
 import { issuePairingCode, consumePairingCode } from "./pairing";
 import { allowPairingAttempt } from "./pairing-rate-limit";
 import { isValidDeviceId, listDevices, revokeDevice } from "./devices";
@@ -8,6 +9,7 @@ export interface Env {
   ALLOWED_ORIGINS?: string;
   DB?: D1Database;
   PAIRING_RATE_LIMIT_SECRET?: string;
+  BOOTSTRAP_SECRET?: string;
 }
 
 const SERVICE_NAME = "rustcopilot-cloud-api";
@@ -83,6 +85,18 @@ async function readJson(request: Request, maxBytes = MAX_BODY_BYTES): Promise<Re
   }
 }
 
+
+function constantTimeSecretEqual(candidate: string, expected: string): boolean {
+  const left = new TextEncoder().encode(candidate);
+  const right = new TextEncoder().encode(expected);
+  let difference = left.length ^ right.length;
+  const length = Math.max(left.length, right.length);
+  for (let i = 0; i < length; i += 1) {
+    difference |= (left[i] ?? 0) ^ (right[i] ?? 0);
+  }
+  return difference === 0;
+}
+
 async function hashCaller(ip: string, secret: string): Promise<string> {
   const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   const digest = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(ip));
@@ -114,6 +128,58 @@ export default {
 
     if (url.pathname === "/api/v1/health" && request.method === "GET") {
       return jsonResponse({ ok: true, service: SERVICE_NAME, apiVersion: API_VERSION, status: "healthy" }, 200, requestId, cors);
+    }
+
+
+    if (url.pathname === "/api/v1/bootstrap" && request.method === "POST") {
+      if (!env.DB || !env.BOOTSTRAP_SECRET || env.BOOTSTRAP_SECRET.length < 32 ||
+          !env.PAIRING_RATE_LIMIT_SECRET || env.PAIRING_RATE_LIMIT_SECRET.length < 32) {
+        return jsonResponse(error("SERVICE_UNAVAILABLE", "Initial account setup is not configured."), 503, requestId, cors);
+      }
+      const ip = request.headers.get("CF-Connecting-IP");
+      if (!ip) return jsonResponse(error("BAD_REQUEST", "Caller network identity is unavailable."), 400, requestId, cors);
+      try {
+        const callerKeyHash = await hashCaller(ip, env.PAIRING_RATE_LIMIT_SECRET);
+        if (!await allowPairingAttempt(env.DB, callerKeyHash)) {
+          return jsonResponse(error("RATE_LIMITED", "Too many setup attempts. Try again later."), 429, requestId, cors);
+        }
+      } catch {
+        return jsonResponse(error("SERVICE_UNAVAILABLE", "Setup rate limiting is unavailable."), 503, requestId, cors);
+      }
+
+      const body = await readJson(request);
+      if (!body) return jsonResponse(error("INVALID_REQUEST", "A small JSON request body is required."), 400, requestId, cors);
+      const secret = typeof body.secret === "string" ? body.secret : "";
+      const platform = body.platform;
+      const displayName = typeof body.displayName === "string" ? body.displayName.trim() : "";
+      const appVersion = typeof body.appVersion === "string" ? body.appVersion.trim() : null;
+      if (!constantTimeSecretEqual(secret, env.BOOTSTRAP_SECRET)) {
+        return jsonResponse(error("BOOTSTRAP_SECRET_INVALID", "Initial setup credential is invalid."), 401, requestId, cors);
+      }
+      if (!["windows", "android", "web"].includes(String(platform)) ||
+          displayName.length < 1 || displayName.length > 80 ||
+          (appVersion !== null && appVersion.length > 40)) {
+        return jsonResponse(error("INVALID_REQUEST", "Platform, device name, or app version is invalid."), 400, requestId, cors);
+      }
+
+      try {
+        const result = await createInitialAccount(env.DB, {
+          platform: platform as "windows" | "android" | "web",
+          displayName,
+          appVersion,
+        });
+        if (result.status === "already_claimed") {
+          return jsonResponse(error("BOOTSTRAP_ALREADY_CLAIMED", "The initial account has already been created."), 409, requestId, cors);
+        }
+        return jsonResponse({
+          ok: true,
+          device: { id: result.deviceId, platform, displayName },
+          accessToken: result.accessToken,
+          expiresAt: result.expiresAt,
+        }, 201, requestId, cors);
+      } catch {
+        return jsonResponse(error("BOOTSTRAP_UNAVAILABLE", "Initial account setup could not be completed."), 503, requestId, cors);
+      }
     }
 
     if (url.pathname === "/api/v1/devices/pairing-codes" && request.method === "POST") {

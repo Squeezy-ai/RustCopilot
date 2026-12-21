@@ -33,7 +33,10 @@ describe("device enrollment routes", () => {
   });
 
   it("does not allow unauthenticated callers to issue pairing codes", async () => {
-    const db = { prepare: () => { throw new Error("database should not be queried"); } };
+    const db = {
+      prepare: () => { throw new Error("database should not be queried"); },
+      batch: async () => [],
+    };
     const response = await worker.fetch(
       new Request("https://cloud.example.test/api/v1/devices/pairing-codes", { method: "POST" }),
       { DB: db },
@@ -47,7 +50,10 @@ describe("device enrollment routes", () => {
   });
 
   it("does not accept an enrollment request without a caller network identity", async () => {
-    const db = { prepare: () => { throw new Error("database should not be queried"); } };
+    const db = {
+      prepare: () => { throw new Error("database should not be queried"); },
+      batch: async () => [],
+    };
     const response = await worker.fetch(
       new Request("https://cloud.example.test/api/v1/devices/enroll", {
         method: "POST",
