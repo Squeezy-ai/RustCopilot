@@ -1,0 +1,54 @@
+name: Mobile Android CI
+
+on:
+  push:
+    branches:
+      - feature/mobilecopilot-android-backend
+    paths:
+      - "MobileCopilot/mobile-copilot/**"
+      - ".github/workflows/mobile-android-ci.yml"
+  pull_request:
+    branches: [master]
+    paths:
+      - "MobileCopilot/mobile-copilot/**"
+
+permissions:
+  contents: read
+
+jobs:
+  frontend:
+    name: Mobile frontend
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: MobileCopilot/mobile-copilot
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install dependencies
+        run: npm install
+      - name: Check JavaScript syntax
+        run: node --check src/main.js
+      - name: Build frontend
+        run: npm run build
+
+  android-rust:
+    name: Android Rust backend check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools platforms;android-35 build-tools;35.0.0 ndk;27.0.12077973"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - name: Check Rust backend for Android ARM64
+        working-directory: MobileCopilot/mobile-copilot/src-tauri
+        env:
+          NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/27.0.12077973
+          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/27.0.12077973
+          CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER: ${{ env.ANDROID_HOME }}/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang
+        run: cargo check --target aarch64-linux-android
