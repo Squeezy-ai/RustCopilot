@@ -32,6 +32,7 @@ The Windows agent remains the authority for live Rust+ connections and game/serv
 - `POST /api/v1/bootstrap` — create the first account and its first device using a one-time operator-configured Worker secret (only while no account exists).
 - `POST /api/v1/devices/pairing-codes` — authenticated device creates a short-lived code for another device on its account.
 - `POST /api/v1/devices/enroll` — redeem a one-time code and create a device session.
+- `POST /api/v1/devices/heartbeat` — update the authenticated device presence (server timestamp; writes throttled to once per 30 seconds).
 - `GET /api/v1/devices` — list active devices of the authenticated account.
 - `DELETE /api/v1/devices/{deviceId}` — revoke a device of the authenticated account and all its active sessions.
 - `GET /api/v1/sync` — read the authenticated account's safe settings document and revision.
@@ -77,7 +78,7 @@ Responses never include access tokens, token hashes, pairing codes, or other sec
 - A device may revoke itself. The response sets `currentSessionRevoked: true`, and every session of that device, including the calling session, becomes invalid immediately. The client must delete its stored token after this response.
 - Database failures return `503` with a structured error code.
 
-These routes are not a complete account system. Account creation/identity login, heartbeat, and Google login are not implemented yet. Do not expose the service publicly until a separate D1 database, Worker secrets, allowed origins, and deployment target have been reviewed.
+The heartbeat route requires the same active device bearer session. It updates only the calling device, derives the timestamp on the server, and limits database writes to once every 30 seconds. It returns the stored `lastSeenAt`; revoked or inactive devices cannot refresh presence. Account identity login and Google login are not implemented yet. Do not expose the service publicly until a separate D1 database, Worker secrets, allowed origins, and deployment target have been reviewed.
 
 
 ### Settings synchronization
@@ -133,7 +134,7 @@ Before any deployment, create a separate D1 database and add its generated ID un
 
 - Cloud support will be opt-in; existing local and offline workflows remain unchanged.
 - Windows remains the primary Rust+ agent. Android and web are companion clients.
-- Next: identity provider and heartbeat, then opt-in client integration after the API and security review. Device management and the first versioned settings-sync API are implemented in draft branches and require review before deployment.
+- Next: identity provider, then opt-in client integration after the API and security review. Device management and the first versioned settings-sync API are implemented in draft branches and require review before deployment.
 - Google OIDC and billing come only after device/account flows are stable.
 - Durable Objects and R2 are deferred until live sessions or exports require them.
 
