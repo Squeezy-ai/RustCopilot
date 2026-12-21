@@ -30,6 +30,8 @@ jobs:
           node-version: 22
       - name: Install dependencies
         run: npm install
+      - name: Dependency security audit
+        run: npm audit --json || true
       - name: Type-check
         run: npm run typecheck
       - name: Run tests
