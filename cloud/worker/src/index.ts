@@ -45,11 +45,35 @@ function error(code: string, message: string): Record<string, unknown> {
 async function readJson(request: Request): Promise<Record<string, unknown> | null> {
   if (!request.headers.get("Content-Type")?.toLowerCase().startsWith("application/json")) return null;
   const declaredLength = Number(request.headers.get("Content-Length") ?? "0");
-  if (declaredLength > MAX_BODY_BYTES) return null;
-  const body = await request.text();
-  if (new TextEncoder().encode(body).byteLength > MAX_BODY_BYTES) return null;
+  if (!Number.isFinite(declaredLength) || declaredLength > MAX_BODY_BYTES) return null;
+  if (!request.body) return null;
+
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
   try {
-    const value: unknown = JSON.parse(body);
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      totalBytes += value.byteLength;
+      if (totalBytes > MAX_BODY_BYTES) {
+        await reader.cancel();
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const bytes = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  try {
+    const value: unknown = JSON.parse(new TextDecoder().decode(bytes));
     if (!value || typeof value !== "object" || Array.isArray(value)) return null;
     return value as Record<string, unknown>;
   } catch {
