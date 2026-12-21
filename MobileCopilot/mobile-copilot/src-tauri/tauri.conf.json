@@ -19,5 +19,5 @@
     }],
     "security": { "csp": null }
   },
-  "bundle": { "active": true }
+  "bundle": { "active": true, "icon": [] }
 }
