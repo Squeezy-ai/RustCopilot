@@ -667,8 +667,8 @@
   <div id="vision" class="tab">
     <h2>V-Vision — видимость и картинка</h2>
     <div class="tweaks-warning card" style="border-left:3px solid #e0a030;">
-      ⚠ Закройте Rust, нажмите «Применить», затем запустите игру — настройки читаются при старте.
-      Запущенная игра перезапишет client.cfg при выходе.
+      Игровые параметры в блоке «Видимость ночью» изменяют client.cfg. Для их применения закройте Rust и нажмите «Применить»: игра может перезаписать файл при выходе.
+      Режимы V-Vision и глобальная цветокоррекция выше действуют сразу на весь экран Windows и не требуют Rust.
     </div>
       <div class="card" style="margin-bottom:14px;">
         <h3>🖼️ Режимы V-Vision — как в PRO</h3>
@@ -703,6 +703,16 @@
         <h4 style="margin:12px 0 6px;">Резкость</h4>
         <div id="tw-vision-extra"></div>
       </div>
+      <div class="card" style="margin-top:14px;">
+        <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+          <button class="primary" onclick="applyTweaks()">💾 Применить</button>
+          <button class="secondary" onclick="restoreTweaks()">↩ Вернуть бэкап</button>
+          <button class="secondary" onclick="reloadTweaks()">🔄 Перечитать</button>
+          <span class="tweaks-status muted"></span>
+        </div>
+        <div class="tweaks-path muted" style="margin-top:6px; font-size:12px;"></div>
+      </div>
+    </div>
       <div class="card" style="margin-top:14px;">
         <h3>👁 Прицел (оверлей поверх игры)</h3>
         <div class="grid-2" style="gap:10px;">
@@ -747,16 +757,6 @@
           Внешний оверлей: не изменяет файлы и память игры. Курсор проходит сквозь прицел.
         </div>
       </div>
-      <div class="card" style="margin-top:14px;">
-        <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
-          <button class="primary" onclick="applyTweaks()">💾 Применить</button>
-          <button class="secondary" onclick="restoreTweaks()">↩ Вернуть бэкап</button>
-          <button class="secondary" onclick="reloadTweaks()">🔄 Перечитать</button>
-          <span class="tweaks-status muted"></span>
-        </div>
-        <div class="tweaks-path muted" style="margin-top:6px; font-size:12px;"></div>
-      </div>
-    </div>
       <div class="card" style="margin-top:14px;">
         <h3>🎨 Глобальная цветокоррекция Windows</h3>
         <div class="muted" style="font-size:11px; margin-bottom:8px;">
