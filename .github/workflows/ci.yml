@@ -50,8 +50,11 @@ jobs:
           $app = "app/src-tauri/target/release/rustcopilotpro-tauri.exe"
           if (!(Test-Path $app)) { throw "Portable executable not found: $app" }
           Copy-Item $app "$portable/RustCopilotPro.exe"
+          $config = Get-Content "app/src-tauri/tauri.conf.json" -Raw | ConvertFrom-Json
+          $version = $config.version
+          if ([string]::IsNullOrWhiteSpace($version)) { throw "App version is missing from tauri.conf.json" }
           @"
-          RustCopilot PRO 0.7.6 — Portable
+          RustCopilot PRO $version — Portable
 
           Run RustCopilotPro.exe to start the application.
           Microsoft Edge WebView2 Runtime is required. On most Windows 10/11
