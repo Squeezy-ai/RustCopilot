@@ -1,6 +1,5 @@
 pub mod client;
 pub mod client_events;
-pub mod demo;
 
 /// Generated from rustplus.proto (official Rust+ companion protocol).
 pub mod proto {
@@ -9,7 +8,6 @@ pub mod proto {
 
 use proto::*;
 
-/// Everything the GUI needs about one connected server.
 #[derive(Debug, Clone, Default)]
 pub struct ServerState {
     pub connected: bool,
@@ -46,7 +44,6 @@ pub struct EntityState {
 }
 
 impl ServerState {
-    /// Convert world coordinates to map-image pixels (accounts for ocean margin).
     pub fn world_to_map_px(&self, x: f32, y: f32) -> Option<(f32, f32)> {
         let map = self.map.as_ref()?;
         let size = self.info.as_ref()?.map_size as f32;
