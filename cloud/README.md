@@ -76,6 +76,31 @@ Do not store raw pairing codes. Store only a cryptographic hash. Pairing codes m
 - Wrangler config and deployment workflow live under `cloud/`; do not point Workers Builds at the Tauri repository root or run `wrangler preview` as a production deploy command.
 - Separate Worker entrypoint and deployment from the existing Telegram relay.
 
+## Worker foundation implemented
+
+The isolated Worker project lives in `cloud/worker/` and is intentionally health-only at this stage.
+
+- `GET /api/v1/health` returns the service name, API version, and health status.
+- Browser CORS is disabled unless an exact origin is added to `ALLOWED_ORIGINS`.
+- Unknown API routes return a structured 404 with a request ID.
+- The initial D1 migration is in `cloud/worker/migrations/0001_initial.sql`.
+- No account, pairing, heartbeat, or sync route is exposed yet. The schema is groundwork only; authentication and ownership checks must exist before those routes are added.
+
+### Local development
+
+From `cloud/worker/`:
+
+```sh
+npm install
+npm run typecheck
+npm test
+npm run dev
+```
+
+Wrangler configuration is isolated from the repository root and names a new Worker, `rustcopilot-cloud-api`. It does not point at or overwrite the existing Telegram relay.
+
+Before any deployment, create a separate D1 database and add its generated ID under a `[[d1_databases]]` binding in `wrangler.toml`. The current health-only endpoint does not need D1 yet. Set `ALLOWED_ORIGINS` to the exact future dashboard origin; do not use a wildcard. Do not deploy until the separate Worker name, account, and target environment have been confirmed.
+
 ## Compatibility plan
 
 - Add cloud support behind an opt-in feature flag in the Windows app.
