@@ -4,6 +4,7 @@ import { issuePairingCode, consumePairingCode } from "./pairing";
 import { allowPairingAttempt } from "./pairing-rate-limit";
 import { isValidDeviceId, listDevices, revokeDevice } from "./devices";
 import { readSyncDocument, validateSyncDocument, writeSyncDocument } from "./sync";
+import { recordDeviceHeartbeat } from "./heartbeat";
 
 export interface Env {
   ALLOWED_ORIGINS?: string;
@@ -234,6 +235,24 @@ export default {
         return jsonResponse({ ok: true, device: { id: deviceId, platform, displayName }, accessToken: session.token, expiresAt: session.expiresAt }, 201, requestId, cors);
       } catch {
         return jsonResponse(error("ENROLLMENT_FAILED", "Device enrollment could not be completed. Request a new pairing code and try again."), 503, requestId, cors);
+      }
+    }
+
+    if (url.pathname === "/api/v1/devices/heartbeat" && request.method === "POST") {
+      if (!env.DB) return jsonResponse(error("SERVICE_UNAVAILABLE", "Cloud database is not configured."), 503, requestId, cors);
+      let principal;
+      try {
+        principal = await authenticateRequest(request, env.DB);
+      } catch {
+        return jsonResponse(error("SERVICE_UNAVAILABLE", "Authentication is unavailable."), 503, requestId, cors);
+      }
+      if (!principal) return jsonResponse(error("UNAUTHORIZED", "A valid device session is required."), 401, requestId, cors);
+      try {
+        const presence = await recordDeviceHeartbeat(env.DB, principal);
+        if (!presence) return jsonResponse(error("DEVICE_NOT_FOUND", "Active device not found."), 404, requestId, cors);
+        return jsonResponse({ ok: true, deviceId: principal.deviceId, lastSeenAt: presence.lastSeenAt }, 200, requestId, cors);
+      } catch {
+        return jsonResponse(error("HEARTBEAT_UNAVAILABLE", "Device presence could not be updated."), 503, requestId, cors);
       }
     }
 
