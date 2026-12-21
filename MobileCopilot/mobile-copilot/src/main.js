@@ -203,6 +203,10 @@ async function poll() {
   }
 }
 
-await preloadServerForm();
-await poll();
-setInterval(poll, 3000);
+async function initialize() {
+  await preloadServerForm();
+  await poll();
+  setInterval(poll, 3000);
+}
+
+initialize().catch((error) => console.error("MobileCopilot init failed:", error));
