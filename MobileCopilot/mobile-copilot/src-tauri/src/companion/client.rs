@@ -4,13 +4,20 @@ use crate::config::ServerProfile;
 use futures_util::{SinkExt, StreamExt};
 use std::sync::Arc;
 use std::sync::RwLock;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::Message;
 
 const RELAY_HOST: &str = "companion-rust.facepunch.com";
+const MIN_BACKOFF: Duration = Duration::from_secs(2);
+const MAX_BACKOFF: Duration = Duration::from_secs(60);
+/// A session that lasted this long counts as stable and resets reconnect backoff.
+const STABLE_SESSION: Duration = Duration::from_secs(30);
+/// Old requests are dropped from the pending list so it cannot grow forever
+/// when the server stops answering but the socket stays open.
+const MAX_PENDING: usize = 256;
 
 #[derive(Debug, Clone)]
 pub enum Command {
@@ -29,15 +36,35 @@ struct Pending {
     entity_id: Option<u32>,
 }
 
+/// Backoff for the next reconnect attempt. A stable session resets the delay,
+/// so a short network drop after hours of uptime reconnects in 2 seconds.
+fn next_backoff(current: Duration, session_len: Duration) -> Duration {
+    if session_len >= STABLE_SESSION {
+        MIN_BACKOFF
+    } else {
+        (current * 2).min(MAX_BACKOFF)
+    }
+}
+
+fn trim_pending(pending: &mut Vec<Pending>) {
+    if pending.len() > MAX_PENDING {
+        let excess = pending.len() - MAX_PENDING;
+        pending.drain(..excess);
+    }
+}
+
 pub async fn run_connection(
     profile: ServerProfile,
     state: Arc<RwLock<ServerState>>,
     mut rx: mpsc::UnboundedReceiver<Command>,
     event_tx: mpsc::UnboundedSender<client_events::Event>,
 ) {
-    let mut backoff = Duration::from_secs(2);
+    let mut backoff = MIN_BACKOFF;
     loop {
-        match session(&profile, &state, &mut rx, &event_tx).await {
+        let started = Instant::now();
+        let result = session(&profile, &state, &mut rx, &event_tx).await;
+        let session_len = started.elapsed();
+        match result {
             Ok(()) => {
                 // graceful exit only when command channel closed
                 if rx.is_closed() {
@@ -58,7 +85,7 @@ pub async fn run_connection(
             break;
         }
         tokio::time::sleep(backoff).await;
-        backoff = (backoff * 2).min(Duration::from_secs(60));
+        backoff = next_backoff(backoff, session_len);
     }
 }
 
@@ -116,6 +143,7 @@ async fn session(
             let buf = prost::Message::encode_to_vec(&req);
             sink.send(Message::Binary(buf.into())).await?;
             pending.push(Pending { seq, kind: $kind, entity_id: None });
+            trim_pending(&mut pending);
         }};
     }
 
@@ -151,6 +179,7 @@ async fn session(
                     sink.send(Message::Binary(prost::Message::encode_to_vec(&req).into())).await?;
                     pending.push(Pending { seq, kind: "getEntityInfo", entity_id: Some(id) });
                 }
+                trim_pending(&mut pending);
             }
             cmd = rx.recv() => {
                 match cmd {
@@ -169,6 +198,7 @@ async fn session(
                         };
                         sink.send(Message::Binary(prost::Message::encode_to_vec(&req).into())).await?;
                         pending.push(Pending { seq, kind: "sendTeamMessage", entity_id: None });
+                        trim_pending(&mut pending);
                     }
                     Some(Command::SetEntityValue { entity_id, value }) => {
                         seq += 1;
@@ -182,6 +212,7 @@ async fn session(
                         };
                         sink.send(Message::Binary(prost::Message::encode_to_vec(&req).into())).await?;
                         pending.push(Pending { seq, kind: "setEntityValue", entity_id: None });
+                        trim_pending(&mut pending);
                     }
                     Some(Command::WatchEntity(id)) => {
                         if !watched.contains(&id) { watched.push(id); }
@@ -196,6 +227,7 @@ async fn session(
                         };
                         sink.send(Message::Binary(prost::Message::encode_to_vec(&req).into())).await?;
                         pending.push(Pending { seq, kind: "getEntityInfo", entity_id: Some(id) });
+                        trim_pending(&mut pending);
                     }
                     Some(Command::UnwatchEntity(id)) => {
                         watched.retain(|w| *w != id);
@@ -318,7 +350,10 @@ fn apply_broadcast(
         let m = tm.message;
         event_tx.send(client_events::Event::TeamMessage { server: profile.name.clone(), message: m.clone() }).ok();
         s.chat.push(m);
-        if s.chat.len() > 500 { s.chat.remove(0); }
+        if s.chat.len() > 500 {
+            let excess = s.chat.len() - 500;
+            s.chat.drain(..excess);
+        }
     }
     if let Some(ec) = bc.entity_changed {
         let payload = ec.payload;
@@ -357,3 +392,35 @@ fn base64_url_encode(data: &[u8]) -> String {
     out
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn base64_url_matches_known_values() {
+        assert_eq!(base64_url_encode(&1i32.to_le_bytes()), "AQAAAA");
+        assert_eq!(base64_url_encode(&[]), "");
+        assert_eq!(base64_url_encode(b"f"), "Zg");
+        assert_eq!(base64_url_encode(b"fo"), "Zm8");
+        assert_eq!(base64_url_encode(b"foo"), "Zm9v");
+        assert_eq!(base64_url_encode(&[251, 255]), "-_8");
+    }
+
+    #[test]
+    fn backoff_resets_after_stable_session() {
+        assert_eq!(next_backoff(MIN_BACKOFF, Duration::from_secs(1)), Duration::from_secs(4));
+        assert_eq!(next_backoff(Duration::from_secs(4), Duration::from_secs(5)), Duration::from_secs(8));
+        assert_eq!(next_backoff(Duration::from_secs(40), Duration::from_secs(5)), MAX_BACKOFF);
+        assert_eq!(next_backoff(Duration::from_secs(40), Duration::from_secs(30)), MIN_BACKOFF);
+    }
+
+    #[test]
+    fn pending_list_is_capped() {
+        let mut pending: Vec<Pending> = (0..MAX_PENDING as u32 + 10)
+            .map(|seq| Pending { seq, kind: "test", entity_id: None })
+            .collect();
+        trim_pending(&mut pending);
+        assert_eq!(pending.len(), MAX_PENDING);
+        assert_eq!(pending[0].seq, 10);
+    }
+}
