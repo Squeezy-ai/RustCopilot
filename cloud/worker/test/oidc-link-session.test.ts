@@ -7,6 +7,7 @@ const transaction: ConsumedOidcTransaction = {
   accountId: "account-1",
   deviceId: "device-1",
   sessionTokenHash: "session-hash",
+  webCodeChallenge: null,
 };
 
 describe("OIDC account-link session binding", () => {
