@@ -1,7 +1,7 @@
 import { authenticateRequest, hashAccessToken, prepareAccessSession, revokeAccessSession, type D1Database } from "./auth";
 import { createInitialAccount } from "./bootstrap";
 import { issuePairingCode, consumePairingCode } from "./pairing";
-import { allowPairingAttempt } from "./pairing-rate-limit";
+import { allowPairingAttempt, allowRateLimitedAttempt } from "./pairing-rate-limit";
 import { isValidDeviceId, listDevices, revokeDevice } from "./devices";
 import { readSyncDocument, validateSyncDocument, writeSyncDocument } from "./sync";
 import { recordDeviceHeartbeat } from "./heartbeat";
@@ -249,6 +249,19 @@ export default {
         accountId = principal.accountId;
         deviceId = principal.deviceId;
         sessionTokenHash = await hashAccessToken(token);
+      }
+      if (!env.PAIRING_RATE_LIMIT_SECRET || env.PAIRING_RATE_LIMIT_SECRET.length < 32) {
+        return jsonResponse(error("SERVICE_UNAVAILABLE", "Google sign-in rate limiting is not configured."), 503, requestId, cors);
+      }
+      const callerIp = request.headers.get("CF-Connecting-IP");
+      if (!callerIp) return jsonResponse(error("BAD_REQUEST", "Caller network identity is unavailable."), 400, requestId, cors);
+      try {
+        const callerKeyHash = await hashCaller("google-oauth-start:" + callerIp, env.PAIRING_RATE_LIMIT_SECRET);
+        if (!await allowRateLimitedAttempt(env.DB, callerKeyHash)) {
+          return jsonResponse(error("RATE_LIMITED", "Too many Google sign-in attempts. Try again later."), 429, requestId, cors);
+        }
+      } catch {
+        return jsonResponse(error("SERVICE_UNAVAILABLE", "Google sign-in rate limiting is unavailable."), 503, requestId, cors);
       }
       try {
         const transaction = await createOidcTransaction(env.DB, accountId, deviceId, sessionTokenHash);
