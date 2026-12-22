@@ -149,6 +149,24 @@ describe("Google OAuth routes", () => {
     expect(batches[0]).toHaveLength(3);
   });
 
+
+  it("rejects oversized or ambiguous popup form bodies before creating a link transaction", async () => {
+    const { db, calls, batches } = mockDb(1, { account_id: "account-1", device_id: "device-1" });
+    const response = await worker.fetch(new Request(BASE + "/api/v1/auth/google/link/start", {
+      method: "POST",
+      headers: {
+        Origin: "https://app.example.test",
+        "CF-Connecting-IP": "192.0.2.14",
+        "Content-Type": "application/x-www-form-urlencoded",
+      },
+      body: new URLSearchParams({ access_token: "C".repeat(1_500) }).toString(),
+    }), { DB: db, ...ENV });
+
+    expect(response.status).toBe(401);
+    expect(calls.some((call) => call.sql.includes("INSERT INTO oidc_transactions"))).toBe(false);
+    expect(batches).toHaveLength(0);
+  });
+
   it("rejects callback state that is not bound to the browser cookie", async () => {
     const db = { prepare: () => { throw new Error("state must not be consumed"); } } as unknown as D1Database;
     const response = await worker.fetch(new Request(BASE + "/api/v1/auth/google/callback?code=auth-code&state=" + "s".repeat(43)), { DB: db, ...ENV });
