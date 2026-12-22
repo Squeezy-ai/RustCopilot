@@ -50,6 +50,16 @@ export async function consumePairingCode(
      WHERE code_hash = ?
        AND consumed_at IS NULL
        AND expires_at > ?
+       AND EXISTS (
+         SELECT 1 FROM accounts a
+         WHERE a.id = pairing_codes.account_id AND a.status = 'active'
+       )
+       AND EXISTS (
+         SELECT 1 FROM devices d
+         WHERE d.id = pairing_codes.created_by_device_id
+           AND d.account_id = pairing_codes.account_id
+           AND d.revoked_at IS NULL
+       )
      RETURNING account_id`,
   ).bind(nowSeconds, codeHash, nowSeconds).first<{ account_id: string }>();
 

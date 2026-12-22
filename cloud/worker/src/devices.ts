@@ -76,16 +76,17 @@ export async function revokeDevice(
 ): Promise<RevokeDeviceResult> {
   if (!accountId) throw new Error("An authenticated account principal is required");
   if (!isValidDeviceId(deviceId)) throw new Error("deviceId must be a UUID");
+  const normalizedDeviceId = deviceId.toLowerCase();
 
   const revoked = await db.prepare(
     `UPDATE devices
      SET revoked_at = ?
      WHERE id = ? AND account_id = ? AND revoked_at IS NULL
      RETURNING ${DEVICE_COLUMNS}`,
-  ).bind(nowSeconds, deviceId, accountId).first<DeviceRow>();
+  ).bind(nowSeconds, normalizedDeviceId, accountId).first<DeviceRow>();
 
   if (revoked) {
-    await revokeDeviceSessions(db, deviceId, nowSeconds);
+    await revokeDeviceSessions(db, normalizedDeviceId, nowSeconds);
     return { status: "revoked", device: toDeviceSummary(revoked) };
   }
 
@@ -94,12 +95,12 @@ export async function revokeDevice(
      FROM devices
      WHERE id = ? AND account_id = ?
      LIMIT 1`,
-  ).bind(deviceId, accountId).first<DeviceRow>();
+  ).bind(normalizedDeviceId, accountId).first<DeviceRow>();
 
   if (!existing) return { status: "not_found" };
 
   // Repair any sessions that may have survived a partial earlier revocation.
-  await revokeDeviceSessions(db, deviceId, nowSeconds);
+  await revokeDeviceSessions(db, normalizedDeviceId, nowSeconds);
   return { status: "already_revoked", device: toDeviceSummary(existing) };
 }
 

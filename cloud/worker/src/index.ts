@@ -50,11 +50,18 @@ function error(code: string, message: string): Record<string, unknown> {
 async function readJson(request: Request, maxBytes = MAX_BODY_BYTES): Promise<Record<string, unknown> | null> {
   const contentType = request.headers.get("Content-Type")?.split(";")[0]?.trim().toLowerCase();
   if (contentType !== "application/json") return null;
-  const declaredLength = Number(request.headers.get("Content-Length") ?? "0");
-  if (!Number.isFinite(declaredLength) || declaredLength > maxBytes) return null;
+  const lengthHeader = request.headers.get("Content-Length");
+  if (lengthHeader !== null && !/^[0-9]+$/.test(lengthHeader.trim())) return null;
+  const declaredLength = lengthHeader === null ? 0 : Number(lengthHeader.trim());
+  if (!Number.isSafeInteger(declaredLength) || declaredLength > maxBytes) return null;
   if (!request.body) return null;
 
-  const reader = request.body.getReader();
+  let reader: ReadableStreamDefaultReader<Uint8Array>;
+  try {
+    reader = request.body.getReader();
+  } catch {
+    return null;
+  }
   const chunks: Uint8Array[] = [];
   let totalBytes = 0;
   try {
@@ -68,6 +75,8 @@ async function readJson(request: Request, maxBytes = MAX_BODY_BYTES): Promise<Re
       }
       chunks.push(value);
     }
+  } catch {
+    return null;
   } finally {
     reader.releaseLock();
   }
@@ -225,7 +234,8 @@ export default {
         ? body.platform as "windows" | "android" | "web"
         : null;
       const displayName = typeof body.displayName === "string" ? body.displayName.trim() : "";
-      const appVersion = typeof body.appVersion === "string" ? body.appVersion.trim() : null;
+      const trimmedAppVersion = typeof body.appVersion === "string" ? body.appVersion.trim() : "";
+      const appVersion = trimmedAppVersion.length > 0 ? trimmedAppVersion : null;
       if (!/^[A-HJ-NP-Z2-9]{10}$/i.test(code) ||
           !platform ||
           displayName.length < 1 || displayName.length > 80 ||
@@ -300,8 +310,9 @@ export default {
       if (!deviceId || deviceId.includes("/") || !isValidDeviceId(deviceId)) {
         return jsonResponse(error("INVALID_REQUEST", "Device ID is invalid."), 400, requestId, cors);
       }
+      const canonicalDeviceId = deviceId.toLowerCase();
       try {
-        const result = await revokeDevice(env.DB, principal.accountId, deviceId);
+        const result = await revokeDevice(env.DB, principal.accountId, canonicalDeviceId);
         if (result.status === "not_found") {
           return jsonResponse(error("DEVICE_NOT_FOUND", "Device not found."), 404, requestId, cors);
         }
@@ -310,7 +321,7 @@ export default {
             ok: true,
             device: result.device,
             alreadyRevoked: result.status === "already_revoked",
-            currentSessionRevoked: principal.deviceId === deviceId,
+            currentSessionRevoked: principal.deviceId.toLowerCase() === canonicalDeviceId,
           },
           200,
           requestId,
