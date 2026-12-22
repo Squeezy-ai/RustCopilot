@@ -56,6 +56,7 @@ describe("OIDC transaction creation", () => {
                 account_id: "account-1",
                 device_id: "device-1",
                 session_token_hash: "session-hash",
+                web_code_challenge: "C".repeat(43),
               }),
             };
           },
@@ -68,6 +69,7 @@ describe("OIDC transaction creation", () => {
       accountId: "account-1",
       deviceId: "device-1",
       sessionTokenHash: "session-hash",
+      webCodeChallenge: "C".repeat(43),
     });
     expect(query).toContain("RETURNING nonce_hash, account_id, device_id, session_token_hash");
     expect(values[0]).toBe(1_234);
