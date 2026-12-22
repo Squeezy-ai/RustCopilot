@@ -278,6 +278,7 @@ export default {
           return finish({ ok: true, linked: true }, 200);
         }
         const session = await createGoogleLoginSession(env.DB, identity);
+        if (!session) return finish(error("GOOGLE_ACCOUNT_NOT_LINKED", "This Google account is not linked to a RustCopilot account."), 403);
         return finish({ ok: true, deviceId: session.deviceId, accessToken: session.token, expiresAt: session.expiresAt }, 200);
       } catch { return finish(error("GOOGLE_SIGN_IN_FAILED", "Google sign-in could not be completed. The account may not be linked, or the authorization may have expired."), 401); }
     }
