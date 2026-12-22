@@ -85,7 +85,7 @@ export async function createGoogleLoginSession(
   db: D1Database,
   identity: GoogleIdentity,
   nowSeconds = Math.floor(Date.now() / 1000),
-): Promise<{ token: string; expiresAt: number; deviceId: string }> {
+): Promise<{ token: string; expiresAt: number; deviceId: string } | null> {
   const row = await db.prepare(
     `SELECT il.account_id
      FROM identity_links il
@@ -93,7 +93,7 @@ export async function createGoogleLoginSession(
      WHERE il.provider = 'google' AND il.provider_subject = ?
      LIMIT 1`,
   ).bind(identity.subject).first<{ account_id: string }>();
-  if (!row) throw new Error("Google identity is not linked to an account");
+  if (!row) return null;
 
   const deviceId = crypto.randomUUID();
   const session = await prepareAccessSession(db, row.account_id, deviceId, nowSeconds);
