@@ -132,24 +132,23 @@ export async function beginGoogleAccountLink(apiBaseUrl: string, accessToken: st
     );
     window.addEventListener("message", onMessage);
 
-    void (async () => {
-      try {
-        const response = await fetch(API_BASE(apiBaseUrl) + "/api/v1/auth/google/link/start", {
-          method: "POST",
-          headers: { Authorization: "Bearer " + accessToken },
-          credentials: "include",
-          cache: "no-store",
-        });
-        if (!response.ok) throw new Error(await readError(response));
-        const result = await response.json() as { authorizationUrl?: string };
-        if (typeof result.authorizationUrl !== "string") {
-          throw new Error("The cloud API did not return a Google authorization URL.");
-        }
-        popup.location.assign(result.authorizationUrl);
-      } catch (error) {
-        finish(error instanceof Error ? error : new Error("Google account linking failed."));
-      }
-    })();
+    try {
+      // A top-level form POST makes the API host first-party while setting its Lax state cookie.
+      // The token is sent in the HTTPS request body, never in the URL or a third-party fetch.
+      const form = popup.document.createElement("form");
+      form.method = "POST";
+      form.action = API_BASE(apiBaseUrl) + "/api/v1/auth/google/link/start";
+      form.enctype = "application/x-www-form-urlencoded";
+      const tokenInput = popup.document.createElement("input");
+      tokenInput.type = "hidden";
+      tokenInput.name = "access_token";
+      tokenInput.value = accessToken;
+      form.appendChild(tokenInput);
+      popup.document.body.replaceChildren(form);
+      form.submit();
+    } catch (error) {
+      finish(error instanceof Error ? error : new Error("Google account linking failed."));
+    }
   });
 }
 
