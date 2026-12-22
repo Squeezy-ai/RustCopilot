@@ -316,6 +316,23 @@ describe("device management routes", () => {
     expect(after.status).toBe(401);
   });
 
+  it("revokes a device addressed by an uppercase UUID", async () => {
+    const { db, state } = await seed();
+    const response = await worker.fetch(
+      request(`/api/v1/devices/${DEVICE_A1.toUpperCase()}`, { method: "DELETE", token: TOKEN_A }),
+      { DB: db },
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      ok: true,
+      alreadyRevoked: false,
+      currentSessionRevoked: true,
+      device: { id: DEVICE_A1 },
+    });
+    expect(state.devices.find((device) => device.id === DEVICE_A1)?.revoked_at).not.toBeNull();
+  });
+
   it("rejects malformed and unknown device identifiers", async () => {
     const { db } = await seed();
     const malformed = await worker.fetch(

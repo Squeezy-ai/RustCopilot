@@ -1,4 +1,4 @@
-import { authenticateRequest, createAccessSession, type D1Database } from "./auth";
+import { authenticateRequest, prepareAccessSession, type D1Database } from "./auth";
 import { createInitialAccount } from "./bootstrap";
 import { issuePairingCode, consumePairingCode } from "./pairing";
 import { allowPairingAttempt } from "./pairing-rate-limit";
@@ -47,13 +47,27 @@ function error(code: string, message: string): Record<string, unknown> {
   return { ok: false, error: { code, message } };
 }
 
+function methodNotAllowedResponse(requestId: string, cors: Headers, allowed = ALLOWED_METHODS): Response {
+  const headers = new Headers(cors);
+  headers.set("Allow", allowed);
+  return jsonResponse(error("METHOD_NOT_ALLOWED", "Method is not allowed for this route."), 405, requestId, headers);
+}
+
 async function readJson(request: Request, maxBytes = MAX_BODY_BYTES): Promise<Record<string, unknown> | null> {
-  if (!request.headers.get("Content-Type")?.toLowerCase().startsWith("application/json")) return null;
-  const declaredLength = Number(request.headers.get("Content-Length") ?? "0");
-  if (!Number.isFinite(declaredLength) || declaredLength > maxBytes) return null;
+  const contentType = request.headers.get("Content-Type")?.split(";")[0]?.trim().toLowerCase();
+  if (contentType !== "application/json") return null;
+  const lengthHeader = request.headers.get("Content-Length");
+  if (lengthHeader !== null && !/^[0-9]+$/.test(lengthHeader.trim())) return null;
+  const declaredLength = lengthHeader === null ? 0 : Number(lengthHeader.trim());
+  if (!Number.isSafeInteger(declaredLength) || declaredLength > maxBytes) return null;
   if (!request.body) return null;
 
-  const reader = request.body.getReader();
+  let reader: ReadableStreamDefaultReader<Uint8Array>;
+  try {
+    reader = request.body.getReader();
+  } catch {
+    return null;
+  }
   const chunks: Uint8Array[] = [];
   let totalBytes = 0;
   try {
@@ -67,6 +81,8 @@ async function readJson(request: Request, maxBytes = MAX_BODY_BYTES): Promise<Re
       }
       chunks.push(value);
     }
+  } catch {
+    return null;
   } finally {
     reader.releaseLock();
   }
@@ -120,19 +136,21 @@ export default {
       if (!origin) return new Response(null, { status: 204, headers: { "Cache-Control": "no-store", "X-Request-Id": requestId } });
       const requestedMethod = request.headers.get("Access-Control-Request-Method");
       if (requestedMethod && !["GET", "POST", "PUT", "DELETE"].includes(requestedMethod)) {
-        return jsonResponse(error("METHOD_NOT_ALLOWED", "Requested method is not allowed."), 405, requestId);
+        return methodNotAllowedResponse(requestId, cors);
       }
       cors.set("X-Request-Id", requestId);
       cors.set("Cache-Control", "no-store");
       return new Response(null, { status: 204, headers: cors });
     }
 
-    if (url.pathname === "/api/v1/health" && request.method === "GET") {
+    if (url.pathname === "/api/v1/health") {
+      if (request.method !== "GET") return methodNotAllowedResponse(requestId, cors, "GET, OPTIONS");
       return jsonResponse({ ok: true, service: SERVICE_NAME, apiVersion: API_VERSION, status: "healthy" }, 200, requestId, cors);
     }
 
 
-    if (url.pathname === "/api/v1/bootstrap" && request.method === "POST") {
+    if (url.pathname === "/api/v1/bootstrap") {
+      if (request.method !== "POST") return methodNotAllowedResponse(requestId, cors, "POST, OPTIONS");
       if (!env.DB || !env.BOOTSTRAP_SECRET || env.BOOTSTRAP_SECRET.length < 32 ||
           !env.PAIRING_RATE_LIMIT_SECRET || env.PAIRING_RATE_LIMIT_SECRET.length < 32) {
         return jsonResponse(error("SERVICE_UNAVAILABLE", "Initial account setup is not configured."), 503, requestId, cors);
@@ -151,13 +169,15 @@ export default {
       const body = await readJson(request);
       if (!body) return jsonResponse(error("INVALID_REQUEST", "A small JSON request body is required."), 400, requestId, cors);
       const secret = typeof body.secret === "string" ? body.secret : "";
-      const platform = body.platform;
+      const platform = typeof body.platform === "string" && ["windows", "android", "web"].includes(body.platform)
+        ? body.platform as "windows" | "android" | "web"
+        : null;
       const displayName = typeof body.displayName === "string" ? body.displayName.trim() : "";
       const appVersion = typeof body.appVersion === "string" ? body.appVersion.trim() : null;
       if (!constantTimeSecretEqual(secret, env.BOOTSTRAP_SECRET)) {
         return jsonResponse(error("BOOTSTRAP_SECRET_INVALID", "Initial setup credential is invalid."), 401, requestId, cors);
       }
-      if (!["windows", "android", "web"].includes(String(platform)) ||
+      if (!platform ||
           displayName.length < 1 || displayName.length > 80 ||
           (appVersion !== null && appVersion.length > 40)) {
         return jsonResponse(error("INVALID_REQUEST", "Platform, device name, or app version is invalid."), 400, requestId, cors);
@@ -165,7 +185,7 @@ export default {
 
       try {
         const result = await createInitialAccount(env.DB, {
-          platform: platform as "windows" | "android" | "web",
+          platform,
           displayName,
           appVersion,
         });
@@ -183,9 +203,15 @@ export default {
       }
     }
 
-    if (url.pathname === "/api/v1/devices/pairing-codes" && request.method === "POST") {
+    if (url.pathname === "/api/v1/devices/pairing-codes") {
+      if (request.method !== "POST") return methodNotAllowedResponse(requestId, cors, "POST, OPTIONS");
       if (!env.DB) return jsonResponse(error("SERVICE_UNAVAILABLE", "Cloud database is not configured."), 503, requestId, cors);
-      const principal = await authenticateRequest(request, env.DB);
+      let principal;
+      try {
+        principal = await authenticateRequest(request, env.DB);
+      } catch {
+        return jsonResponse(error("SERVICE_UNAVAILABLE", "Authentication is unavailable."), 503, requestId, cors);
+      }
       if (!principal) return jsonResponse(error("UNAUTHORIZED", "A valid device session is required."), 401, requestId, cors);
       try {
         const issued = await issuePairingCode(env.DB, principal);
@@ -195,14 +221,15 @@ export default {
       }
     }
 
-    if (url.pathname === "/api/v1/devices/enroll" && request.method === "POST") {
+    if (url.pathname === "/api/v1/devices/enroll") {
+      if (request.method !== "POST") return methodNotAllowedResponse(requestId, cors, "POST, OPTIONS");
       if (!env.DB || !env.PAIRING_RATE_LIMIT_SECRET || env.PAIRING_RATE_LIMIT_SECRET.length < 32) {
         return jsonResponse(error("SERVICE_UNAVAILABLE", "Device enrollment is not configured."), 503, requestId, cors);
       }
       const ip = request.headers.get("CF-Connecting-IP");
       if (!ip) return jsonResponse(error("BAD_REQUEST", "Caller network identity is unavailable."), 400, requestId, cors);
-      const callerKeyHash = await hashCaller(ip, env.PAIRING_RATE_LIMIT_SECRET);
       try {
+        const callerKeyHash = await hashCaller(ip, env.PAIRING_RATE_LIMIT_SECRET);
         if (!await allowPairingAttempt(env.DB, callerKeyHash)) {
           return jsonResponse(error("RATE_LIMITED", "Too many pairing attempts. Try again later."), 429, requestId, cors);
         }
@@ -213,11 +240,14 @@ export default {
       const body = await readJson(request);
       if (!body) return jsonResponse(error("INVALID_REQUEST", "A small JSON request body is required."), 400, requestId, cors);
       const code = typeof body.code === "string" ? body.code : "";
-      const platform = body.platform;
+      const platform = typeof body.platform === "string" && ["windows", "android", "web"].includes(body.platform)
+        ? body.platform as "windows" | "android" | "web"
+        : null;
       const displayName = typeof body.displayName === "string" ? body.displayName.trim() : "";
-      const appVersion = typeof body.appVersion === "string" ? body.appVersion.trim() : null;
+      const trimmedAppVersion = typeof body.appVersion === "string" ? body.appVersion.trim() : "";
+      const appVersion = trimmedAppVersion.length > 0 ? trimmedAppVersion : null;
       if (!/^[A-HJ-NP-Z2-9]{10}$/i.test(code) ||
-          !["windows", "android", "web"].includes(String(platform)) ||
+          !platform ||
           displayName.length < 1 || displayName.length > 80 ||
           (appVersion !== null && appVersion.length > 40)) {
         return jsonResponse(error("INVALID_REQUEST", "Pairing code, platform, display name, or app version is invalid."), 400, requestId, cors);
@@ -228,17 +258,21 @@ export default {
         if (!accountId) return jsonResponse(error("PAIRING_CODE_INVALID", "Pairing code is invalid, expired, or already used."), 400, requestId, cors);
         const deviceId = crypto.randomUUID();
         const now = Math.floor(Date.now() / 1000);
-        await env.DB.prepare(
-          "INSERT INTO devices (id, account_id, platform, display_name, app_version, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-        ).bind(deviceId, accountId, platform, displayName, appVersion, now, now).run();
-        const session = await createAccessSession(env.DB, accountId, deviceId, now);
+        const session = await prepareAccessSession(env.DB, accountId, deviceId, now);
+        await env.DB.batch([
+          env.DB.prepare(
+            "INSERT INTO devices (id, account_id, platform, display_name, app_version, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+          ).bind(deviceId, accountId, platform, displayName, appVersion, now, now),
+          session.statement,
+        ]);
         return jsonResponse({ ok: true, device: { id: deviceId, platform, displayName }, accessToken: session.token, expiresAt: session.expiresAt }, 201, requestId, cors);
       } catch {
         return jsonResponse(error("ENROLLMENT_FAILED", "Device enrollment could not be completed. Request a new pairing code and try again."), 503, requestId, cors);
       }
     }
 
-    if (url.pathname === "/api/v1/devices/heartbeat" && request.method === "POST") {
+    if (url.pathname === "/api/v1/devices/heartbeat") {
+      if (request.method !== "POST") return methodNotAllowedResponse(requestId, cors, "POST, OPTIONS");
       if (!env.DB) return jsonResponse(error("SERVICE_UNAVAILABLE", "Cloud database is not configured."), 503, requestId, cors);
       let principal;
       try {
@@ -256,7 +290,8 @@ export default {
       }
     }
 
-    if (url.pathname === "/api/v1/devices" && request.method === "GET") {
+    if (url.pathname === "/api/v1/devices") {
+      if (request.method !== "GET") return methodNotAllowedResponse(requestId, cors, "GET, OPTIONS");
       if (!env.DB) return jsonResponse(error("SERVICE_UNAVAILABLE", "Cloud database is not configured."), 503, requestId, cors);
       let principal;
       try {
@@ -274,42 +309,49 @@ export default {
     }
 
     const devicePathPrefix = "/api/v1/devices/";
-    if (url.pathname.startsWith(devicePathPrefix) && request.method === "DELETE") {
-      if (!env.DB) return jsonResponse(error("SERVICE_UNAVAILABLE", "Cloud database is not configured."), 503, requestId, cors);
+    if (url.pathname.startsWith(devicePathPrefix)) {
       const deviceId = url.pathname.slice(devicePathPrefix.length);
-      let principal;
-      try {
-        principal = await authenticateRequest(request, env.DB);
-      } catch {
-        return jsonResponse(error("SERVICE_UNAVAILABLE", "Authentication is unavailable."), 503, requestId, cors);
-      }
-      if (!principal) return jsonResponse(error("UNAUTHORIZED", "A valid device session is required."), 401, requestId, cors);
-      if (!deviceId || deviceId.includes("/") || !isValidDeviceId(deviceId)) {
-        return jsonResponse(error("INVALID_REQUEST", "Device ID is invalid."), 400, requestId, cors);
-      }
-      try {
-        const result = await revokeDevice(env.DB, principal.accountId, deviceId);
-        if (result.status === "not_found") {
-          return jsonResponse(error("DEVICE_NOT_FOUND", "Device not found."), 404, requestId, cors);
+      if (!deviceId.includes("/")) {
+        if (request.method !== "DELETE") return methodNotAllowedResponse(requestId, cors, "DELETE, OPTIONS");
+        if (!env.DB) return jsonResponse(error("SERVICE_UNAVAILABLE", "Cloud database is not configured."), 503, requestId, cors);
+        let principal;
+        try {
+          principal = await authenticateRequest(request, env.DB);
+        } catch {
+          return jsonResponse(error("SERVICE_UNAVAILABLE", "Authentication is unavailable."), 503, requestId, cors);
         }
-        return jsonResponse(
-          {
-            ok: true,
-            device: result.device,
-            alreadyRevoked: result.status === "already_revoked",
-            currentSessionRevoked: principal.deviceId === deviceId,
-          },
-          200,
-          requestId,
-          cors,
-        );
-      } catch {
-        return jsonResponse(error("DEVICES_UNAVAILABLE", "Device could not be revoked."), 503, requestId, cors);
+        if (!principal) return jsonResponse(error("UNAUTHORIZED", "A valid device session is required."), 401, requestId, cors);
+        if (!deviceId || !isValidDeviceId(deviceId)) {
+          return jsonResponse(error("INVALID_REQUEST", "Device ID is invalid."), 400, requestId, cors);
+        }
+        const canonicalDeviceId = deviceId.toLowerCase();
+        try {
+          const result = await revokeDevice(env.DB, principal.accountId, canonicalDeviceId);
+          if (result.status === "not_found") {
+            return jsonResponse(error("DEVICE_NOT_FOUND", "Device not found."), 404, requestId, cors);
+          }
+          return jsonResponse(
+            {
+              ok: true,
+              device: result.device,
+              alreadyRevoked: result.status === "already_revoked",
+              currentSessionRevoked: principal.deviceId.toLowerCase() === canonicalDeviceId,
+            },
+            200,
+            requestId,
+            cors,
+          );
+        } catch {
+          return jsonResponse(error("DEVICES_UNAVAILABLE", "Device could not be revoked."), 503, requestId, cors);
+        }
       }
     }
 
 
-    if (url.pathname === "/api/v1/sync" && (request.method === "GET" || request.method === "PUT")) {
+    if (url.pathname === "/api/v1/sync") {
+      if (request.method !== "GET" && request.method !== "PUT") {
+        return methodNotAllowedResponse(requestId, cors, "GET, PUT, OPTIONS");
+      }
       if (!env.DB) return jsonResponse(error("SERVICE_UNAVAILABLE", "Cloud database is not configured."), 503, requestId, cors);
       let principal;
       try {

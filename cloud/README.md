@@ -38,9 +38,11 @@ The Windows agent remains the authority for live Rust+ connections and game/serv
 - `GET /api/v1/sync` — read the authenticated account's safe settings document and revision.
 - `PUT /api/v1/sync` — create/update the complete allow-listed settings document with revision preconditions.
 
+Known routes called with an unsupported method return `405 METHOD_NOT_ALLOWED` with an `Allow` header and normal CORS headers for configured origins.
+
 Initial account bootstrap requires `BOOTSTRAP_SECRET` (at least 32 characters), a configured D1 binding, and `PAIRING_RATE_LIMIT_SECRET` (at least 32 characters). The bootstrap secret is compared server-side, is never stored or returned, and the initial account/device/session plus a singleton bootstrap claim are written in one atomic D1 batch. Only one first-account request can succeed. The setup endpoint is rate-limited to five attempts per 15-minute window using the Cloudflare caller IP. After bootstrap, remove/rotate the `BOOTSTRAP_SECRET` Worker secret; the durable D1 claim still prevents reuse.
 
-Enrollment requires a configured D1 binding and a `PAIRING_RATE_LIMIT_SECRET` of at least 32 characters. The secret is a Worker secret, never a frontend value or repository file. The endpoint hashes the Cloudflare-provided caller IP with HMAC-SHA-256 before storing a rate-limit key. The rate limiter allows five attempts per 15-minute window. Pairing codes expire after five minutes by default, are stored only as SHA-256 hashes, and can be consumed once.
+Enrollment requires a configured D1 binding and a `PAIRING_RATE_LIMIT_SECRET` of at least 32 characters. The secret is a Worker secret, never a frontend value or repository file. The endpoint hashes the Cloudflare-provided caller IP with HMAC-SHA-256 before storing a rate-limit key. The rate limiter allows five attempts per 15-minute window. Pairing codes expire after five minutes by default, are stored only as SHA-256 hashes, and can be consumed once. A code cannot be consumed when its account is not active or when the device that created it has been revoked.
 
 The pairing-code endpoint requires a valid existing device bearer session. Enrollment returns a new opaque access token once; only its hash is stored in D1. Keep that token on the enrolled device and never log it. Browser CORS remains exact-origin allow-list only.
 
@@ -69,7 +71,7 @@ Both device management routes require `Authorization: Bearer <access token>` for
 
 Responses never include access tokens, token hashes, pairing codes, or other secrets.
 
-`DELETE /api/v1/devices/{deviceId}` validates the device ID as a UUID, revokes the device owned by the authenticated account, and revokes all of its active sessions in D1. A device owned by another account is reported as `404 DEVICE_NOT_FOUND`; device IDs are never an authorization credential.
+`DELETE /api/v1/devices/{deviceId}` validates the device ID as a case-insensitive UUID, revokes the device owned by the authenticated account, and revokes all of its active sessions in D1. A device owned by another account is reported as `404 DEVICE_NOT_FOUND`; device IDs are never an authorization credential.
 
 - First revocation returns `200` with `alreadyRevoked: false`.
 - A repeated revocation is idempotent: it returns `200` with `alreadyRevoked: true` and the original `revokedAt`.
@@ -117,7 +119,7 @@ The sync allow-list explicitly excludes Rust+/Steam credentials, server profiles
 
 ## Worker project and local checks
 
-The isolated Worker project lives in `cloud/worker/`. It uses its own Wrangler configuration and Worker name, `rustcopilot-cloud-api`; it does not point at or overwrite the existing Telegram relay.
+The isolated Worker project lives in `cloud/worker/`. It uses its own Wrangler configuration and Worker name, `rustcopilot-cloud-api`; it does not point at or overwrite the existing Telegram relay. `wrangler.toml` sets `workers_dev = false`, so the Worker is not exposed on the public `workers.dev` hostname; deployment requires an explicit, reviewed route.
 
 From `cloud/worker/`:
 

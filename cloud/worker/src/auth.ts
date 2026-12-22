@@ -1,6 +1,6 @@
 const DEFAULT_SESSION_TTL_SECONDS = 60 * 60 * 24 * 7;
 
-interface D1PreparedStatement {
+export interface D1PreparedStatement {
   bind(...values: unknown[]): D1PreparedStatement;
   run(): Promise<unknown>;
   first<T = Record<string, unknown>>(): Promise<T | null>;
@@ -15,6 +15,12 @@ export interface D1Database {
 export interface AuthPrincipal {
   accountId: string;
   deviceId: string;
+}
+
+export interface AccessSessionStatement {
+  token: string;
+  expiresAt: number;
+  statement: D1PreparedStatement;
 }
 
 interface SessionRow {
@@ -33,14 +39,14 @@ export async function hashAccessToken(token: string): Promise<string> {
   return toBase64Url(new Uint8Array(digest));
 }
 
-/** Creates a 256-bit opaque bearer token. Only its SHA-256 hash is persisted. */
-export async function createAccessSession(
+/** Prepares a 256-bit opaque bearer session whose token is never stored raw. */
+export async function prepareAccessSession(
   db: D1Database,
   accountId: string,
   deviceId: string,
   nowSeconds = Math.floor(Date.now() / 1000),
   ttlSeconds = DEFAULT_SESSION_TTL_SECONDS,
-): Promise<{ token: string; expiresAt: number }> {
+): Promise<AccessSessionStatement> {
   if (!accountId || !deviceId) throw new Error("accountId and deviceId are required");
   if (!Number.isInteger(ttlSeconds) || ttlSeconds < 60 || ttlSeconds > 60 * 60 * 24 * 30) {
     throw new Error("ttlSeconds must be between 60 seconds and 30 days");
@@ -50,12 +56,24 @@ export async function createAccessSession(
   const token = toBase64Url(bytes);
   const tokenHash = await hashAccessToken(token);
   const expiresAt = nowSeconds + ttlSeconds;
-
-  await db.prepare(
+  const statement = db.prepare(
     "INSERT INTO sessions (id, account_id, device_id, token_hash, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)",
-  ).bind(crypto.randomUUID(), accountId, deviceId, tokenHash, nowSeconds, expiresAt).run();
+  ).bind(crypto.randomUUID(), accountId, deviceId, tokenHash, nowSeconds, expiresAt);
 
-  return { token, expiresAt };
+  return { token, expiresAt, statement };
+}
+
+/** Creates a 256-bit opaque bearer token. Only its SHA-256 hash is persisted. */
+export async function createAccessSession(
+  db: D1Database,
+  accountId: string,
+  deviceId: string,
+  nowSeconds = Math.floor(Date.now() / 1000),
+  ttlSeconds = DEFAULT_SESSION_TTL_SECONDS,
+): Promise<{ token: string; expiresAt: number }> {
+  const session = await prepareAccessSession(db, accountId, deviceId, nowSeconds, ttlSeconds);
+  await session.statement.run();
+  return { token: session.token, expiresAt: session.expiresAt };
 }
 
 /** Returns an authenticated principal only for active, unexpired sessions on active devices/accounts. */
