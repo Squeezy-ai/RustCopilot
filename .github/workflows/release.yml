@@ -19,12 +19,12 @@ jobs:
         shell: pwsh
         run: |
           $tag = "${{ github.ref_name }}"
-          if ($tag -notmatch '^v(?<version>(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*))$') {
+          if ($tag -notmatch '^v(?<version>(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))$') {
             throw "Release tag must use semantic version format vX.Y.Z; received: $tag"
           }
           $tagVersion = $Matches.version
           $cargoManifest = Get-Content "app/src-tauri/Cargo.toml" -Raw
-          $cargoMatch = [regex]::Match($cargoManifest, '(?m)^version\\s*=\\s*"([^"]+)"')
+          $cargoMatch = [regex]::Match($cargoManifest, '(?m)^version\s*=\s*"([^"]+)"')
           if (!$cargoMatch.Success) { throw "Could not read package version from app/src-tauri/Cargo.toml" }
           $cargoVersion = $cargoMatch.Groups[1].Value
           $tauriVersion = (Get-Content "app/src-tauri/tauri.conf.json" -Raw | ConvertFrom-Json).version
