@@ -1,17 +1,24 @@
-import { authenticateRequest, prepareAccessSession, revokeAccessSession, type D1Database } from "./auth";
+import { authenticateRequest, hashAccessToken, prepareAccessSession, revokeAccessSession, type D1Database } from "./auth";
 import { createInitialAccount } from "./bootstrap";
 import { issuePairingCode, consumePairingCode } from "./pairing";
-import { allowPairingAttempt } from "./pairing-rate-limit";
+import { allowPairingAttempt, allowRateLimitedAttempt } from "./pairing-rate-limit";
 import { isValidDeviceId, listDevices, revokeDevice } from "./devices";
 import { readSyncDocument, validateSyncDocument, writeSyncDocument } from "./sync";
 import { recordDeviceHeartbeat } from "./heartbeat";
 import { getAccountOverview } from "./account";
+import { verifyGoogleIdToken } from "./google-oidc";
+import { createOidcTransaction, consumeOidcTransaction, isOidcLinkSessionActive } from "./oidc-transactions";
+import { createGoogleAuthorizationUrl, createPkceVerifier, exchangeGoogleAuthorizationCode, linkGoogleIdentity, createGoogleLoginHandoff, consumeGoogleLoginHandoff, createGoogleLoginSessionForSubject } from "./google-auth";
 
 export interface Env {
   ALLOWED_ORIGINS?: string;
   DB?: D1Database;
   PAIRING_RATE_LIMIT_SECRET?: string;
   BOOTSTRAP_SECRET?: string;
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
+  GOOGLE_REDIRECT_URI?: string;
+  WEB_APP_REDIRECT_URI?: string;
 }
 
 const SERVICE_NAME = "rustcopilot-cloud-api";
@@ -34,9 +41,51 @@ function configuredOrigins(value?: string): Set<string> {
   return new Set((value ?? "").split(",").map((origin) => origin.trim()).filter(Boolean));
 }
 
+function webAppRedirectBase(env: Env): URL | null {
+  if (!env.WEB_APP_REDIRECT_URI) return null;
+  try {
+    const target = new URL(env.WEB_APP_REDIRECT_URI);
+    const localHttp = target.protocol === "http:" &&
+      (target.hostname === "localhost" || target.hostname === "127.0.0.1");
+    if ((!localHttp && target.protocol !== "https:") ||
+        target.username || target.password || target.search || target.hash ||
+        !configuredOrigins(env.ALLOWED_ORIGINS).has(target.origin)) return null;
+    return target;
+  } catch {
+    return null;
+  }
+}
+
+function oauthRedirectResponse(
+  env: Env,
+  fragment: Record<string, string>,
+  clearCookie: string,
+  requestId: string,
+): Response {
+  const target = webAppRedirectBase(env);
+  if (!target) {
+    return jsonResponse(error("SERVICE_UNAVAILABLE", "The web application redirect is not configured for an allowed origin."), 503, requestId, {
+      "Set-Cookie": clearCookie,
+    });
+  }
+  target.hash = new URLSearchParams(fragment).toString();
+  return new Response(null, {
+    status: 303,
+    headers: {
+      Location: target.toString(),
+      "Set-Cookie": clearCookie,
+      "Cache-Control": "no-store",
+      "Referrer-Policy": "no-referrer",
+      "X-Content-Type-Options": "nosniff",
+      "X-Request-Id": requestId,
+    },
+  });
+}
+
 function corsHeaders(origin: string): Headers {
   const headers = new Headers();
   headers.set("Access-Control-Allow-Origin", origin);
+  headers.set("Access-Control-Allow-Credentials", "true");
   headers.set("Vary", "Origin");
   headers.set("Access-Control-Allow-Methods", ALLOWED_METHODS);
   headers.set("Access-Control-Allow-Headers", ALLOWED_HEADERS);
@@ -103,6 +152,51 @@ async function readJson(request: Request, maxBytes = MAX_BODY_BYTES): Promise<Re
   }
 }
 
+
+async function readForm(request: Request, maxBytes = 1024): Promise<URLSearchParams | null> {
+  const contentType = request.headers.get("Content-Type")?.split(";")[0]?.trim().toLowerCase();
+  if (contentType !== "application/x-www-form-urlencoded") return null;
+  const lengthHeader = request.headers.get("Content-Length");
+  if (lengthHeader !== null && (!/^[0-9]+$/.test(lengthHeader.trim()) || Number(lengthHeader) > maxBytes)) return null;
+  if (!request.body) return null;
+
+  let reader: ReadableStreamDefaultReader<Uint8Array>;
+  try {
+    reader = request.body.getReader();
+  } catch {
+    return null;
+  }
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        await reader.cancel();
+        return null;
+      }
+      chunks.push(value);
+    }
+  } catch {
+    return null;
+  } finally {
+    reader.releaseLock();
+  }
+
+  const bytes = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  try {
+    return new URLSearchParams(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  } catch {
+    return null;
+  }
+}
 
 function constantTimeSecretEqual(candidate: string, expected: string): boolean {
   const left = new TextEncoder().encode(candidate);
@@ -220,6 +314,161 @@ export default {
         return jsonResponse({ ok: true, account }, 200, requestId, cors);
       } catch {
         return jsonResponse(error("ACCOUNT_UNAVAILABLE", "Account details could not be loaded."), 503, requestId, cors);
+      }
+    }
+
+    if (url.pathname === "/api/v1/auth/google/start" || url.pathname === "/api/v1/auth/google/link/start") {
+      const isLink = url.pathname === "/api/v1/auth/google/link/start";
+      if (request.method !== (isLink ? "POST" : "GET")) return methodNotAllowedResponse(requestId, cors, isLink ? "POST, OPTIONS" : "GET, OPTIONS");
+      if (!env.DB || !env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET || !env.GOOGLE_REDIRECT_URI) return jsonResponse(error("SERVICE_UNAVAILABLE", "Google sign-in is not configured."), 503, requestId, cors);
+      if (!webAppRedirectBase(env)) return jsonResponse(error("SERVICE_UNAVAILABLE", "The web application redirect must use HTTPS and an origin listed in ALLOWED_ORIGINS."), 503, requestId, cors);
+      let redirectUri: URL;
+      try { redirectUri = new URL(env.GOOGLE_REDIRECT_URI); } catch { return jsonResponse(error("SERVICE_UNAVAILABLE", "Google sign-in is not configured."), 503, requestId, cors); }
+      if (redirectUri.protocol !== "https:" && redirectUri.hostname !== "localhost" && redirectUri.hostname !== "127.0.0.1") return jsonResponse(error("SERVICE_UNAVAILABLE", "Google redirect URI must use HTTPS."), 503, requestId, cors);
+
+      const webCodeChallenge = isLink ? null : url.searchParams.get("code_challenge");
+      if (!isLink && (!webCodeChallenge || !/^[A-Za-z0-9_-]{43}$/.test(webCodeChallenge))) {
+        return jsonResponse(error("INVALID_REQUEST", "A valid web client PKCE code_challenge is required."), 400, requestId, cors);
+      }
+
+      let accountId: string | null = null;
+      let deviceId: string | null = null;
+      let sessionTokenHash: string | null = null;
+      const isFormNavigation = isLink &&
+        request.headers.get("Content-Type")?.split(";")[0]?.trim().toLowerCase() === "application/x-www-form-urlencoded";
+      if (isFormNavigation && origin !== webAppRedirectBase(env)?.origin) {
+        return jsonResponse(error("ORIGIN_NOT_ALLOWED", "Account linking form submissions must originate from the configured web app."), 403, requestId, cors);
+      }
+      if (isLink) {
+        let token = request.headers.get("Authorization")?.match(/^Bearer ([A-Za-z0-9_-]{43})$/)?.[1] ?? null;
+        if (isFormNavigation) {
+          const form = await readForm(request);
+          const tokens = form?.getAll("access_token") ?? [];
+          token = tokens.length === 1 && [...(form?.keys() ?? [])].length === 1 ? tokens[0] : null;
+        }
+        if (!token || !/^[A-Za-z0-9_-]{43}$/.test(token)) {
+          return jsonResponse(error("UNAUTHORIZED", "A valid device session is required to link Google."), 401, requestId, cors);
+        }
+        const authRequest = isFormNavigation
+          ? new Request(request.url, { headers: { Authorization: "Bearer " + token } })
+          : request;
+        let principal;
+        try { principal = await authenticateRequest(authRequest, env.DB); } catch { return jsonResponse(error("SERVICE_UNAVAILABLE", "Authentication is unavailable."), 503, requestId, cors); }
+        if (!principal) return jsonResponse(error("UNAUTHORIZED", "A valid device session is required to link Google."), 401, requestId, cors);
+        accountId = principal.accountId;
+        deviceId = principal.deviceId;
+        sessionTokenHash = await hashAccessToken(token);
+      }
+      if (!env.PAIRING_RATE_LIMIT_SECRET || env.PAIRING_RATE_LIMIT_SECRET.length < 32) {
+        return jsonResponse(error("SERVICE_UNAVAILABLE", "Google sign-in rate limiting is not configured."), 503, requestId, cors);
+      }
+      const callerIp = request.headers.get("CF-Connecting-IP");
+      if (!callerIp) return jsonResponse(error("BAD_REQUEST", "Caller network identity is unavailable."), 400, requestId, cors);
+      try {
+        const callerKeyHash = await hashCaller("google-oauth-start:" + callerIp, env.PAIRING_RATE_LIMIT_SECRET);
+        if (!await allowRateLimitedAttempt(env.DB, callerKeyHash)) {
+          return jsonResponse(error("RATE_LIMITED", "Too many Google sign-in attempts. Try again later."), 429, requestId, cors);
+        }
+      } catch {
+        return jsonResponse(error("SERVICE_UNAVAILABLE", "Google sign-in rate limiting is unavailable."), 503, requestId, cors);
+      }
+      try {
+        const transaction = await createOidcTransaction(env.DB, accountId, deviceId, sessionTokenHash, undefined, webCodeChallenge);
+        const verifier = createPkceVerifier();
+        const authorizationUrl = await createGoogleAuthorizationUrl({ clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET, redirectUri: env.GOOGLE_REDIRECT_URI }, transaction.state, transaction.nonce, verifier);
+        const headers = new Headers(cors);
+        headers.append("Set-Cookie", "__Host-rc_google_oidc=" + transaction.state + "." + verifier + "; Path=/; Max-Age=600; HttpOnly; Secure; SameSite=Lax");
+        headers.set("Cache-Control", "no-store");
+        if (isLink && isFormNavigation) {
+          headers.set("Location", authorizationUrl);
+          headers.set("Referrer-Policy", "no-referrer");
+          return new Response(null, { status: 303, headers });
+        }
+        if (isLink) return jsonResponse({ ok: true, authorizationUrl }, 200, requestId, headers);
+        headers.set("Location", authorizationUrl);
+        return new Response(null, { status: 302, headers });
+      } catch { return jsonResponse(error("GOOGLE_SIGN_IN_UNAVAILABLE", "Google sign-in could not be started."), 503, requestId, cors); }
+    }
+
+    if (url.pathname === "/api/v1/auth/google/callback") {
+      if (request.method !== "GET") return methodNotAllowedResponse(requestId, cors, "GET, OPTIONS");
+      const clearCookie = "__Host-rc_google_oidc=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax";
+      const finish = (fragment: Record<string, string>, status: number): Response => {
+        if (!env.WEB_APP_REDIRECT_URI || !webAppRedirectBase(env)) {
+          const headers = new Headers(cors);
+          headers.append("Set-Cookie", clearCookie);
+          return jsonResponse(error("SERVICE_UNAVAILABLE", "The web application redirect is not configured for an allowed origin."), 503, requestId, headers);
+        }
+        const response = oauthRedirectResponse(env, fragment, clearCookie, requestId);
+        if (status >= 400 && response.status === 503) return response;
+        return response;
+      };
+      if (!env.DB || !env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET || !env.GOOGLE_REDIRECT_URI) {
+        return finish({ google_error: "GOOGLE_SIGN_IN_UNAVAILABLE" }, 503);
+      }
+      const state = url.searchParams.get("state") ?? "";
+      const code = url.searchParams.get("code") ?? "";
+      if (url.searchParams.has("error") || !code || !/^[A-Za-z0-9_-]{43}$/.test(state) || code.length > 4096) {
+        return finish({ google_error: "GOOGLE_AUTHORIZATION_FAILED" }, 400);
+      }
+      const cookie = request.headers.get("Cookie")?.split(";").map((part) => part.trim()).find((part) => part.startsWith("__Host-rc_google_oidc="))?.slice("__Host-rc_google_oidc=".length) ?? "";
+      const cookieParts = cookie.split(".");
+      if (cookieParts.length !== 2 || !constantTimeSecretEqual(cookieParts[0], state) || !/^[A-Za-z0-9_-]{43}$/.test(cookieParts[1])) {
+        return finish({ google_error: "OIDC_STATE_INVALID" }, 400);
+      }
+      try {
+        const transaction = await consumeOidcTransaction(env.DB, state);
+        if (!transaction) return finish({ google_error: "OIDC_STATE_INVALID" }, 400);
+        const config = { clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET, redirectUri: env.GOOGLE_REDIRECT_URI };
+        const idToken = await exchangeGoogleAuthorizationCode(code, cookieParts[1], config);
+        const identity = await verifyGoogleIdToken(idToken, config.clientId, transaction.nonceHash);
+        if (transaction.accountId) {
+          if (!await isOidcLinkSessionActive(env.DB, transaction)) {
+            return finish({ google_error: "OIDC_LINK_SESSION_REVOKED" }, 401);
+          }
+          await linkGoogleIdentity(env.DB, transaction.accountId, identity);
+          return finish({ google_link: "success" }, 200);
+        }
+        if (!transaction.webCodeChallenge) {
+          return finish({ google_error: "WEB_LOGIN_CHALLENGE_MISSING" }, 400);
+        }
+        const handoffCode = await createGoogleLoginHandoff(env.DB, identity.subject, transaction.webCodeChallenge);
+        return finish({ auth_code: handoffCode }, 200);
+      } catch {
+        return finish({ google_error: "GOOGLE_SIGN_IN_FAILED" }, 401);
+      }
+    }
+
+    if (url.pathname === "/api/v1/auth/google/exchange") {
+      if (request.method !== "POST") return methodNotAllowedResponse(requestId, cors, "POST, OPTIONS");
+      if (!env.DB || !env.PAIRING_RATE_LIMIT_SECRET || env.PAIRING_RATE_LIMIT_SECRET.length < 32) {
+        return jsonResponse(error("SERVICE_UNAVAILABLE", "Google login exchange is not configured."), 503, requestId, cors);
+      }
+      const callerIp = request.headers.get("CF-Connecting-IP");
+      if (!callerIp) return jsonResponse(error("BAD_REQUEST", "Caller network identity is unavailable."), 400, requestId, cors);
+      try {
+        const callerKeyHash = await hashCaller("google-oauth-exchange:" + callerIp, env.PAIRING_RATE_LIMIT_SECRET);
+        if (!await allowRateLimitedAttempt(env.DB, callerKeyHash)) {
+          return jsonResponse(error("RATE_LIMITED", "Too many Google login exchange attempts. Try again later."), 429, requestId, cors);
+        }
+      } catch {
+        return jsonResponse(error("SERVICE_UNAVAILABLE", "Google login exchange rate limiting is unavailable."), 503, requestId, cors);
+      }
+      const body = await readJson(request, 1024);
+      if (!body) return jsonResponse(error("INVALID_REQUEST", "A JSON handoff code and PKCE verifier are required."), 400, requestId, cors);
+      const handoffCode = typeof body.code === "string" ? body.code : "";
+      const verifier = typeof body.verifier === "string" ? body.verifier : "";
+      if (!/^[A-Za-z0-9_-]{43}$/.test(handoffCode) || !/^[A-Za-z0-9._~-]{43,128}$/.test(verifier)) {
+        return jsonResponse(error("INVALID_REQUEST", "The Google login handoff is invalid."), 400, requestId, cors);
+      }
+      try {
+        const subject = await consumeGoogleLoginHandoff(env.DB, handoffCode, verifier);
+        if (!subject) return jsonResponse(error("GOOGLE_HANDOFF_INVALID", "The Google login handoff is invalid, expired, or already used."), 401, requestId, cors);
+        const session = await createGoogleLoginSessionForSubject(env.DB, subject);
+        if (!session) return jsonResponse(error("GOOGLE_ACCOUNT_NOT_LINKED", "This Google account is not linked to an active RustCopilot account."), 403, requestId, cors);
+        return jsonResponse({ ok: true, deviceId: session.deviceId, accessToken: session.token, expiresAt: session.expiresAt }, 200, requestId, cors);
+      } catch {
+        return jsonResponse(error("GOOGLE_LOGIN_UNAVAILABLE", "A web session could not be created."), 503, requestId, cors);
       }
     }
 
