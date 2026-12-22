@@ -7,12 +7,16 @@ describe("OIDC transaction creation", () => {
     const prepared: Array<{ sql: string; values: unknown[] }> = [];
     let batchSize = 0;
     const db = {
-      prepare: (sql: string) => ({
-        bind: (...values: unknown[]) => {
-          prepared.push({ sql, values });
-          return { sql, values };
-        },
-      }),
+      prepare: (sql: string) => {
+        const statement = { sql, values: [] as unknown[] };
+        prepared.push(statement);
+        return {
+          bind: (...values: unknown[]) => {
+            statement.values = values;
+            return statement;
+          },
+        };
+      },
       batch: async (statements: unknown[]) => {
         batchSize = statements.length;
         return [];
