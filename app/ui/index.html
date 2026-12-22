@@ -380,6 +380,11 @@
   .about-dev .ad-role { font-size: 12px; color: var(--muted); margin-top: 5px; }
   .about-dev .ad-mail { font-size: 12px; color: var(--accent-light); margin-top: 7px; user-select: text; -webkit-user-select: text; }
 
+  /* всплывающие уведомления */
+  .toast-stack { position: fixed; right: 18px; bottom: 18px; display: flex; flex-direction: column; gap: 8px; z-index: 9999; pointer-events: none; }
+  .toast { max-width: 360px; padding: 10px 14px; border-radius: 10px; background: var(--panel); border: 1px solid var(--border); box-shadow: 0 8px 24px rgba(0,0,0,.45); font-size: 12px; color: var(--text); }
+  .toast-title { font-weight: 700; margin-bottom: 2px; color: var(--accent-light); }
+
 </style>
 </head>
 <body>
@@ -882,6 +887,7 @@
   </div>
 
 
+<div id="toast-stack" class="toast-stack"></div>
 <script src="app.js"></script>
 </body>
 </html>

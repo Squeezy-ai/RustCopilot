@@ -313,10 +313,17 @@ pub fn spawn_bot(
                                     _ => None,
                                 };
                                 if let Some(text) = handled {
+                                    // When all chats are allowed, reply to the chat
+                                    // that sent the command (allowed_chat_id is empty).
+                                    let target_chat = if allowed_chat_id.is_empty() {
+                                        update.chat_id.as_str()
+                                    } else {
+                                        allowed_chat_id.as_str()
+                                    };
                                     if let Err(e) = telegram::send_with_markup(
                                         &client,
                                         &bot_token,
-                                        &allowed_chat_id,
+                                        target_chat,
                                         &text,
                                         &telegram::main_keyboard(),
                                     )

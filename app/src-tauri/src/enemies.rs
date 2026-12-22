@@ -64,8 +64,13 @@ const MIN_STEAM_ID64: u64 = 76_561_197_960_265_728;
 /// `https://battlemetrics.com/players/{id}` (возвращает BM id как число).
 pub fn parse_player_input(input: &str) -> Option<u64> {
     let s = input.trim();
-    const BM_PREFIX: &str = "https://battlemetrics.com/players/";
-    if let Some(rest) = s.strip_prefix(BM_PREFIX) {
+    const BM_PREFIXES: &[&str] = &[
+        "https://battlemetrics.com/players/",
+        "https://www.battlemetrics.com/players/",
+        "http://battlemetrics.com/players/",
+        "http://www.battlemetrics.com/players/",
+    ];
+    if let Some(rest) = BM_PREFIXES.iter().find_map(|p| s.strip_prefix(p)) {
         // Обрезаем хвост до следующего `/`, `?` или `#`.
         let id_str: String = rest
             .chars()
@@ -377,6 +382,15 @@ mod tests {
         assert_eq!(
             parse_player_input("https://battlemetrics.com/players/7654321?include=server"),
             Some(7654321)
+        );
+        // Разные формы ссылки: www и http.
+        assert_eq!(
+            parse_player_input("https://www.battlemetrics.com/players/987654"),
+            Some(987654)
+        );
+        assert_eq!(
+            parse_player_input("http://battlemetrics.com/players/321"),
+            Some(321)
         );
         // Ссылка не с той страницы.
         assert_eq!(parse_player_input("https://battlemetrics.com/servers/1"), None);

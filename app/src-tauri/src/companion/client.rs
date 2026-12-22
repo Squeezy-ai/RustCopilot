@@ -37,6 +37,7 @@ pub async fn run_connection(
 ) {
     let mut backoff = Duration::from_secs(2);
     loop {
+        let session_started = std::time::Instant::now();
         match session(&profile, &state, &mut rx, &event_tx).await {
             Ok(()) => {
                 // graceful exit only when command channel closed
@@ -56,6 +57,10 @@ pub async fn run_connection(
         }
         if rx.is_closed() {
             break;
+        }
+        // A connection that worked for a while should reconnect fast again.
+        if session_started.elapsed() >= Duration::from_secs(30) {
+            backoff = Duration::from_secs(2);
         }
         tokio::time::sleep(backoff).await;
         backoff = (backoff * 2).min(Duration::from_secs(60));
@@ -237,7 +242,7 @@ async fn session(
                             if let Some(err) = &resp.error {
                                 tracing::warn!(server = %profile.name, kind = pend.kind, "error response: {}", err.error);
                             }
-                            apply_response(state, event_tx, pend.kind, pend.entity_id, resp);
+                            apply_response(state, event_tx, &profile.name, pend.kind, pend.entity_id, resp);
                         }
                         if let Some(bc) = app.broadcast {
                             apply_broadcast(state, event_tx, profile, bc);
@@ -256,6 +261,7 @@ async fn session(
 fn apply_response(
     state: &Arc<RwLock<ServerState>>,
     event_tx: &mpsc::UnboundedSender<client_events::Event>,
+    server: &str,
     kind: &str,
     entity_id: Option<u32>,
     resp: super::proto::AppResponse,
@@ -287,7 +293,12 @@ fn apply_response(
         }
         "getMapMarkers" => {
             if let Some(mm) = resp.map_markers {
-                event_tx.send(client_events::Event::MarkersUpdated(mm.markers.clone())).ok();
+                event_tx
+                    .send(client_events::Event::MarkersUpdated {
+                        server: server.to_string(),
+                        markers: mm.markers.clone(),
+                    })
+                    .ok();
                 s.markers = mm.markers;
             }
         }

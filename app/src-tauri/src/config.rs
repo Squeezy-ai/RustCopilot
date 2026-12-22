@@ -2,7 +2,7 @@ use anyhow::Context;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 mod u64_string {
-    use serde::{Deserialize, Deserializer, Serializer};
+    use serde::{Deserializer, Serializer};
     use serde::de::{self, Visitor};
     use std::fmt;
 
@@ -73,14 +73,17 @@ fn default_enabled() -> bool {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
 pub struct TelegramCfg {
     pub bot_token: String,
     pub chat_id: String,
 }
 
+/// Missing fields in older/edited config files fall back to defaults instead
+/// of failing the whole config parse.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
 pub struct NotificationsCfg {
-    #[serde(default)]
     pub telegram: TelegramCfg,
     /// Full Discord webhook URL
     pub discord_webhook: String,
@@ -95,6 +98,7 @@ pub struct NotificationsCfg {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct UiCfg {
     pub theme: String,
     pub font_scale: f32,
@@ -125,6 +129,7 @@ pub struct Config {
 /// Учетные данные FCM-спаривания: по ним Rust+ присылает server_id и
 /// player_token при добавлении сервера в мобильном Rust Companion.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
 pub struct FcmCredentials {
     pub gcm_android_id: String,
     pub gcm_security_token: String,
@@ -158,7 +163,7 @@ impl Config {
             return Ok(cfg);
         }
         let raw = std::fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
-        let mut cfg: Config = toml::from_str(&raw).with_context(|| format!("parse {}", path.display()))?;
+        let mut cfg = parse_config(&raw).with_context(|| format!("parse {}", path.display()))?;
         // Миграция старого дефолта: тема по умолчанию теперь PRO Dark (как в старой версии).
         if cfg.ui.theme == "Dark" {
             cfg.ui.theme = "PRO Dark".into();
@@ -167,10 +172,114 @@ impl Config {
     }
 
     pub fn save(&self) -> anyhow::Result<()> {
-        let dir = Self::dir();
-        std::fs::create_dir_all(&dir)?;
-        let raw = toml::to_string_pretty(self)?;
-        std::fs::write(Self::path(), raw)?;
-        Ok(())
+        save_to_path(self, &Self::path())
+    }
+}
+
+fn parse_config(raw: &str) -> anyhow::Result<Config> {
+    Ok(toml::from_str(raw)?)
+}
+
+/// Saves atomically. If the existing file cannot be parsed (for example after
+/// a manual edit), keep a `.bak` copy first so user data is not lost.
+fn save_to_path(cfg: &Config, path: &std::path::Path) -> anyhow::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    if path.exists() {
+        let existing = std::fs::read_to_string(path).unwrap_or_default();
+        if parse_config(&existing).is_err() {
+            let backup = path.with_extension("toml.bak");
+            if !backup.exists() {
+                std::fs::copy(path, &backup)
+                    .with_context(|| format!("backup {}", path.display()))?;
+            }
+            tracing::warn!(
+                "existing config could not be parsed, saved backup to {}",
+                backup.display()
+            );
+        }
+    }
+    let raw = toml::to_string_pretty(cfg)?;
+    let tmp = path.with_extension("toml.tmp");
+    std::fs::write(&tmp, raw).with_context(|| format!("write {}", tmp.display()))?;
+    std::fs::rename(&tmp, path)
+        .with_context(|| format!("replace {}", path.display()))?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn partial_notifications_and_ui_keep_defaults() {
+        let raw = r#"
+servers = []
+
+[notifications]
+discord_webhook = "https://example.invalid/hook"
+
+[notifications.telegram]
+bot_token = "token"
+
+[ui]
+theme = "PRO Dark"
+"#;
+        let cfg = parse_config(raw).expect("old/partial config must still parse");
+        assert_eq!(cfg.notifications.discord_webhook, "https://example.invalid/hook");
+        assert_eq!(cfg.notifications.telegram.bot_token, "token");
+        assert_eq!(cfg.notifications.telegram.chat_id, "");
+        assert!(!cfg.notifications.on_tracker);
+        assert_eq!(cfg.ui.font_scale, 1.0);
+    }
+
+    #[test]
+    fn save_keeps_backup_of_unparseable_config() {
+        let dir = std::env::temp_dir().join("rustcopilotpro_config_tests");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        std::fs::write(&path, "this is not valid toml = [").unwrap();
+        let cfg = Config::default();
+        save_to_path(&cfg, &path).unwrap();
+        let backup = path.with_extension("toml.bak");
+        assert!(backup.exists());
+        assert_eq!(
+            std::fs::read_to_string(&backup).unwrap(),
+            "this is not valid toml = ["
+        );
+        assert!(parse_config(&std::fs::read_to_string(&path).unwrap()).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_and_load_roundtrip_preserves_fcm_and_servers() {
+        let dir = std::env::temp_dir().join("rustcopilotpro_config_roundtrip");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        let mut cfg = Config::default();
+        cfg.servers.push(ServerProfile {
+            id: "s1".into(),
+            name: "Server".into(),
+            server_id: "1".into(),
+            player_token: 42,
+            steam_id: 76561198000000000,
+            ip: None,
+            port: None,
+            demo: false,
+            enabled: true,
+        });
+        cfg.fcm = Some(FcmCredentials {
+            auth_token: "secret".into(),
+            ..Default::default()
+        });
+        save_to_path(&cfg, &path).unwrap();
+        let loaded = parse_config(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(loaded.servers.len(), 1);
+        assert_eq!(loaded.servers[0].steam_id, 76561198000000000);
+        assert_eq!(loaded.fcm.unwrap().auth_token, "secret");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
