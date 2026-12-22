@@ -99,31 +99,76 @@ export async function finishGoogleLogin(apiBaseUrl: string): Promise<GoogleLogin
   return { deviceId: result.deviceId, expiresAt: result.expiresAt };
 }
 
-/** Starts account linking from an authenticated web session and navigates to Google's consent page. */
-export async function beginGoogleAccountLink(apiBaseUrl: string, accessToken: string): Promise<void> {
+/** Starts account linking in a popup, keeping the main tab's in-memory session alive. */
+export async function beginGoogleAccountLink(apiBaseUrl: string, accessToken: string): Promise<"linked"> {
   if (!accessToken) throw new Error("An active RustCopilot session is required.");
-  const response = await fetch(API_BASE(apiBaseUrl) + "/api/v1/auth/google/link/start", {
-    method: "POST",
-    headers: { Authorization: "Bearer " + accessToken },
-    credentials: "include",
-    cache: "no-store",
+  const popup = window.open("about:blank", "rustcopilot-google-link", "popup,width=520,height=680");
+  if (!popup) throw new Error("The browser blocked the Google account-link popup.");
+
+  return new Promise<"linked">((resolve, reject) => {
+    let settled = false;
+    const finish = (error?: Error): void => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timeoutId);
+      window.removeEventListener("message", onMessage);
+      if (error) {
+        popup.close();
+        reject(error);
+      } else {
+        resolve("linked");
+      }
+    };
+    const onMessage = (event: MessageEvent): void => {
+      if (event.origin !== window.location.origin || event.source !== popup) return;
+      const data = event.data as { type?: unknown; result?: unknown } | null;
+      if (!data || data.type !== "rustcopilot-google-link-result") return;
+      if (data.result === "linked") finish();
+      else if (data.result === "error") finish(new Error("Google account linking was not completed."));
+    };
+    const timeoutId = window.setTimeout(
+      () => finish(new Error("Google account linking timed out.")),
+      5 * 60 * 1000,
+    );
+    window.addEventListener("message", onMessage);
+
+    void (async () => {
+      try {
+        const response = await fetch(API_BASE(apiBaseUrl) + "/api/v1/auth/google/link/start", {
+          method: "POST",
+          headers: { Authorization: "Bearer " + accessToken },
+          credentials: "include",
+          cache: "no-store",
+        });
+        if (!response.ok) throw new Error(await readError(response));
+        const result = await response.json() as { authorizationUrl?: string };
+        if (typeof result.authorizationUrl !== "string") {
+          throw new Error("The cloud API did not return a Google authorization URL.");
+        }
+        popup.location.assign(result.authorizationUrl);
+      } catch (error) {
+        finish(error instanceof Error ? error : new Error("Google account linking failed."));
+      }
+    })();
   });
-  if (!response.ok) throw new Error(await readError(response));
-  const result = await response.json() as { authorizationUrl?: string };
-  if (typeof result.authorizationUrl !== "string") {
-    throw new Error("The cloud API did not return a Google authorization URL.");
-  }
-  window.location.assign(result.authorizationUrl);
 }
 
-/** Reads the account-link callback result and immediately removes its fragment. */
+/** Completes the link in the popup and reports the result only to its same-origin opener. */
 export function finishGoogleAccountLink(): "linked" | "error" | null {
   const fragment = new URLSearchParams(window.location.hash.slice(1));
   const linked = fragment.get("google_link") === "success";
   const errorCode = fragment.get("google_error");
   if (!linked && !errorCode) return null;
   clearCallbackFragment();
-  return linked ? "linked" : "error";
+  const result = linked ? "linked" : "error";
+  if (window.opener && !window.opener.closed) {
+    window.opener.postMessage(
+      { type: "rustcopilot-google-link-result", result },
+      window.location.origin,
+    );
+    window.close();
+  }
+  return result;
 }
 
 /** Returns the current tab's in-memory bearer token for Authorization headers. */
