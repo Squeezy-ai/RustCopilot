@@ -1,4 +1,4 @@
-import { authenticateRequest, createAccessSession, type D1Database } from "./auth";
+import { authenticateRequest, prepareAccessSession, type D1Database } from "./auth";
 import { createInitialAccount } from "./bootstrap";
 import { issuePairingCode, consumePairingCode } from "./pairing";
 import { allowPairingAttempt } from "./pairing-rate-limit";
@@ -48,7 +48,8 @@ function error(code: string, message: string): Record<string, unknown> {
 }
 
 async function readJson(request: Request, maxBytes = MAX_BODY_BYTES): Promise<Record<string, unknown> | null> {
-  if (!request.headers.get("Content-Type")?.toLowerCase().startsWith("application/json")) return null;
+  const contentType = request.headers.get("Content-Type")?.split(";")[0]?.trim().toLowerCase();
+  if (contentType !== "application/json") return null;
   const declaredLength = Number(request.headers.get("Content-Length") ?? "0");
   if (!Number.isFinite(declaredLength) || declaredLength > maxBytes) return null;
   if (!request.body) return null;
@@ -151,13 +152,15 @@ export default {
       const body = await readJson(request);
       if (!body) return jsonResponse(error("INVALID_REQUEST", "A small JSON request body is required."), 400, requestId, cors);
       const secret = typeof body.secret === "string" ? body.secret : "";
-      const platform = body.platform;
+      const platform = typeof body.platform === "string" && ["windows", "android", "web"].includes(body.platform)
+        ? body.platform as "windows" | "android" | "web"
+        : null;
       const displayName = typeof body.displayName === "string" ? body.displayName.trim() : "";
       const appVersion = typeof body.appVersion === "string" ? body.appVersion.trim() : null;
       if (!constantTimeSecretEqual(secret, env.BOOTSTRAP_SECRET)) {
         return jsonResponse(error("BOOTSTRAP_SECRET_INVALID", "Initial setup credential is invalid."), 401, requestId, cors);
       }
-      if (!["windows", "android", "web"].includes(String(platform)) ||
+      if (!platform ||
           displayName.length < 1 || displayName.length > 80 ||
           (appVersion !== null && appVersion.length > 40)) {
         return jsonResponse(error("INVALID_REQUEST", "Platform, device name, or app version is invalid."), 400, requestId, cors);
@@ -165,7 +168,7 @@ export default {
 
       try {
         const result = await createInitialAccount(env.DB, {
-          platform: platform as "windows" | "android" | "web",
+          platform,
           displayName,
           appVersion,
         });
@@ -185,7 +188,12 @@ export default {
 
     if (url.pathname === "/api/v1/devices/pairing-codes" && request.method === "POST") {
       if (!env.DB) return jsonResponse(error("SERVICE_UNAVAILABLE", "Cloud database is not configured."), 503, requestId, cors);
-      const principal = await authenticateRequest(request, env.DB);
+      let principal;
+      try {
+        principal = await authenticateRequest(request, env.DB);
+      } catch {
+        return jsonResponse(error("SERVICE_UNAVAILABLE", "Authentication is unavailable."), 503, requestId, cors);
+      }
       if (!principal) return jsonResponse(error("UNAUTHORIZED", "A valid device session is required."), 401, requestId, cors);
       try {
         const issued = await issuePairingCode(env.DB, principal);
@@ -201,8 +209,8 @@ export default {
       }
       const ip = request.headers.get("CF-Connecting-IP");
       if (!ip) return jsonResponse(error("BAD_REQUEST", "Caller network identity is unavailable."), 400, requestId, cors);
-      const callerKeyHash = await hashCaller(ip, env.PAIRING_RATE_LIMIT_SECRET);
       try {
+        const callerKeyHash = await hashCaller(ip, env.PAIRING_RATE_LIMIT_SECRET);
         if (!await allowPairingAttempt(env.DB, callerKeyHash)) {
           return jsonResponse(error("RATE_LIMITED", "Too many pairing attempts. Try again later."), 429, requestId, cors);
         }
@@ -213,11 +221,13 @@ export default {
       const body = await readJson(request);
       if (!body) return jsonResponse(error("INVALID_REQUEST", "A small JSON request body is required."), 400, requestId, cors);
       const code = typeof body.code === "string" ? body.code : "";
-      const platform = body.platform;
+      const platform = typeof body.platform === "string" && ["windows", "android", "web"].includes(body.platform)
+        ? body.platform as "windows" | "android" | "web"
+        : null;
       const displayName = typeof body.displayName === "string" ? body.displayName.trim() : "";
       const appVersion = typeof body.appVersion === "string" ? body.appVersion.trim() : null;
       if (!/^[A-HJ-NP-Z2-9]{10}$/i.test(code) ||
-          !["windows", "android", "web"].includes(String(platform)) ||
+          !platform ||
           displayName.length < 1 || displayName.length > 80 ||
           (appVersion !== null && appVersion.length > 40)) {
         return jsonResponse(error("INVALID_REQUEST", "Pairing code, platform, display name, or app version is invalid."), 400, requestId, cors);
@@ -228,10 +238,13 @@ export default {
         if (!accountId) return jsonResponse(error("PAIRING_CODE_INVALID", "Pairing code is invalid, expired, or already used."), 400, requestId, cors);
         const deviceId = crypto.randomUUID();
         const now = Math.floor(Date.now() / 1000);
-        await env.DB.prepare(
-          "INSERT INTO devices (id, account_id, platform, display_name, app_version, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-        ).bind(deviceId, accountId, platform, displayName, appVersion, now, now).run();
-        const session = await createAccessSession(env.DB, accountId, deviceId, now);
+        const session = await prepareAccessSession(env.DB, accountId, deviceId, now);
+        await env.DB.batch([
+          env.DB.prepare(
+            "INSERT INTO devices (id, account_id, platform, display_name, app_version, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+          ).bind(deviceId, accountId, platform, displayName, appVersion, now, now),
+          session.statement,
+        ]);
         return jsonResponse({ ok: true, device: { id: deviceId, platform, displayName }, accessToken: session.token, expiresAt: session.expiresAt }, 201, requestId, cors);
       } catch {
         return jsonResponse(error("ENROLLMENT_FAILED", "Device enrollment could not be completed. Request a new pairing code and try again."), 503, requestId, cors);
