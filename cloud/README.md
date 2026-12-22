@@ -38,6 +38,8 @@ The Windows agent remains the authority for live Rust+ connections and game/serv
 - `GET /api/v1/sync` — read the authenticated account's safe settings document and revision.
 - `PUT /api/v1/sync` — create/update the complete allow-listed settings document with revision preconditions.
 
+Known routes called with an unsupported method return `405 METHOD_NOT_ALLOWED` with an `Allow` header and normal CORS headers for configured origins.
+
 Initial account bootstrap requires `BOOTSTRAP_SECRET` (at least 32 characters), a configured D1 binding, and `PAIRING_RATE_LIMIT_SECRET` (at least 32 characters). The bootstrap secret is compared server-side, is never stored or returned, and the initial account/device/session plus a singleton bootstrap claim are written in one atomic D1 batch. Only one first-account request can succeed. The setup endpoint is rate-limited to five attempts per 15-minute window using the Cloudflare caller IP. After bootstrap, remove/rotate the `BOOTSTRAP_SECRET` Worker secret; the durable D1 claim still prevents reuse.
 
 Enrollment requires a configured D1 binding and a `PAIRING_RATE_LIMIT_SECRET` of at least 32 characters. The secret is a Worker secret, never a frontend value or repository file. The endpoint hashes the Cloudflare-provided caller IP with HMAC-SHA-256 before storing a rate-limit key. The rate limiter allows five attempts per 15-minute window. Pairing codes expire after five minutes by default, are stored only as SHA-256 hashes, and can be consumed once. A code cannot be consumed when its account is not active or when the device that created it has been revoked.
@@ -117,7 +119,7 @@ The sync allow-list explicitly excludes Rust+/Steam credentials, server profiles
 
 ## Worker project and local checks
 
-The isolated Worker project lives in `cloud/worker/`. It uses its own Wrangler configuration and Worker name, `rustcopilot-cloud-api`; it does not point at or overwrite the existing Telegram relay.
+The isolated Worker project lives in `cloud/worker/`. It uses its own Wrangler configuration and Worker name, `rustcopilot-cloud-api`; it does not point at or overwrite the existing Telegram relay. `wrangler.toml` sets `workers_dev = false`, so the Worker is not exposed on the public `workers.dev` hostname; deployment requires an explicit, reviewed route.
 
 From `cloud/worker/`:
 
