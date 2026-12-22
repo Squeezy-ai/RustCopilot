@@ -65,7 +65,7 @@ describe("Google OAuth routes", () => {
     const { db, calls, batches } = mockDb();
     const response = await worker.fetch(new Request(BASE + "/api/v1/auth/google/start?code_challenge=" + "C".repeat(43), {
       headers: { "CF-Connecting-IP": "192.0.2.10" },
-    }), { DB: db, ALLOWED_ORIGINS: "https://app.example.test", ...ENV });
+    }), { DB: db, ...ENV });
     expect(response.status).toBe(302);
     expect(response.headers.get("Location")).toContain("accounts.google.com/o/oauth2/v2/auth");
     expect(response.headers.get("Location")).toContain("code_challenge_method=S256");
@@ -81,7 +81,7 @@ describe("Google OAuth routes", () => {
     const { db, calls, batches } = mockDb(6);
     const response = await worker.fetch(new Request(BASE + "/api/v1/auth/google/start?code_challenge=" + "C".repeat(43), {
       headers: { "CF-Connecting-IP": "192.0.2.11" },
-    }), { DB: db, ALLOWED_ORIGINS: "https://app.example.test", ...ENV });
+    }), { DB: db, ...ENV });
     expect(response.status).toBe(429);
     expect(await response.json()).toMatchObject({ error: { code: "RATE_LIMITED" } });
     expect(calls.some((call) => call.sql.includes("INSERT INTO pairing_rate_limits"))).toBe(true);
@@ -104,7 +104,7 @@ describe("Google OAuth routes", () => {
         Origin: "https://app.example.test",
         "CF-Connecting-IP": "192.0.2.12",
       },
-    }), { DB: db, ALLOWED_ORIGINS: "https://app.example.test", ...ENV });
+    }), { DB: db, ...ENV });
     expect(response.status).toBe(200);
     expect(response.headers.get("Access-Control-Allow-Origin")).toBe("https://app.example.test");
     expect(response.headers.get("Access-Control-Allow-Credentials")).toBe("true");
@@ -136,7 +136,7 @@ describe("Google OAuth routes", () => {
         "Content-Type": "application/x-www-form-urlencoded",
       },
       body: new URLSearchParams({ access_token: "B".repeat(43) }).toString(),
-    }), { DB: db, ALLOWED_ORIGINS: "https://app.example.test", ...ENV });
+    }), { DB: db, ...ENV });
 
     expect(response.status).toBe(303);
     expect(response.headers.get("Location")).toContain("accounts.google.com/o/oauth2/v2/auth");
