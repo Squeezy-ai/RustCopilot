@@ -100,10 +100,14 @@ export async function verifyGoogleIdToken(
     (Array.isArray(claims.aud) && claims.aud.length === 1 && claims.aud[0] === clientId);
   const issuedAt = typeof claims.iat === "number" ? claims.iat : NaN;
   const expiresAt = typeof claims.exp === "number" ? claims.exp : NaN;
+  const notBefore = claims.nbf === undefined ? null : typeof claims.nbf === "number" ? claims.nbf : NaN;
   if (claims.iss !== GOOGLE_ISSUER && claims.iss !== "accounts.google.com") throw new Error("Invalid token issuer");
   if (!audienceOk) throw new Error("Invalid token audience");
   if (claims.azp !== undefined && claims.azp !== clientId) throw new Error("Invalid authorized party");
   if (!Number.isFinite(expiresAt) || expiresAt <= nowSeconds - MAX_CLOCK_SKEW_SECONDS) throw new Error("Expired ID token");
+  if (notBefore !== null && (!Number.isFinite(notBefore) || notBefore > nowSeconds + MAX_CLOCK_SKEW_SECONDS)) {
+    throw new Error("ID token is not yet valid");
+  }
   if (!Number.isFinite(issuedAt) || issuedAt > nowSeconds + MAX_CLOCK_SKEW_SECONDS || nowSeconds - issuedAt > MAX_ID_TOKEN_AGE_SECONDS) {
     throw new Error("Invalid ID token issue time");
   }
