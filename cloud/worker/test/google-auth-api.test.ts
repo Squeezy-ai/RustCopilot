@@ -8,6 +8,7 @@ const ENV = {
   GOOGLE_CLIENT_SECRET: "client-secret",
   GOOGLE_REDIRECT_URI: BASE + "/api/v1/auth/google/callback",
   PAIRING_RATE_LIMIT_SECRET: "r".repeat(32),
+  WEB_APP_REDIRECT_URI: "https://app.example.test/auth/callback",
 };
 
 function mockDb(rateAttempts = 1, principal: { account_id: string; device_id: string } | null = null) {
@@ -54,16 +55,16 @@ describe("Google OAuth routes", () => {
   it("fails closed when the OAuth rate limiter is not configured", async () => {
     const response = await worker.fetch(new Request(BASE + "/api/v1/auth/google/start", {
       headers: { "CF-Connecting-IP": "192.0.2.10" },
-    }), { ...ENV, PAIRING_RATE_LIMIT_SECRET: undefined });
+    }), { ...ENV, ALLOWED_ORIGINS: "https://app.example.test", PAIRING_RATE_LIMIT_SECRET: undefined });
     expect(response.status).toBe(503);
     expect(await response.json()).toMatchObject({ error: { code: "SERVICE_UNAVAILABLE" } });
   });
 
   it("starts login with state, nonce and PKCE after recording a rate-limited attempt", async () => {
     const { db, calls, batches } = mockDb();
-    const response = await worker.fetch(new Request(BASE + "/api/v1/auth/google/start", {
+    const response = await worker.fetch(new Request(BASE + "/api/v1/auth/google/start?code_challenge=" + "C".repeat(43), {
       headers: { "CF-Connecting-IP": "192.0.2.10" },
-    }), { DB: db, ...ENV });
+    }), { DB: db, ALLOWED_ORIGINS: "https://app.example.test", ...ENV });
     expect(response.status).toBe(302);
     expect(response.headers.get("Location")).toContain("accounts.google.com/o/oauth2/v2/auth");
     expect(response.headers.get("Location")).toContain("code_challenge_method=S256");
@@ -77,9 +78,9 @@ describe("Google OAuth routes", () => {
 
   it("rejects excess Google sign-in starts before creating an OIDC transaction", async () => {
     const { db, calls, batches } = mockDb(6);
-    const response = await worker.fetch(new Request(BASE + "/api/v1/auth/google/start", {
+    const response = await worker.fetch(new Request(BASE + "/api/v1/auth/google/start?code_challenge=" + "C".repeat(43), {
       headers: { "CF-Connecting-IP": "192.0.2.11" },
-    }), { DB: db, ...ENV });
+    }), { DB: db, ALLOWED_ORIGINS: "https://app.example.test", ...ENV });
     expect(response.status).toBe(429);
     expect(await response.json()).toMatchObject({ error: { code: "RATE_LIMITED" } });
     expect(calls.some((call) => call.sql.includes("INSERT INTO pairing_rate_limits"))).toBe(true);
