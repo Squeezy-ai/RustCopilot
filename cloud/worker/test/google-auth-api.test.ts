@@ -52,10 +52,11 @@ describe("Google OAuth routes", () => {
     } as unknown as D1Database;
     const response = await worker.fetch(new Request(BASE + "/api/v1/auth/google/link/start", {
       method: "POST",
-      headers: { Authorization: "Bearer " + "A".repeat(43) },
-    }), { DB: db, ...ENV });
+      headers: { Authorization: "Bearer " + "A".repeat(43), Origin: "https://app.example.test" },
+    }), { DB: db, ALLOWED_ORIGINS: "https://app.example.test", ...ENV });
     expect(response.status).toBe(200);
-    expect(response.headers.get("Access-Control-Allow-Origin")).toBeNull();
+    expect(response.headers.get("Access-Control-Allow-Origin")).toBe("https://app.example.test");
+    expect(response.headers.get("Access-Control-Allow-Credentials")).toBe("true");
     const body = await response.json() as { authorizationUrl: string };
     expect(body.authorizationUrl).toContain("accounts.google.com/o/oauth2/v2/auth");
     expect(body.authorizationUrl).toContain("code_challenge_method=S256");
