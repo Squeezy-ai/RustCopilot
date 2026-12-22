@@ -44,7 +44,14 @@ function decodeJsonPart<T>(value: string): T {
   return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(decodeBase64Url(value))) as T;
 }
 
-async function sha256Base64Url(value: string): Promise<string> {\n  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));\n  let binary = "";\n  for (const byte of new Uint8Array(digest)) binary += String.fromCharCode(byte);\n  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");\n}\n\nfunction constantTimeEqual(left: string, right: string): boolean {
+async function sha256Base64Url(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  let binary = "";
+  for (const byte of new Uint8Array(digest)) binary += String.fromCharCode(byte);
+  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+}
+
+function constantTimeEqual(left: string, right: string): boolean {
   const a = new TextEncoder().encode(left);
   const b = new TextEncoder().encode(right);
   let diff = a.length ^ b.length;
