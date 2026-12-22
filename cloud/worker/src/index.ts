@@ -158,10 +158,41 @@ async function readForm(request: Request, maxBytes = 1024): Promise<URLSearchPar
   if (contentType !== "application/x-www-form-urlencoded") return null;
   const lengthHeader = request.headers.get("Content-Length");
   if (lengthHeader !== null && (!/^[0-9]+$/.test(lengthHeader.trim()) || Number(lengthHeader) > maxBytes)) return null;
+  if (!request.body) return null;
+
+  let reader: ReadableStreamDefaultReader<Uint8Array>;
   try {
-    const body = await request.text();
-    if (new TextEncoder().encode(body).byteLength > maxBytes) return null;
-    return new URLSearchParams(body);
+    reader = request.body.getReader();
+  } catch {
+    return null;
+  }
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        await reader.cancel();
+        return null;
+      }
+      chunks.push(value);
+    }
+  } catch {
+    return null;
+  } finally {
+    reader.releaseLock();
+  }
+
+  const bytes = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  try {
+    return new URLSearchParams(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
   } catch {
     return null;
   }
@@ -312,7 +343,8 @@ export default {
         let token = request.headers.get("Authorization")?.match(/^Bearer ([A-Za-z0-9_-]{43})$/)?.[1] ?? null;
         if (isFormNavigation) {
           const form = await readForm(request);
-          token = form?.get("access_token") ?? null;
+          const tokens = form?.getAll("access_token") ?? [];
+          token = tokens.length === 1 && [...(form?.keys() ?? [])].length === 1 ? tokens[0] : null;
         }
         if (!token || !/^[A-Za-z0-9_-]{43}$/.test(token)) {
           return jsonResponse(error("UNAUTHORIZED", "A valid device session is required to link Google."), 401, requestId, cors);
