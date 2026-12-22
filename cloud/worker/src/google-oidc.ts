@@ -15,6 +15,7 @@ interface GoogleIdTokenClaims {
   azp?: unknown;
   exp?: unknown;
   iat?: unknown;
+  nbf?: unknown;
   nonce?: unknown;
   sub?: unknown;
   email?: unknown;
