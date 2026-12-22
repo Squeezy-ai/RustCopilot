@@ -47,8 +47,8 @@ pub struct AppState {
     pub enemy_states: Mutex<std::collections::HashMap<u64, (bool, Option<String>)>>,
     /// Уже оповещённые метки взрывов: (сервер, marker id).
     pub seen_explosions: Mutex<std::collections::HashSet<(String, u32)>>,
-    /// Последнее состояние сигнализации по entity id.
-    pub alarm_states: Mutex<std::collections::HashMap<u32, bool>>,
+    /// Последнее состояние сигнализаций: (сервер, entity id).
+    pub alarm_states: Mutex<std::collections::HashMap<(String, u32), bool>>,
 }
 
 fn data_file(name: &str) -> std::path::PathBuf {
@@ -246,6 +246,22 @@ fn emit_alert(st: &AppState, title: &str, text: &str) {
 }
 
 /// Возвращает новые метки взрывов (не виденные ранее на этом сервере).
+fn alarm_transition(
+    states: &mut std::collections::HashMap<(String, u32), bool>,
+    server: &str,
+    entity_id: u32,
+    triggered: bool,
+) -> bool {
+    let key = (server.to_string(), entity_id);
+    let was_on = states.get(&key).copied().unwrap_or(false);
+    if triggered {
+        states.insert(key, true);
+    } else {
+        states.remove(&key);
+    }
+    triggered && !was_on
+}
+
 fn new_explosion_ids(
     seen: &mut std::collections::HashSet<(String, u32)>,
     server: &str,
@@ -270,8 +286,21 @@ fn new_explosion_ids(
 
 #[cfg(test)]
 mod alert_tests {
-    use super::new_explosion_ids;
-    use std::collections::HashSet;
+    use super::{alarm_transition, new_explosion_ids};
+    use std::collections::{HashMap, HashSet};
+
+    #[test]
+    fn alarm_states_are_isolated_per_server() {
+        let mut states = HashMap::new();
+        assert!(alarm_transition(&mut states, "A", 42, true));
+        assert!(alarm_transition(&mut states, "B", 42, true));
+        assert!(!alarm_transition(&mut states, "A", 42, true));
+        assert!(!alarm_transition(&mut states, "B", 42, true));
+        assert!(!alarm_transition(&mut states, "A", 42, false));
+        // Resetting server A must not re-arm or clear server B.
+        assert!(!alarm_transition(&mut states, "B", 42, true));
+        assert!(alarm_transition(&mut states, "A", 42, true));
+    }
 
     #[test]
     fn explosion_markers_alert_once_per_server_and_rearm() {
@@ -1435,17 +1464,11 @@ fn spawn_background(app: AppHandle) {
                     } => {
                         let on_alarm = st.cfg.lock().unwrap().notifications.on_alarm;
                         let triggered = value == Some(true);
-                        let was_on = {
+                        let newly_triggered = {
                             let mut states = st.alarm_states.lock().unwrap();
-                            let prev = states.get(&entity_id).copied().unwrap_or(false);
-                            if triggered {
-                                states.insert(entity_id, true);
-                            } else {
-                                states.remove(&entity_id);
-                            }
-                            prev
+                            alarm_transition(&mut states, &server, entity_id, triggered)
                         };
-                        if on_alarm && triggered && !was_on {
+                        if on_alarm && newly_triggered {
                             emit_alert(
                                 &st,
                                 "сигнализация",
