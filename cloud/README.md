@@ -33,7 +33,7 @@ The Windows agent remains the authority for live Rust+ connections and game/serv
 - `GET /api/v1/account` — read safe account metadata for the authenticated account.
 - `POST /api/v1/auth/logout` — revoke the current authenticated device session.
 - `GET /api/v1/auth/google/start` — start Google OIDC login and redirect the browser to Google.
-- `POST /api/v1/auth/google/link/start` — start authenticated Google account linking; send the current device bearer token and open the returned `authorizationUrl` in the browser.
+- `POST /api/v1/auth/google/link/start` — start authenticated Google account linking; send the current device bearer token using a credentialed CORS request (`credentials: "include"`) and open the returned `authorizationUrl` in the browser. The API enables credentials only for exact origins in `ALLOWED_ORIGINS`.
 - `GET /api/v1/auth/google/callback` — validate the one-time OIDC transaction, exchange the authorization code with PKCE, verify the Google ID token, and either link the identity or issue a web-device session.
 - `POST /api/v1/devices/pairing-codes` — authenticated device creates a short-lived code for another device on its account.
 - `POST /api/v1/devices/enroll` — redeem a one-time code and create a device session.
