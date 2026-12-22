@@ -44,7 +44,7 @@ function decodeJsonPart<T>(value: string): T {
   return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(decodeBase64Url(value))) as T;
 }
 
-function constantTimeEqual(left: string, right: string): boolean {
+async function sha256Base64Url(value: string): Promise<string> {\n  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));\n  let binary = "";\n  for (const byte of new Uint8Array(digest)) binary += String.fromCharCode(byte);\n  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");\n}\n\nfunction constantTimeEqual(left: string, right: string): boolean {
   const a = new TextEncoder().encode(left);
   const b = new TextEncoder().encode(right);
   let diff = a.length ^ b.length;
@@ -56,11 +56,11 @@ function constantTimeEqual(left: string, right: string): boolean {
 export async function verifyGoogleIdToken(
   token: string,
   clientId: string,
-  expectedNonce: string,
+  expectedNonceHash: string,
   nowSeconds = Math.floor(Date.now() / 1000),
   fetcher: typeof fetch = fetch,
 ): Promise<GoogleIdentity> {
-  if (!clientId || !expectedNonce || token.length > 16_384) throw new Error("Invalid OIDC input");
+  if (!clientId || !expectedNonceHash || token.length > 16_384) throw new Error("Invalid OIDC input");
   const parts = token.split(".");
   if (parts.length !== 3) throw new Error("Malformed ID token");
 
@@ -100,7 +100,7 @@ export async function verifyGoogleIdToken(
   if (!Number.isFinite(issuedAt) || issuedAt > nowSeconds + MAX_CLOCK_SKEW_SECONDS || nowSeconds - issuedAt > MAX_ID_TOKEN_AGE_SECONDS) {
     throw new Error("Invalid ID token issue time");
   }
-  if (typeof claims.nonce !== "string" || !constantTimeEqual(claims.nonce, expectedNonce)) throw new Error("Invalid OIDC nonce");
+  if (typeof claims.nonce !== "string" || !constantTimeEqual(await sha256Base64Url(claims.nonce), expectedNonceHash)) throw new Error("Invalid OIDC nonce");
   if (typeof claims.sub !== "string" || claims.sub.length < 1 || claims.sub.length > 255) throw new Error("Invalid Google subject");
   if (claims.email_verified !== true || typeof claims.email !== "string" || claims.email.length > 320 || !claims.email.includes("@")) {
     throw new Error("Google email is not verified");
