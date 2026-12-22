@@ -5,6 +5,7 @@ import { allowPairingAttempt } from "./pairing-rate-limit";
 import { isValidDeviceId, listDevices, revokeDevice } from "./devices";
 import { readSyncDocument, validateSyncDocument, writeSyncDocument } from "./sync";
 import { recordDeviceHeartbeat } from "./heartbeat";
+import { getAccountOverview } from "./account";
 
 export interface Env {
   ALLOWED_ORIGINS?: string;
@@ -200,6 +201,25 @@ export default {
         }, 201, requestId, cors);
       } catch {
         return jsonResponse(error("BOOTSTRAP_UNAVAILABLE", "Initial account setup could not be completed."), 503, requestId, cors);
+      }
+    }
+
+    if (url.pathname === "/api/v1/account") {
+      if (request.method !== "GET") return methodNotAllowedResponse(requestId, cors, "GET, OPTIONS");
+      if (!env.DB) return jsonResponse(error("SERVICE_UNAVAILABLE", "Cloud database is not configured."), 503, requestId, cors);
+      let principal;
+      try {
+        principal = await authenticateRequest(request, env.DB);
+      } catch {
+        return jsonResponse(error("SERVICE_UNAVAILABLE", "Authentication is unavailable."), 503, requestId, cors);
+      }
+      if (!principal) return jsonResponse(error("UNAUTHORIZED", "A valid device session is required."), 401, requestId, cors);
+      try {
+        const account = await getAccountOverview(env.DB, principal);
+        if (!account) return jsonResponse(error("ACCOUNT_NOT_FOUND", "Active account not found."), 404, requestId, cors);
+        return jsonResponse({ ok: true, account }, 200, requestId, cors);
+      } catch {
+        return jsonResponse(error("ACCOUNT_UNAVAILABLE", "Account details could not be loaded."), 503, requestId, cors);
       }
     }
 
