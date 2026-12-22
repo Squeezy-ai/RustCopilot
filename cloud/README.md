@@ -32,6 +32,8 @@ The Windows agent remains the authority for live Rust+ connections and game/serv
 - `POST /api/v1/bootstrap` — create the first account and its first device using a one-time operator-configured Worker secret (only while no account exists).
 - `GET /api/v1/account` — read safe account metadata for the authenticated account.
 - `POST /api/v1/auth/logout` — revoke the current authenticated device session.
+- `GET /api/v1/auth/google/start` — start Google OIDC login (`mode=login`) or authenticated account linking (`mode=link`).
+- `GET /api/v1/auth/google/callback` — validate the one-time OIDC transaction, exchange the authorization code with PKCE, verify the Google ID token, and either link the identity or issue a web-device session.
 - `POST /api/v1/devices/pairing-codes` — authenticated device creates a short-lived code for another device on its account.
 - `POST /api/v1/devices/enroll` — redeem a one-time code and create a device session.
 - `POST /api/v1/devices/heartbeat` — update the authenticated device presence (server timestamp; writes throttled to once per 30 seconds).
@@ -82,7 +84,7 @@ Responses never include access tokens, token hashes, pairing codes, or other sec
 - A device may revoke itself. The response sets `currentSessionRevoked: true`, and every session of that device, including the calling session, becomes invalid immediately. The client must delete its stored token after this response.
 - Database failures return `503` with a structured error code.
 
-The heartbeat route requires the same active device bearer session. It updates only the calling device, derives the timestamp on the server, and limits database writes to once every 30 seconds. It returns the stored `lastSeenAt`; revoked or inactive devices cannot refresh presence. Account identity login and Google login are not implemented yet. Do not expose the service publicly until a separate D1 database, Worker secrets, allowed origins, and deployment target have been reviewed.
+The heartbeat route requires the same active device bearer session. It updates only the calling device, derives the timestamp on the server, and limits database writes to once every 30 seconds. It returns the stored `lastSeenAt`; revoked or inactive devices cannot refresh presence. Google OIDC uses `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and an exact `GOOGLE_REDIRECT_URI` configured as Worker secrets/vars (never in source control). The start route stores only hashes of state and nonce in D1, uses a short-lived HttpOnly/Secure/SameSite=Lax browser cookie to bind state and the PKCE verifier to the initiating browser, and consumes state exactly once. Login is allowed only when the Google subject is already linked to an active account; matching email addresses never merge accounts. Linking requires an existing authenticated device session and does not replace other identities. A successful login creates a `web` device and a hashed bearer session. Do not expose the service publicly until a separate D1 database, Worker secrets, allowed origins, and deployment target have been reviewed.
 
 
 ### Settings synchronization
@@ -132,7 +134,7 @@ npm test
 npm run dev
 ```
 
-Before any deployment, create a separate D1 database and add its generated ID under a `[[d1_databases]]` binding in `wrangler.toml`. Apply migrations in order. Configure `ALLOWED_ORIGINS` with exact browser origins and add `PAIRING_RATE_LIMIT_SECRET` and a randomly generated `BOOTSTRAP_SECRET` (at least 32 characters) using the Cloudflare secret mechanism. Use the bootstrap secret only once from a trusted local setup client, then remove/rotate it. Never place either secret in source control or frontend code. Do not use wildcard origins or put the secret in source control. Do not deploy until the separate Worker name, Cloudflare account, database, and target environment have been confirmed.
+Before any deployment, create a separate D1 database and add its generated ID under a `[[d1_databases]]` binding in `wrangler.toml`. Apply migrations in order. Configure `ALLOWED_ORIGINS` with exact browser origins and add `PAIRING_RATE_LIMIT_SECRET` and a randomly generated `BOOTSTRAP_SECRET` (at least 32 characters) using the Cloudflare secret mechanism. Configure `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `GOOGLE_REDIRECT_URI` for the Google OAuth web client; register the exact callback URI with Google. Store the client secret as a Worker secret, not a plaintext variable. Use the bootstrap secret only once from a trusted local setup client, then remove/rotate it. Never place either secret in source control or frontend code. Do not use wildcard origins or put the secret in source control. Do not deploy until the separate Worker name, Cloudflare account, database, and target environment have been confirmed.
 
 ## Compatibility and roadmap
 
