@@ -43,7 +43,9 @@ Initial account bootstrap requires `BOOTSTRAP_SECRET` (at least 32 characters), 
 
 Enrollment requires a configured D1 binding and a `PAIRING_RATE_LIMIT_SECRET` of at least 32 characters. The secret is a Worker secret, never a frontend value or repository file. The endpoint hashes the Cloudflare-provided caller IP with HMAC-SHA-256 before storing a rate-limit key. The rate limiter allows five attempts per 15-minute window. Pairing codes expire after five minutes by default, are stored only as SHA-256 hashes, and can be consumed once. A code cannot be consumed when its account is not active or when the device that created it has been revoked.
 
-The logout endpoint requires a valid active device bearer session and revokes only the presented session token hash. Other sessions belonging to the same device or account remain active. A repeated logout with the revoked token returns `401 UNAUTHORIZED` because the session is no longer active. The client should delete its local bearer token after a successful response.\n\nThe pairing-code endpoint requires a valid existing device bearer session. Enrollment returns a new opaque access token once; only its hash is stored in D1. Keep that token on the enrolled device and never log it. Browser CORS remains exact-origin allow-list only.
+The logout endpoint requires a valid active device bearer session and revokes only the presented session token hash. Other sessions belonging to the same device or account remain active. A repeated logout with the revoked token returns `401 UNAUTHORIZED` because the session is no longer active. The client should delete its local bearer token after a successful response.
+
+The pairing-code endpoint requires a valid existing device bearer session. Enrollment returns a new opaque access token once; only its hash is stored in D1. Keep that token on the enrolled device and never log it. Browser CORS remains exact-origin allow-list only.
 
 ### Device management
 
