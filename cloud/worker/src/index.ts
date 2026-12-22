@@ -1,4 +1,4 @@
-import { authenticateRequest, prepareAccessSession, revokeAccessSession, type D1Database } from "./auth";
+import { authenticateRequest, hashAccessToken, prepareAccessSession, revokeAccessSession, type D1Database } from "./auth";
 import { createInitialAccount } from "./bootstrap";
 import { issuePairingCode, consumePairingCode } from "./pairing";
 import { allowPairingAttempt } from "./pairing-rate-limit";
@@ -7,7 +7,7 @@ import { readSyncDocument, validateSyncDocument, writeSyncDocument } from "./syn
 import { recordDeviceHeartbeat } from "./heartbeat";
 import { getAccountOverview } from "./account";
 import { verifyGoogleIdToken } from "./google-oidc";
-import { createOidcTransaction, consumeOidcTransaction } from "./oidc-transactions";
+import { createOidcTransaction, consumeOidcTransaction, isOidcLinkSessionActive } from "./oidc-transactions";
 import { createGoogleAuthorizationUrl, createPkceVerifier, exchangeGoogleAuthorizationCode, linkGoogleIdentity, createGoogleLoginSession } from "./google-auth";
 
 export interface Env {
@@ -238,14 +238,20 @@ export default {
       const mode = url.searchParams.get("mode") ?? "login";
       if (mode !== "login" && mode !== "link") return jsonResponse(error("INVALID_REQUEST", "Google sign-in mode is invalid."), 400, requestId, cors);
       let accountId: string | null = null;
+      let deviceId: string | null = null;
+      let sessionTokenHash: string | null = null;
       if (mode === "link") {
         let principal;
         try { principal = await authenticateRequest(request, env.DB); } catch { return jsonResponse(error("SERVICE_UNAVAILABLE", "Authentication is unavailable."), 503, requestId, cors); }
         if (!principal) return jsonResponse(error("UNAUTHORIZED", "A valid device session is required to link Google."), 401, requestId, cors);
+        const token = request.headers.get("Authorization")?.match(/^Bearer ([A-Za-z0-9_-]{43})$/)?.[1];
+        if (!token) return jsonResponse(error("UNAUTHORIZED", "A valid device session is required to link Google."), 401, requestId, cors);
         accountId = principal.accountId;
+        deviceId = principal.deviceId;
+        sessionTokenHash = await hashAccessToken(token);
       }
       try {
-        const transaction = await createOidcTransaction(env.DB, accountId);
+        const transaction = await createOidcTransaction(env.DB, accountId, deviceId, sessionTokenHash);
         const verifier = createPkceVerifier();
         const authorizationUrl = await createGoogleAuthorizationUrl({ clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET, redirectUri: env.GOOGLE_REDIRECT_URI }, transaction.state, transaction.nonce, verifier);
         const headers = new Headers(cors);
@@ -274,6 +280,9 @@ export default {
         const idToken = await exchangeGoogleAuthorizationCode(code, cookieParts[1], config);
         const identity = await verifyGoogleIdToken(idToken, config.clientId, transaction.nonceHash);
         if (transaction.accountId) {
+          if (!await isOidcLinkSessionActive(env.DB, transaction)) {
+            return finish(error("OIDC_LINK_SESSION_REVOKED", "The session used to start account linking is no longer active. Sign in again and retry."), 401);
+          }
           await linkGoogleIdentity(env.DB, transaction.accountId, identity);
           return finish({ ok: true, linked: true }, 200);
         }
