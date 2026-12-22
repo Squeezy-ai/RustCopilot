@@ -53,13 +53,37 @@ function dashboardOpen(id) {
   if (btn) openTab(id, btn);
 }
 
+// Dashboard обновляется только когда вкладка активна и окно видно.
+function dashboardIsActive() {
+  const dashboard = $('dashboard');
+  return document.visibilityState === 'visible' && !!dashboard && dashboard.classList.contains('active');
+}
+
+function pluralRu(n, one, few, many) {
+  const mod10 = n % 10;
+  const mod100 = n % 100;
+  if (mod10 === 1 && mod100 !== 11) return one;
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return few;
+  return many;
+}
+
+function renderDashboardEmpty(host, text, errorStyle) {
+  const empty = document.createElement('div');
+  empty.className = 'dash-empty card' + (errorStyle ? ' dash-empty-error' : '');
+  empty.textContent = text;
+  host.replaceChildren(empty);
+}
+
 function renderDashboard(statuses) {
-  const list = Array.isArray(statuses) ? statuses : [];
-  const online = list.filter((server) => server.connected);
+  const list = (Array.isArray(statuses) ? statuses : [])
+    .filter((server) => server && typeof server === 'object');
+  const online = list.filter((server) => server.connected === true);
   const configured = Array.isArray(CFG && CFG.servers) ? CFG.servers.length : 0;
   const players = online.reduce((sum, server) => sum + (Number(server.players) || 0), 0);
   const capacity = online.reduce((sum, server) => sum + (Number(server.max_players) || 0), 0);
   const queue = online.reduce((sum, server) => sum + (Number(server.queue) || 0), 0);
+  const playersLabel = pluralRu(players, 'игрок', 'игрока', 'игроков');
+  const queueLabel = pluralRu(queue, 'игрок', 'игрока', 'игроков');
 
   $('dash-connection').textContent = online.length ? (online.length === 1 ? 'Онлайн' : online.length + ' онлайн') : 'Оффлайн';
   $('dash-connection-hint').textContent = online.length
@@ -72,23 +96,24 @@ function renderDashboard(statuses) {
   $('dash-server-count-hint').textContent = configured === 1 ? 'Сохранённый профиль' : 'Сохранено в приложении';
   $('dash-hero-title').textContent = online.length ? 'Сервер под контролем' : 'RustCopilot готов к работе';
   $('dash-hero-subtitle').textContent = online.length
-    ? 'Подключение активно. Сейчас на сервере ' + players + ' игроков' + (queue ? ', в очереди ' + queue : '') + '.'
-    : 'Подключи Rust+ и следи за происходящим на сервере в реальном времени.';
+    ? 'Подключение активно. Сейчас ' + (online.length > 1 ? 'на серверах ' : 'на сервере ')
+      + players.toLocaleString('ru-RU') + ' ' + playersLabel
+      + (queue ? ', в очереди ' + queue.toLocaleString('ru-RU') + ' ' + queueLabel : '') + '.'
+    : (configured ? 'Подключение не активно. Проверь данные Rust+ и попробуй подключиться снова.'
+      : 'Подключи Rust+ и следи за происходящим на сервере в реальном времени.');
   $('dash-updated').textContent = 'ОБНОВЛЕНО ' + new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
   const cards = list.length ? list : ((CFG && CFG.servers) || []).map((profile) => ({
     name: profile.name || 'Без названия', connected: false, players: 0, max_players: 0, queue: 0,
-    last_error: 'Ожидает подключения',
+    last_error: profile.enabled === false ? 'Профиль отключён' : 'Ожидает подключения',
+    pending: true,
   }));
   const host = $('dash-server-list');
-  host.replaceChildren();
   if (!cards.length) {
-    const empty = document.createElement('div');
-    empty.className = 'dash-empty card';
-    empty.textContent = 'Пока нет сохранённых серверов. Добавь профиль в разделе подключения.';
-    host.appendChild(empty);
+    renderDashboardEmpty(host, 'Пока нет сохранённых серверов. Добавь профиль в разделе подключения.');
     return;
   }
+  const fragment = document.createDocumentFragment();
   for (const server of cards) {
     const card = document.createElement('article');
     card.className = 'dash-server-card card';
@@ -104,7 +129,7 @@ function renderDashboard(statuses) {
     const meta = document.createElement('div');
     meta.className = 'dash-server-meta';
     const stats = server.connected
-      ? ['♙ ' + (server.players || 0) + '/' + (server.max_players || 0) + ' игроков', '☷ Очередь: ' + (server.queue || 0)]
+      ? ['♙ ' + (Number(server.players) || 0) + '/' + (Number(server.max_players) || 0) + ' игроков', '☷ Очередь: ' + (Number(server.queue) || 0)]
       : ['Нет активных данных'];
     for (const item of stats) {
       const span = document.createElement('span');
@@ -113,42 +138,48 @@ function renderDashboard(statuses) {
     }
     card.append(title, meta);
     if (!server.connected && server.last_error) {
-      const error = document.createElement('div');
-      error.className = 'dash-server-error';
-      error.textContent = server.last_error;
-      card.appendChild(error);
+      const note = document.createElement('div');
+      note.className = server.pending ? 'dash-server-note' : 'dash-server-error';
+      note.textContent = server.last_error;
+      card.appendChild(note);
     }
-    host.appendChild(card);
+    fragment.appendChild(card);
   }
+  host.replaceChildren(fragment);
+}
+
+function renderDashboardError(error) {
+  $('dash-connection').textContent = 'Недоступно';
+  $('dash-connection-hint').textContent = 'Не удалось получить статус';
+  $('dash-players').textContent = '—';
+  $('dash-players-hint').textContent = 'Нет связи с приложением';
+  $('dash-queue').textContent = '—';
+  $('dash-hero-title').textContent = 'Нет связи с приложением';
+  $('dash-hero-subtitle').textContent = 'Не удалось получить статус серверов. Нажми «Обновить данные» или перезапусти RustCopilot.';
+  $('dash-updated').textContent = 'ОШИБКА ОБНОВЛЕНИЯ';
+  renderDashboardEmpty($('dash-server-list'), 'Не удалось получить статус серверов: ' + String(error || 'неизвестная ошибка'), true);
+  console.warn('Dashboard status:', error);
 }
 
 async function refreshDashboard() {
-  if (dashboardRefreshing) return;
+  if (!dashboardIsActive() || dashboardRefreshing) return;
   dashboardRefreshing = true;
+  $('dash-updated').textContent = 'ОБНОВЛЕНИЕ…';
   try {
     const statuses = await invoke('get_status');
     renderDashboard(statuses);
   } catch (error) {
-    $('dash-connection').textContent = 'Недоступно';
-    $('dash-connection-hint').textContent = 'Не удалось получить статус';
-    $('dash-updated').textContent = 'ОШИБКА ОБНОВЛЕНИЯ';
-    console.warn('Dashboard status:', error);
+    renderDashboardError(error);
   } finally {
     dashboardRefreshing = false;
   }
 }
 
 window.setInterval(() => {
-  const dashboard = $('dashboard');
-  if (document.visibilityState === 'visible' && dashboard && dashboard.classList.contains('active')) {
-    refreshDashboard();
-  }
+  if (dashboardIsActive()) refreshDashboard();
 }, 5000);
 document.addEventListener('visibilitychange', () => {
-  const dashboard = $('dashboard');
-  if (document.visibilityState === 'visible' && dashboard && dashboard.classList.contains('active')) {
-    refreshDashboard();
-  }
+  if (dashboardIsActive()) refreshDashboard();
 });
 
 // ---------- внешний вид: темы, масштаб, анимации ----------
@@ -523,7 +554,12 @@ listen('status', (ev) => {
 });
 
 // Обновляем Dashboard сразу после изменения Rust+ статуса.
-listen('status', () => refreshDashboard());
+// События приходят каждые 2 секунды, поэтому на скрытой вкладке ничего не запрашиваем.
+listen('status', (ev) => {
+  if (!dashboardIsActive()) return;
+  if (Array.isArray(ev && ev.payload)) renderDashboard(ev.payload);
+  else refreshDashboard();
+});
 
 listen('server-event', (ev) => {
   $('connect-log').textContent = ev.payload;
@@ -1414,6 +1450,8 @@ openTab = function (id, btn) {
     entityPollTimer = setInterval(loadEntities, 4000);
   } else if (id === 'tracker') {
     refreshTracked();
+  } else if (id === 'dashboard') {
+    refreshDashboard();
   }
 };
 
