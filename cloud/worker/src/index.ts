@@ -6,12 +6,18 @@ import { isValidDeviceId, listDevices, revokeDevice } from "./devices";
 import { readSyncDocument, validateSyncDocument, writeSyncDocument } from "./sync";
 import { recordDeviceHeartbeat } from "./heartbeat";
 import { getAccountOverview } from "./account";
+import { verifyGoogleIdToken } from "./google-oidc";
+import { createOidcTransaction, consumeOidcTransaction } from "./oidc-transactions";
+import { createGoogleAuthorizationUrl, createPkceVerifier, exchangeGoogleAuthorizationCode, linkGoogleIdentity, createGoogleLoginSession } from "./google-auth";
 
 export interface Env {
   ALLOWED_ORIGINS?: string;
   DB?: D1Database;
   PAIRING_RATE_LIMIT_SECRET?: string;
   BOOTSTRAP_SECRET?: string;
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
+  GOOGLE_REDIRECT_URI?: string;
 }
 
 const SERVICE_NAME = "rustcopilot-cloud-api";
@@ -223,6 +229,58 @@ export default {
       }
     }
 
+    if (url.pathname === "/api/v1/auth/google/start") {
+      if (request.method !== "GET") return methodNotAllowedResponse(requestId, cors, "GET, OPTIONS");
+      if (!env.DB || !env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET || !env.GOOGLE_REDIRECT_URI) return jsonResponse(error("SERVICE_UNAVAILABLE", "Google sign-in is not configured."), 503, requestId, cors);
+      let redirectUri: URL;
+      try { redirectUri = new URL(env.GOOGLE_REDIRECT_URI); } catch { return jsonResponse(error("SERVICE_UNAVAILABLE", "Google sign-in is not configured."), 503, requestId, cors); }
+      if (redirectUri.protocol !== "https:" && redirectUri.hostname !== "localhost" && redirectUri.hostname !== "127.0.0.1") return jsonResponse(error("SERVICE_UNAVAILABLE", "Google redirect URI must use HTTPS."), 503, requestId, cors);
+      const mode = url.searchParams.get("mode") ?? "login";
+      if (mode !== "login" && mode !== "link") return jsonResponse(error("INVALID_REQUEST", "Google sign-in mode is invalid."), 400, requestId, cors);
+      let accountId: string | null = null;
+      if (mode === "link") {
+        let principal;
+        try { principal = await authenticateRequest(request, env.DB); } catch { return jsonResponse(error("SERVICE_UNAVAILABLE", "Authentication is unavailable."), 503, requestId, cors); }
+        if (!principal) return jsonResponse(error("UNAUTHORIZED", "A valid device session is required to link Google."), 401, requestId, cors);
+        accountId = principal.accountId;
+      }
+      try {
+        const transaction = await createOidcTransaction(env.DB, accountId);
+        const verifier = createPkceVerifier();
+        const authorizationUrl = await createGoogleAuthorizationUrl({ clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET, redirectUri: env.GOOGLE_REDIRECT_URI }, transaction.state, transaction.nonce, verifier);
+        const headers = new Headers(cors);
+        headers.set("Location", authorizationUrl);
+        headers.append("Set-Cookie", transaction.state + "." + verifier ? "rc_google_oidc=" + transaction.state + "." + verifier + "; Path=/api/v1/auth/google/callback; Max-Age=600; HttpOnly; Secure; SameSite=Lax" : "");
+        headers.set("Cache-Control", "no-store");
+        return new Response(null, { status: 302, headers });
+      } catch { return jsonResponse(error("GOOGLE_SIGN_IN_UNAVAILABLE", "Google sign-in could not be started."), 503, requestId, cors); }
+    }
+
+    if (url.pathname === "/api/v1/auth/google/callback") {
+      if (request.method !== "GET") return methodNotAllowedResponse(requestId, cors, "GET, OPTIONS");
+      const clearCookie = "rc_google_oidc=; Path=/api/v1/auth/google/callback; Max-Age=0; HttpOnly; Secure; SameSite=Lax";
+      const finish = (body: Record<string, unknown>, status: number): Response => { const headers = new Headers(cors); headers.append("Set-Cookie", clearCookie); return jsonResponse(body, status, requestId, headers); };
+      if (!env.DB || !env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET || !env.GOOGLE_REDIRECT_URI) return finish(error("SERVICE_UNAVAILABLE", "Google sign-in is not configured."), 503);
+      const state = url.searchParams.get("state") ?? "";
+      const code = url.searchParams.get("code") ?? "";
+      if (url.searchParams.has("error") || !code || !/^[A-Za-z0-9_-]{43}$/.test(state) || code.length > 4096) return finish(error("GOOGLE_AUTHORIZATION_FAILED", "Google authorization was not completed."), 400);
+      const cookie = request.headers.get("Cookie")?.split(";").map((part) => part.trim()).find((part) => part.startsWith("rc_google_oidc="))?.slice("rc_google_oidc=".length) ?? "";
+      const cookieParts = cookie.split(".");
+      if (cookieParts.length !== 2 || cookieParts[0] !== state || !/^[A-Za-z0-9_-]{43}$/.test(cookieParts[1])) return finish(error("OIDC_STATE_INVALID", "Google sign-in state is invalid or expired. Start again."), 400);
+      try {
+        const transaction = await consumeOidcTransaction(env.DB, state);
+        if (!transaction) return finish(error("OIDC_STATE_INVALID", "Google sign-in state is invalid, expired, or already used."), 400);
+        const config = { clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET, redirectUri: env.GOOGLE_REDIRECT_URI };
+        const idToken = await exchangeGoogleAuthorizationCode(code, cookieParts[1], config);
+        const identity = await verifyGoogleIdToken(idToken, config.clientId, transaction.nonceHash);
+        if (transaction.accountId) {
+          await linkGoogleIdentity(env.DB, transaction.accountId, identity);
+          return finish({ ok: true, linked: true }, 200);
+        }
+        const session = await createGoogleLoginSession(env.DB, identity);
+        return finish({ ok: true, deviceId: session.deviceId, accessToken: session.token, expiresAt: session.expiresAt }, 200);
+      } catch { return finish(error("GOOGLE_SIGN_IN_FAILED", "Google sign-in could not be completed. The account may not be linked, or the authorization may have expired."), 401); }
+    }
     if (url.pathname === "/api/v1/auth/logout") {
       if (request.method !== "POST") return methodNotAllowedResponse(requestId, cors, "POST, OPTIONS");
       if (!env.DB) return jsonResponse(error("SERVICE_UNAVAILABLE", "Cloud database is not configured."), 503, requestId, cors);
