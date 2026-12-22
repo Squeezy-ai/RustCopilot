@@ -67,7 +67,7 @@ describe("Google OAuth routes", () => {
     expect(response.status).toBe(302);
     expect(response.headers.get("Location")).toContain("accounts.google.com/o/oauth2/v2/auth");
     expect(response.headers.get("Location")).toContain("code_challenge_method=S256");
-    expect(response.headers.get("Set-Cookie")).toMatch(/^rc_google_oidc=[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{43};.*HttpOnly; Secure; SameSite=Lax$/);
+    expect(response.headers.get("Set-Cookie")).toMatch(/^__Host-rc_google_oidc=[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{43};.*HttpOnly; Secure; SameSite=Lax$/);
     expect(calls.some((call) => call.sql.includes("INSERT INTO pairing_rate_limits"))).toBe(true);
     expect(calls.find((call) => call.sql.includes("INSERT INTO pairing_rate_limits"))?.values[0]).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(calls.some((call) => call.sql.includes("INSERT INTO oidc_transactions"))).toBe(true);
@@ -109,6 +109,8 @@ describe("Google OAuth routes", () => {
     const body = await response.json() as { authorizationUrl: string };
     expect(body.authorizationUrl).toContain("accounts.google.com/o/oauth2/v2/auth");
     expect(body.authorizationUrl).toContain("code_challenge_method=S256");
+    expect(response.headers.get("Set-Cookie")).toContain("Path=/;");
+    expect(response.headers.get("Set-Cookie")).not.toContain("Domain=");
     expect(response.headers.get("Set-Cookie")).toContain("HttpOnly");
     expect(response.headers.get("Set-Cookie")).toContain("SameSite=Lax");
     expect(calls.some((call) => call.sql.includes("INSERT INTO pairing_rate_limits"))).toBe(true);
