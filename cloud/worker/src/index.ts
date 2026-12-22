@@ -153,6 +153,20 @@ async function readJson(request: Request, maxBytes = MAX_BODY_BYTES): Promise<Re
 }
 
 
+async function readForm(request: Request, maxBytes = 1024): Promise<URLSearchParams | null> {
+  const contentType = request.headers.get("Content-Type")?.split(";")[0]?.trim().toLowerCase();
+  if (contentType !== "application/x-www-form-urlencoded") return null;
+  const lengthHeader = request.headers.get("Content-Length");
+  if (lengthHeader !== null && (!/^[0-9]+$/.test(lengthHeader.trim()) || Number(lengthHeader) > maxBytes)) return null;
+  try {
+    const body = await request.text();
+    if (new TextEncoder().encode(body).byteLength > maxBytes) return null;
+    return new URLSearchParams(body);
+  } catch {
+    return null;
+  }
+}
+
 function constantTimeSecretEqual(candidate: string, expected: string): boolean {
   const left = new TextEncoder().encode(candidate);
   const right = new TextEncoder().encode(expected);
