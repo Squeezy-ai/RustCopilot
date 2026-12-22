@@ -1,4 +1,4 @@
-import { authenticateRequest, prepareAccessSession, type D1Database } from "./auth";
+import { authenticateRequest, prepareAccessSession, revokeAccessSession, type D1Database } from "./auth";
 import { createInitialAccount } from "./bootstrap";
 import { issuePairingCode, consumePairingCode } from "./pairing";
 import { allowPairingAttempt } from "./pairing-rate-limit";
@@ -200,6 +200,26 @@ export default {
         }, 201, requestId, cors);
       } catch {
         return jsonResponse(error("BOOTSTRAP_UNAVAILABLE", "Initial account setup could not be completed."), 503, requestId, cors);
+      }
+    }
+
+    if (url.pathname === "/api/v1/auth/logout") {
+      if (request.method !== "POST") return methodNotAllowedResponse(requestId, cors, "POST, OPTIONS");
+      if (!env.DB) return jsonResponse(error("SERVICE_UNAVAILABLE", "Cloud database is not configured."), 503, requestId, cors);
+      let principal;
+      try {
+        principal = await authenticateRequest(request, env.DB);
+      } catch {
+        return jsonResponse(error("SERVICE_UNAVAILABLE", "Authentication is unavailable."), 503, requestId, cors);
+      }
+      if (!principal) return jsonResponse(error("UNAUTHORIZED", "A valid device session is required."), 401, requestId, cors);
+      const token = request.headers.get("Authorization")?.match(/^Bearer ([A-Za-z0-9_-]{43})$/)?.[1];
+      if (!token) return jsonResponse(error("UNAUTHORIZED", "A valid device session is required."), 401, requestId, cors);
+      try {
+        await revokeAccessSession(env.DB, token);
+        return jsonResponse({ ok: true, sessionRevoked: true }, 200, requestId, cors);
+      } catch {
+        return jsonResponse(error("LOGOUT_UNAVAILABLE", "The device session could not be revoked."), 503, requestId, cors);
       }
     }
 
