@@ -13,6 +13,55 @@ function base64Url(bytes: Uint8Array): string {
   return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 }
 
+const GOOGLE_LOGIN_HANDOFF_TTL_SECONDS = 2 * 60;
+
+function randomHandoffCode(): string {
+  return base64Url(crypto.getRandomValues(new Uint8Array(32)));
+}
+
+async function sha256Base64Url(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return base64Url(new Uint8Array(digest));
+}
+
+/** Creates a short-lived PKCE-protected handoff; only a hash of the code is stored. */
+export async function createGoogleLoginHandoff(
+  db: D1Database,
+  providerSubject: string,
+  codeChallenge: string,
+  nowSeconds = Math.floor(Date.now() / 1000),
+): Promise<string> {
+  if (!providerSubject || providerSubject.length > 255 || !/^[A-Za-z0-9_-]{43}$/.test(codeChallenge)) {
+    throw new Error("Google login handoff input is invalid");
+  }
+  const code = randomHandoffCode();
+  const expiresAt = nowSeconds + GOOGLE_LOGIN_HANDOFF_TTL_SECONDS;
+  await db.batch([
+    db.prepare("DELETE FROM google_login_handoffs WHERE expires_at <= ?").bind(nowSeconds),
+    db.prepare("DELETE FROM google_login_handoffs WHERE consumed_at IS NOT NULL"),
+    db.prepare(
+      "INSERT INTO google_login_handoffs (code_hash, provider_subject, code_challenge, created_at, expires_at) VALUES (?, ?, ?, ?, ?)",
+    ).bind(await sha256Base64Url(code), providerSubject, codeChallenge, nowSeconds, expiresAt),
+  ]);
+  return code;
+}
+
+/** Atomically consumes a handoff only when the browser proves possession of its PKCE verifier. */
+export async function consumeGoogleLoginHandoff(
+  db: D1Database,
+  code: string,
+  verifier: string,
+  nowSeconds = Math.floor(Date.now() / 1000),
+): Promise<string | null> {
+  if (!/^[A-Za-z0-9_-]{43}$/.test(code) || !/^[A-Za-z0-9._~-]{43,128}$/.test(verifier)) return null;
+  const codeHash = await sha256Base64Url(code);
+  const challenge = await sha256Base64Url(verifier);
+  const row = await db.prepare(
+    "UPDATE google_login_handoffs SET consumed_at = ? WHERE code_hash = ? AND code_challenge = ? AND consumed_at IS NULL AND expires_at > ? RETURNING provider_subject",
+  ).bind(nowSeconds, codeHash, challenge, nowSeconds).first<{ provider_subject: string }>();
+  return row?.provider_subject ?? null;
+}
+
 export function createPkceVerifier(): string {
   return base64Url(crypto.getRandomValues(new Uint8Array(32)));
 }
@@ -81,9 +130,9 @@ export async function linkGoogleIdentity(
   ).bind(crypto.randomUUID(), accountId, identity.subject, nowSeconds).run();
 }
 
-export async function createGoogleLoginSession(
+export async function createGoogleLoginSessionForSubject(
   db: D1Database,
-  identity: GoogleIdentity,
+  subject: string,
   nowSeconds = Math.floor(Date.now() / 1000),
 ): Promise<{ token: string; expiresAt: number; deviceId: string } | null> {
   const row = await db.prepare(
@@ -92,7 +141,7 @@ export async function createGoogleLoginSession(
      JOIN accounts a ON a.id = il.account_id AND a.status = 'active'
      WHERE il.provider = 'google' AND il.provider_subject = ?
      LIMIT 1`,
-  ).bind(identity.subject).first<{ account_id: string }>();
+  ).bind(subject).first<{ account_id: string }>();
   if (!row) return null;
 
   const deviceId = crypto.randomUUID();
