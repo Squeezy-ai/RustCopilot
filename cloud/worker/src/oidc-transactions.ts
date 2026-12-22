@@ -1,4 +1,4 @@
-import type { D1Database, D1PreparedStatement } from "./auth";
+import type { D1Database } from "./auth";
 
 const OIDC_TRANSACTION_TTL_SECONDS = 10 * 60;
 
@@ -11,6 +11,8 @@ export interface OidcTransaction {
 export interface ConsumedOidcTransaction {
   nonceHash: string;
   accountId: string | null;
+  deviceId: string | null;
+  sessionTokenHash: string | null;
 }
 
 function toBase64Url(bytes: Uint8Array): string {
@@ -32,18 +34,23 @@ function randomSecret(): string {
 export async function createOidcTransaction(
   db: D1Database,
   accountId: string | null = null,
+  deviceId: string | null = null,
+  sessionTokenHash: string | null = null,
   nowSeconds = Math.floor(Date.now() / 1000),
 ): Promise<OidcTransaction> {
+  if ((accountId === null) !== (deviceId === null) || (accountId === null) !== (sessionTokenHash === null)) {
+    throw new Error("Account-linking transactions require a complete session binding");
+  }
   const state = randomSecret();
   const nonce = randomSecret();
   const expiresAt = nowSeconds + OIDC_TRANSACTION_TTL_SECONDS;
   await db.prepare(
-    "INSERT INTO oidc_transactions (state_hash, nonce_hash, account_id, created_at, expires_at) VALUES (?, ?, ?, ?, ?)",
-  ).bind(await sha256(state), await sha256(nonce), accountId, nowSeconds, expiresAt).run();
+    "INSERT INTO oidc_transactions (state_hash, nonce_hash, account_id, device_id, session_token_hash, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+  ).bind(await sha256(state), await sha256(nonce), accountId, deviceId, sessionTokenHash, nowSeconds, expiresAt).run();
   return { state, nonce, expiresAt };
 }
 
-/** Atomically consumes an unexpired state exactly once and returns the stored nonce hash. */
+/** Atomically consumes an unexpired state exactly once and returns its binding. */
 export async function consumeOidcTransaction(
   db: D1Database,
   state: string,
@@ -52,17 +59,25 @@ export async function consumeOidcTransaction(
   if (!/^[A-Za-z0-9_-]{43}$/.test(state)) return null;
   const stateHash = await sha256(state);
   return db.prepare(
-    "UPDATE oidc_transactions SET consumed_at = ? WHERE state_hash = ? AND consumed_at IS NULL AND expires_at > ? RETURNING nonce_hash, account_id",
+    "UPDATE oidc_transactions SET consumed_at = ? WHERE state_hash = ? AND consumed_at IS NULL AND expires_at > ? RETURNING nonce_hash, account_id, device_id, session_token_hash",
   ).bind(nowSeconds, stateHash, nowSeconds).first<ConsumedOidcTransaction>();
 }
 
-/** Compares a provider nonce against the hash stored in the OIDC transaction. */
-export async function matchesOidcNonce(nonce: string, nonceHash: string): Promise<boolean> {
-  if (!nonce || !nonceHash) return false;
-  const actual = await sha256(nonce);
-  const a = new TextEncoder().encode(actual);
-  const b = new TextEncoder().encode(nonceHash);
-  let difference = a.length ^ b.length;
-  for (let i = 0; i < Math.max(a.length, b.length); i += 1) difference |= (a[i] ?? 0) ^ (b[i] ?? 0);
-  return difference === 0;
+/** Checks that the exact session which initiated account linking is still active. */
+export async function isOidcLinkSessionActive(
+  db: D1Database,
+  transaction: ConsumedOidcTransaction,
+  nowSeconds = Math.floor(Date.now() / 1000),
+): Promise<boolean> {
+  if (!transaction.accountId || !transaction.deviceId || !transaction.sessionTokenHash) return false;
+  const row = await db.prepare(
+    `SELECT s.id
+     FROM sessions s
+     JOIN accounts a ON a.id = s.account_id AND a.status = 'active'
+     JOIN devices d ON d.id = s.device_id AND d.account_id = s.account_id
+     WHERE s.account_id = ? AND s.device_id = ? AND s.token_hash = ?
+       AND s.revoked_at IS NULL AND s.expires_at > ? AND d.revoked_at IS NULL
+     LIMIT 1`,
+  ).bind(transaction.accountId, transaction.deviceId, transaction.sessionTokenHash, nowSeconds).first<{ id: string }>();
+  return row !== null;
 }
