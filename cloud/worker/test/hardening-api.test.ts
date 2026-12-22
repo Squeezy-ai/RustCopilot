@@ -218,4 +218,136 @@ describe("cloud API hardening", () => {
     expect(batchStatements[1].values[3]).not.toBe(body.accessToken);
     expect(prepared).toHaveLength(4);
   });
+
+  it("returns structured 400 when reading the request body fails", async () => {
+    const statement = {
+      bind: () => statement,
+      run: async () => ({}),
+      first: async () => ({ attempts: 1 }),
+      all: async () => ({ results: [] }),
+    };
+    const db = {
+      prepare: () => statement,
+      batch: async () => [],
+    } as unknown as D1Database;
+    const failingRequest = {
+      url: "https://cloud.example.test/api/v1/bootstrap",
+      method: "POST",
+      headers: new Headers({
+        "Content-Type": "application/json",
+        "CF-Connecting-IP": "192.0.2.30",
+      }),
+      body: {
+        getReader: () => ({
+          read: async () => {
+            throw new Error("body stream failed");
+          },
+          cancel: async () => {},
+          releaseLock: () => {},
+        }),
+      },
+    } as unknown as Request;
+
+    const response = await worker.fetch(failingRequest, {
+      DB: db,
+      BOOTSTRAP_SECRET: "b".repeat(48),
+      PAIRING_RATE_LIMIT_SECRET: "r".repeat(48),
+    });
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({
+      ok: false,
+      error: { code: "INVALID_REQUEST" },
+    });
+  });
+
+  it("rejects malformed or negative Content-Length values", async () => {
+    const statement = {
+      bind: () => statement,
+      run: async () => ({}),
+      first: async () => ({ attempts: 1 }),
+      all: async () => ({ results: [] }),
+    };
+    const db = {
+      prepare: () => statement,
+      batch: async () => [],
+    } as unknown as D1Database;
+
+    for (const length of ["-1", "1.5", "abc"]) {
+      const request = {
+        url: "https://cloud.example.test/api/v1/bootstrap",
+        method: "POST",
+        headers: new Headers({
+          "Content-Type": "application/json",
+          "Content-Length": length,
+          "CF-Connecting-IP": "192.0.2.31",
+        }),
+        body: {
+          getReader: () => ({
+            read: async () => ({ done: true, value: undefined }),
+            cancel: async () => {},
+            releaseLock: () => {},
+          }),
+        },
+      } as unknown as Request;
+      const response = await worker.fetch(request, {
+        DB: db,
+        BOOTSTRAP_SECRET: "b".repeat(48),
+        PAIRING_RATE_LIMIT_SECRET: "r".repeat(48),
+      });
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({
+        ok: false,
+        error: { code: "INVALID_REQUEST" },
+      });
+    }
+  });
+
+  it("normalizes an empty appVersion to null during enrollment", async () => {
+    let batchStatements: Array<{ sql: string; values: unknown[] }> = [];
+    const db = {
+      prepare: (sql: string) => ({
+        bind: (...values: unknown[]) => {
+          const statement = {
+            sql,
+            values,
+            first: async () => {
+              if (sql.includes("pairing_rate_limits")) return { attempts: 1 };
+              if (sql.includes("UPDATE pairing_codes")) return { account_id: "account-a" };
+              return null;
+            },
+            run: async () => ({}),
+            all: async () => ({ results: [] }),
+          };
+          return statement;
+        },
+      }),
+      batch: async (statements: Array<{ sql: string; values: unknown[] }>) => {
+        batchStatements = statements;
+        return [];
+      },
+    } as unknown as D1Database;
+
+    const response = await worker.fetch(
+      new Request("https://cloud.example.test/api/v1/devices/enroll", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "CF-Connecting-IP": "192.0.2.32",
+        },
+        body: JSON.stringify({
+          code: "ABCDEFG234",
+          platform: "android",
+          displayName: "Phone",
+          appVersion: "   ",
+        }),
+      }),
+      { DB: db, PAIRING_RATE_LIMIT_SECRET: "r".repeat(48) },
+    );
+
+    expect(response.status).toBe(201);
+    expect(batchStatements).toHaveLength(2);
+    expect(batchStatements[0].sql).toContain("INSERT INTO devices");
+    expect(batchStatements[0].values[4]).toBeNull();
+  });
 });
