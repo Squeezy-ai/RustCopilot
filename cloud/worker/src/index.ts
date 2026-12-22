@@ -229,18 +229,17 @@ export default {
       }
     }
 
-    if (url.pathname === "/api/v1/auth/google/start") {
-      if (request.method !== "GET") return methodNotAllowedResponse(requestId, cors, "GET, OPTIONS");
+    if (url.pathname === "/api/v1/auth/google/start" || url.pathname === "/api/v1/auth/google/link/start") {
+      const isLink = url.pathname === "/api/v1/auth/google/link/start";
+      if (request.method !== (isLink ? "POST" : "GET")) return methodNotAllowedResponse(requestId, cors, isLink ? "POST, OPTIONS" : "GET, OPTIONS");
       if (!env.DB || !env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET || !env.GOOGLE_REDIRECT_URI) return jsonResponse(error("SERVICE_UNAVAILABLE", "Google sign-in is not configured."), 503, requestId, cors);
       let redirectUri: URL;
       try { redirectUri = new URL(env.GOOGLE_REDIRECT_URI); } catch { return jsonResponse(error("SERVICE_UNAVAILABLE", "Google sign-in is not configured."), 503, requestId, cors); }
       if (redirectUri.protocol !== "https:" && redirectUri.hostname !== "localhost" && redirectUri.hostname !== "127.0.0.1") return jsonResponse(error("SERVICE_UNAVAILABLE", "Google redirect URI must use HTTPS."), 503, requestId, cors);
-      const mode = url.searchParams.get("mode") ?? "login";
-      if (mode !== "login" && mode !== "link") return jsonResponse(error("INVALID_REQUEST", "Google sign-in mode is invalid."), 400, requestId, cors);
       let accountId: string | null = null;
       let deviceId: string | null = null;
       let sessionTokenHash: string | null = null;
-      if (mode === "link") {
+      if (isLink) {
         let principal;
         try { principal = await authenticateRequest(request, env.DB); } catch { return jsonResponse(error("SERVICE_UNAVAILABLE", "Authentication is unavailable."), 503, requestId, cors); }
         if (!principal) return jsonResponse(error("UNAUTHORIZED", "A valid device session is required to link Google."), 401, requestId, cors);
@@ -255,9 +254,10 @@ export default {
         const verifier = createPkceVerifier();
         const authorizationUrl = await createGoogleAuthorizationUrl({ clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET, redirectUri: env.GOOGLE_REDIRECT_URI }, transaction.state, transaction.nonce, verifier);
         const headers = new Headers(cors);
-        headers.set("Location", authorizationUrl);
         headers.append("Set-Cookie", "rc_google_oidc=" + transaction.state + "." + verifier + "; Path=/api/v1/auth/google/callback; Max-Age=600; HttpOnly; Secure; SameSite=Lax");
         headers.set("Cache-Control", "no-store");
+        if (isLink) return jsonResponse({ ok: true, authorizationUrl }, 200, requestId, headers);
+        headers.set("Location", authorizationUrl);
         return new Response(null, { status: 302, headers });
       } catch { return jsonResponse(error("GOOGLE_SIGN_IN_UNAVAILABLE", "Google sign-in could not be started."), 503, requestId, cors); }
     }
