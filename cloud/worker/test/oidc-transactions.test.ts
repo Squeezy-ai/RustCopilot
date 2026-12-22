@@ -23,7 +23,7 @@ describe("OIDC transaction creation", () => {
       },
     } as unknown as D1Database;
 
-    const transaction = await createOidcTransaction(db, null, null, null, 1_000);
+    const transaction = await createOidcTransaction(db, null, null, null, 1_000, "C".repeat(43));
 
     expect(batchSize).toBe(3);
     expect(prepared[0].sql).toContain("DELETE FROM oidc_transactions WHERE expires_at <= ?");
@@ -37,6 +37,7 @@ describe("OIDC transaction creation", () => {
     expect(prepared[2].values[2]).toBeNull();
     expect(prepared[2].values[5]).toBe(1_000);
     expect(prepared[2].values[6]).toBe(1_600);
+    expect(prepared[2].values[7]).toBe("C".repeat(43));
     expect(transaction.expiresAt).toBe(1_600);
   });
 
