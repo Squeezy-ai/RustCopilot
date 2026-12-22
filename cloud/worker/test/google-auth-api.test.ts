@@ -27,8 +27,35 @@ describe("Google OAuth routes", () => {
 
   it("requires an authenticated session before starting account linking", async () => {
     const db = { prepare: () => ({ bind: () => ({ first: async () => null }) }) } as unknown as D1Database;
-    const response = await worker.fetch(new Request(BASE + "/api/v1/auth/google/start?mode=link"), { DB: db, ...ENV });
+    const response = await worker.fetch(new Request(BASE + "/api/v1/auth/google/link/start", { method: "POST" }), { DB: db, ...ENV });
     expect(response.status).toBe(401);
+  });
+
+  it("returns an authorization URL for authenticated browser account linking", async () => {
+    const calls: Array<{ sql: string; values: unknown[] }> = [];
+    const db = {
+      prepare: (sql: string) => ({
+        bind: (...values: unknown[]) => ({
+          first: async () => ({ account_id: "account-1", device_id: "device-1" }),
+          run: async () => { calls.push({ sql, values }); return {}; },
+        }),
+      }),
+    } as unknown as D1Database;
+    const response = await worker.fetch(new Request(BASE + "/api/v1/auth/google/link/start", {
+      method: "POST",
+      headers: { Authorization: "Bearer " + "A".repeat(43) },
+    }), { DB: db, ...ENV });
+    expect(response.status).toBe(200);
+    const body = await response.json() as { authorizationUrl: string };
+    expect(body.authorizationUrl).toContain("accounts.google.com/o/oauth2/v2/auth");
+    expect(body.authorizationUrl).toContain("code_challenge_method=S256");
+    expect(response.headers.get("Set-Cookie")).toContain("HttpOnly");
+    expect(response.headers.get("Set-Cookie")).toContain("SameSite=Lax");
+    expect(calls).toHaveLength(1);
+    expect(calls[0].sql).toContain("INSERT INTO oidc_transactions");
+    expect(calls[0].values[2]).toBe("account-1");
+    expect(calls[0].values[3]).toBe("device-1");
+    expect(calls[0].values[4]).toMatch(/^[A-Za-z0-9_-]{43}$/);
   });
 
   it("rejects callback state that is not bound to the browser cookie", async () => {
