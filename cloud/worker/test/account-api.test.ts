@@ -66,7 +66,6 @@ describe("account overview API", () => {
     expect(response.status).toBe(405);
     expect(response.headers.get("Allow")).toBe("GET, OPTIONS");
   });
-})
   it("returns service unavailable when the database is not configured", async () => {
     const response = await worker.fetch(new Request(BASE + "/api/v1/account"), {});
     expect(response.status).toBe(503);
