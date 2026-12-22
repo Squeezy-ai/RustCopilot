@@ -22,8 +22,14 @@ interface GoogleIdTokenClaims {
   name?: unknown;
 }
 
+interface GoogleJwk extends JsonWebKey {
+  kid?: string;
+  use?: string;
+  alg?: string;
+}
+
 interface JwkSet {
-  keys?: JsonWebKey[];
+  keys?: GoogleJwk[];
 }
 
 function decodeBase64Url(value: string): Uint8Array {
@@ -86,7 +92,7 @@ export async function verifyGoogleIdToken(
   const expiresAt = typeof claims.exp === "number" ? claims.exp : NaN;
   if (claims.iss !== GOOGLE_ISSUER && claims.iss !== "accounts.google.com") throw new Error("Invalid token issuer");
   if (!audienceOk) throw new Error("Invalid token audience");
-  if (typeof claims.aud === "string" && claims.azp !== undefined && claims.azp !== clientId) throw new Error("Invalid authorized party");
+  if (claims.azp !== undefined && claims.azp !== clientId) throw new Error("Invalid authorized party");
   if (!Number.isFinite(expiresAt) || expiresAt <= nowSeconds - MAX_CLOCK_SKEW_SECONDS) throw new Error("Expired ID token");
   if (!Number.isFinite(issuedAt) || issuedAt > nowSeconds + MAX_CLOCK_SKEW_SECONDS || nowSeconds - issuedAt > MAX_ID_TOKEN_AGE_SECONDS) {
     throw new Error("Invalid ID token issue time");
