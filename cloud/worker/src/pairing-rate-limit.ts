@@ -14,7 +14,7 @@ export async function allowRateLimitedAttempt(
   nowSeconds = Math.floor(Date.now() / 1000),
 ): Promise<boolean> {
   if (!/^[A-Za-z0-9_-]{43}$/.test(callerKeyHash)) {
-    throw new Error("callerKeyHash must be a SHA-256 base64url digest");
+    throw new Error("callerKeyHash must be an HMAC-SHA-256 base64url digest");
   }
 
   const row = await db.prepare(
