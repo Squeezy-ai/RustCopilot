@@ -127,10 +127,34 @@ jobs:
           NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/27.0.12077973
           ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/27.0.12077973
         run: npx tauri android build --apk --target aarch64
-      - name: Upload APK
+      - name: Sign and verify APK for test installation
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="$(find MobileCopilot/mobile-copilot/src-tauri/gen/android/app/build/outputs/apk -type f -name '*.apk' -print -quit)"
+          test -n "$APK"
+          mkdir -p "$RUNNER_TEMP/android-signing" "$GITHUB_WORKSPACE/mobile-apk"
+          keytool -genkeypair -v \
+            -keystore "$RUNNER_TEMP/android-signing/debug.keystore" \
+            -storepass android -alias androiddebugkey -keypass android \
+            -dname "CN=Android Debug,O=Android,C=US" \
+            -keyalg RSA -keysize 2048 -validity 10000
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -f -p 4 \
+            "$APK" "$RUNNER_TEMP/android-signing/aligned.apk"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign \
+            --ks "$RUNNER_TEMP/android-signing/debug.keystore" \
+            --ks-key-alias androiddebugkey \
+            --ks-pass pass:android --key-pass pass:android \
+            --out "$GITHUB_WORKSPACE/mobile-apk/RustCopilot-Mobile-ARM64.apk" \
+            "$RUNNER_TEMP/android-signing/aligned.apk"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose \
+            "$GITHUB_WORKSPACE/mobile-apk/RustCopilot-Mobile-ARM64.apk"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging \
+            "$GITHUB_WORKSPACE/mobile-apk/RustCopilot-Mobile-ARM64.apk" | head -n 1
+      - name: Upload signed APK
         uses: actions/upload-artifact@v4
         with:
           name: RustCopilot-Mobile-Android-ARM64
-          path: MobileCopilot/mobile-copilot/src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+          path: mobile-apk/RustCopilot-Mobile-ARM64.apk
           if-no-files-found: error
           retention-days: 14
