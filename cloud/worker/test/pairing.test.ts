@@ -46,6 +46,21 @@ describe("single-use device pairing codes", () => {
     expect(await consumePairingCode(db, "ABCDEFGH23", 1000)).toBe("account-1");
   });
 
+  it("scopes code consumption to active accounts and active creator devices", async () => {
+    let query = "";
+    const db = {
+      prepare: (sql: string) => {
+        query = sql;
+        return { bind: () => ({ first: async () => null }) };
+      },
+    } as unknown as D1Database;
+    expect(await consumePairingCode(db, "ABCDEFGH23", 1000)).toBeNull();
+    expect(query).toContain("FROM accounts");
+    expect(query).toContain("a.status = 'active'");
+    expect(query).toContain("FROM devices");
+    expect(query).toContain("d.revoked_at IS NULL");
+  });
+
   it("returns null for expired or already-consumed codes", async () => {
     const db = {
       prepare: () => ({
