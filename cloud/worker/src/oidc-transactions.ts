@@ -13,6 +13,7 @@ export interface ConsumedOidcTransaction {
   accountId: string | null;
   deviceId: string | null;
   sessionTokenHash: string | null;
+  webCodeChallenge: string | null;
 }
 
 interface ConsumedOidcTransactionRow {
@@ -20,6 +21,7 @@ interface ConsumedOidcTransactionRow {
   account_id: string | null;
   device_id: string | null;
   session_token_hash: string | null;
+  web_code_challenge: string | null;
 }
 
 function toBase64Url(bytes: Uint8Array): string {
@@ -44,9 +46,16 @@ export async function createOidcTransaction(
   deviceId: string | null = null,
   sessionTokenHash: string | null = null,
   nowSeconds = Math.floor(Date.now() / 1000),
+  webCodeChallenge: string | null = null,
 ): Promise<OidcTransaction> {
   if ((accountId === null) !== (deviceId === null) || (accountId === null) !== (sessionTokenHash === null)) {
     throw new Error("Account-linking transactions require a complete session binding");
+  }
+  if (accountId === null && (!webCodeChallenge || !/^[A-Za-z0-9_-]{43}$/.test(webCodeChallenge))) {
+    throw new Error("Login transactions require a valid web client PKCE challenge");
+  }
+  if (webCodeChallenge !== null && !/^[A-Za-z0-9_-]{43}$/.test(webCodeChallenge)) {
+    throw new Error("Web client PKCE challenge is invalid");
   }
   const state = randomSecret();
   const nonce = randomSecret();
@@ -55,8 +64,8 @@ export async function createOidcTransaction(
     db.prepare("DELETE FROM oidc_transactions WHERE expires_at <= ?").bind(nowSeconds),
     db.prepare("DELETE FROM oidc_transactions WHERE consumed_at IS NOT NULL"),
     db.prepare(
-      "INSERT INTO oidc_transactions (state_hash, nonce_hash, account_id, device_id, session_token_hash, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-    ).bind(await sha256(state), await sha256(nonce), accountId, deviceId, sessionTokenHash, nowSeconds, expiresAt),
+      "INSERT INTO oidc_transactions (state_hash, nonce_hash, account_id, device_id, session_token_hash, created_at, expires_at, web_code_challenge) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    ).bind(await sha256(state), await sha256(nonce), accountId, deviceId, sessionTokenHash, nowSeconds, expiresAt, webCodeChallenge),
   ];
   // Cleanup and insertion are atomic; consumed/expired states can never be reused.
   await db.batch(statements);
@@ -72,7 +81,7 @@ export async function consumeOidcTransaction(
   if (!/^[A-Za-z0-9_-]{43}$/.test(state)) return null;
   const stateHash = await sha256(state);
   const row = await db.prepare(
-    "UPDATE oidc_transactions SET consumed_at = ? WHERE state_hash = ? AND consumed_at IS NULL AND expires_at > ? RETURNING nonce_hash, account_id, device_id, session_token_hash",
+    "UPDATE oidc_transactions SET consumed_at = ? WHERE state_hash = ? AND consumed_at IS NULL AND expires_at > ? RETURNING nonce_hash, account_id, device_id, session_token_hash, web_code_challenge",
   ).bind(nowSeconds, stateHash, nowSeconds).first<ConsumedOidcTransactionRow>();
   if (!row) return null;
   return {
@@ -80,6 +89,7 @@ export async function consumeOidcTransaction(
     accountId: row.account_id,
     deviceId: row.device_id,
     sessionTokenHash: row.session_token_hash,
+    webCodeChallenge: row.web_code_challenge,
   };
 }
 
