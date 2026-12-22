@@ -8,7 +8,7 @@ const CLIENT_ID = "client-id";
 const CLIENT_SECRET = "client-secret";
 const REDIRECT_URI = BASE + "/api/v1/auth/google/callback";
 const WEB_REDIRECT_URI = WEB_ORIGIN + "/auth/callback";
-const WEB_VERIFIER = "web-login-verifier-1234567890123456789012";
+const WEB_VERIFIER = "V".repeat(43);
 
 function b64Json(value: unknown): string {
   return Buffer.from(JSON.stringify(value)).toString("base64url");
@@ -189,8 +189,12 @@ describe("Google OAuth callback and browser handoff", () => {
     expect(callback.headers.get("Set-Cookie")).toContain("Max-Age=0");
     expect(batches).toHaveLength(1);
     expect(batches[0]).toHaveLength(3);
-    expect(batches[0][2].values?.[0]).not.toBe(handoffCode);
-    expect(queries.some((query) => query.sql.includes("INSERT INTO google_login_handoffs"))).toBe(true);
+    const handoffInsert = queries.find((query) => query.sql.includes("INSERT INTO google_login_handoffs"));
+    expect(handoffInsert).toBeDefined();
+    expect(handoffInsert?.values[0]).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(handoffInsert?.values[0]).not.toBe(handoffCode);
+    expect(handoffInsert?.values[1]).toBe("google-subject-123");
+    expect(handoffInsert?.values[2]).toBe(await codeChallenge(WEB_VERIFIER));
 
     const exchange = await worker.fetch(new Request(BASE + "/api/v1/auth/google/exchange", {
       method: "POST",
