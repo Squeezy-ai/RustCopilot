@@ -7,6 +7,7 @@ use companion::client::{self, Command};
 use companion::ServerState;
 use config::{Config, ServerProfile};
 use serde::Serialize;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 use tauri::{Manager, State};
 use tokio::sync::mpsc;
@@ -17,7 +18,7 @@ struct ServerHandle {
     tx: mpsc::UnboundedSender<Command>,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, serde::Deserialize)]
 struct TrackedPlayer {
     steam_id: String,
     nickname: String,
@@ -33,6 +34,54 @@ struct AppState {
     tracked: Mutex<Vec<TrackedPlayer>>,
 }
 
+fn tracked_path() -> PathBuf {
+    Config::data_dir().join("tracked.json")
+}
+
+fn load_tracked_from(path: &Path) -> Vec<TrackedPlayer> {
+    match std::fs::read_to_string(path) {
+        Ok(raw) => serde_json::from_str(&raw).unwrap_or_else(|e| {
+            tracing::warn!(
+                path = %path.display(),
+                error = %e,
+                "tracked players file is not valid JSON; starting with an empty list"
+            );
+            Vec::new()
+        }),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => {
+            tracing::warn!(path = %path.display(), error = %e, "cannot read tracked players file");
+            Vec::new()
+        }
+    }
+}
+
+/// Writes the list to a temporary file first, then replaces the old file.
+/// A crash during the write never leaves a half-written tracked.json behind.
+fn save_tracked_to(path: &Path, players: &[TrackedPlayer]) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let raw = serde_json::to_string_pretty(players)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, raw)?;
+    std::fs::rename(&tmp, path)
+}
+
+fn save_tracked(players: &[TrackedPlayer]) -> Result<(), String> {
+    save_tracked_to(&tracked_path(), players)
+        .map_err(|e| format!("Не удалось сохранить список игроков: {e}"))
+}
+
+fn upsert_tracked(players: &mut Vec<TrackedPlayer>, player: TrackedPlayer) {
+    if let Some(existing) = players.iter_mut().find(|p| p.steam_id == player.steam_id) {
+        *existing = player;
+    } else {
+        players.push(player);
+    }
+}
+
 impl AppState {
     fn new() -> Self {
         let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -40,12 +89,15 @@ impl AppState {
             .enable_all()
             .build()
             .expect("Tokio runtime");
-        let config = Config::load().unwrap_or_default();
+        let config = Config::load().unwrap_or_else(|e| {
+            tracing::warn!(error = %e, "cannot load config; using defaults");
+            Config::default()
+        });
         Self {
             runtime,
             config: Mutex::new(config),
             server: Mutex::new(None),
-            tracked: Mutex::new(Vec::new()),
+            tracked: Mutex::new(load_tracked_from(&tracked_path())),
         }
     }
 }
@@ -213,17 +265,16 @@ async fn track_player(state: State<'_, AppState>, input: String) -> Result<Strin
     let player = resolve_player(&normalized).await?;
     let message = format!("Игрок добавлен: {}", player.nickname);
     let mut list = state.tracked.lock().unwrap();
-    if let Some(existing) = list.iter_mut().find(|p| p.steam_id == player.steam_id) {
-        *existing = player;
-    } else {
-        list.push(player);
-    }
+    upsert_tracked(&mut list, player);
+    save_tracked(&list)?;
     Ok(message)
 }
 
 #[tauri::command]
-fn untrack_player(state: State<'_, AppState>, id: String) {
-    state.tracked.lock().unwrap().retain(|p| p.steam_id != id);
+fn untrack_player(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let mut list = state.tracked.lock().unwrap();
+    list.retain(|p| p.steam_id != id);
+    save_tracked(&list)
 }
 
 fn normalize_player_input(input: &str) -> Result<String, String> {
@@ -231,8 +282,15 @@ fn normalize_player_input(input: &str) -> Result<String, String> {
     if value.len() == 17 && value.bytes().all(|b| b.is_ascii_digit()) {
         return Ok(value.to_string());
     }
-    for prefix in ["https://www.battlemetrics.com/players/", "https://battlemetrics.com/players/"] {
-        if let Some(rest) = value.strip_prefix(prefix) {
+    let lower = value.to_ascii_lowercase();
+    for prefix in [
+        "https://www.battlemetrics.com/players/",
+        "https://battlemetrics.com/players/",
+        "http://www.battlemetrics.com/players/",
+        "http://battlemetrics.com/players/",
+    ] {
+        if lower.starts_with(prefix) {
+            let rest = &value[prefix.len()..];
             let id: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
             if !id.is_empty() {
                 return Ok(format!("bm:{id}"));
@@ -251,10 +309,14 @@ async fn resolve_player(id: &str) -> Result<TrackedPlayer, String> {
 
     if let Some(bm_id) = id.strip_prefix("bm:") {
         let url = format!("https://battlemetrics.com/players/{bm_id}?include=server");
-        let json: serde_json::Value = client.get(url).send().await
-            .map_err(|e| format!("BattleMetrics недоступен: {e}"))?
-            .error_for_status().map_err(|e| e.to_string())?
-            .json().await.map_err(|e| e.to_string())?;
+        let response = client.get(url).send().await
+            .map_err(|e| format!("BattleMetrics недоступен: {e}"))?;
+        if response.status() == reqwest::StatusCode::NOT_FOUND {
+            return Err("Игрок не найден в BattleMetrics".into());
+        }
+        let json: serde_json::Value = response
+            .error_for_status().map_err(|e| format!("BattleMetrics: {e}"))?
+            .json().await.map_err(|e| format!("BattleMetrics: {e}"))?;
         let attrs = json.pointer("/data/attributes").ok_or("Игрок не найден в BattleMetrics")?;
         let nickname = attrs.get("nickname").and_then(|v| v.as_str()).unwrap_or("Unknown").to_string();
         let online = attrs.get("status").and_then(|v| v.as_str()).unwrap_or("unknown").to_ascii_lowercase();
@@ -265,10 +327,14 @@ async fn resolve_player(id: &str) -> Result<TrackedPlayer, String> {
     }
 
     let url = format!("https://steamcommunity.com/profiles/{id}?xml=1");
-    let xml = client.get(url).send().await
-        .map_err(|e| format!("Steam недоступен: {e}"))?
-        .error_for_status().map_err(|e| e.to_string())?
-        .text().await.map_err(|e| e.to_string())?;
+    let response = client.get(url).send().await
+        .map_err(|e| format!("Steam недоступен: {e}"))?;
+    if response.status() == reqwest::StatusCode::NOT_FOUND {
+        return Err("Профиль Steam не найден или скрыт".into());
+    }
+    let xml = response
+        .error_for_status().map_err(|e| format!("Steam: {e}"))?
+        .text().await.map_err(|e| format!("Steam: {e}"))?;
     let nickname = extract_xml_tag(&xml, "steamID")
         .filter(|s| !s.is_empty())
         .ok_or("Профиль Steam не найден или скрыт")?;
@@ -360,4 +426,82 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running MobileCopilot");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample(steam_id: &str, nickname: &str) -> TrackedPlayer {
+        TrackedPlayer {
+            steam_id: steam_id.into(),
+            nickname: nickname.into(),
+            online: "online".into(),
+            game: None,
+            error: None,
+        }
+    }
+
+    fn temp_file(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("mobilecopilot-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join(name)
+    }
+
+    #[test]
+    fn tracked_players_roundtrip() {
+        let path = temp_file("tracked.json");
+        let players = vec![sample("76561198000000001", "Alpha"), sample("bm:12345", "Beta")];
+        save_tracked_to(&path, &players).unwrap();
+        let loaded = load_tracked_from(&path);
+        assert_eq!(loaded.len(), 2);
+        assert_eq!(loaded[0].steam_id, "76561198000000001");
+        assert_eq!(loaded[1].nickname, "Beta");
+        assert!(!path.with_extension("json.tmp").exists());
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn tracked_missing_or_corrupt_file_gives_empty_list() {
+        let path = temp_file("tracked.json");
+        assert!(load_tracked_from(&path).is_empty());
+        std::fs::write(&path, "{not json").unwrap();
+        assert!(load_tracked_from(&path).is_empty());
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn upsert_replaces_duplicate_player() {
+        let mut list = vec![sample("1", "Old")];
+        upsert_tracked(&mut list, sample("1", "New"));
+        upsert_tracked(&mut list, sample("2", "Other"));
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].nickname, "New");
+        assert_eq!(list[1].steam_id, "2");
+    }
+
+    #[test]
+    fn normalize_accepts_steam_and_battlemetrics_links() {
+        assert_eq!(normalize_player_input(" 76561198000000000 ").unwrap(), "76561198000000000");
+        for url in [
+            "https://www.battlemetrics.com/players/12345",
+            "https://battlemetrics.com/players/12345/",
+            "http://www.battlemetrics.com/players/12345?ref=x",
+            "http://battlemetrics.com/players/12345",
+            "HTTPS://WWW.BattleMetrics.com/players/12345",
+        ] {
+            assert_eq!(normalize_player_input(url).unwrap(), "bm:12345", "{url}");
+        }
+        assert!(normalize_player_input("123").is_err());
+        assert!(normalize_player_input("https://battlemetrics.com/players/").is_err());
+        assert!(normalize_player_input("https://example.com/players/1").is_err());
+    }
+
+    #[test]
+    fn extract_xml_tag_handles_plain_and_cdata() {
+        let xml = "<response><steamID>Nick</steamID><onlineState><![CDATA[in-game]]></onlineState></response>";
+        assert_eq!(extract_xml_tag(xml, "steamID").as_deref(), Some("Nick"));
+        assert_eq!(extract_xml_tag(xml, "onlineState").as_deref(), Some("in-game"));
+        assert_eq!(extract_xml_tag(xml, "missing"), None);
+    }
 }

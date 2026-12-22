@@ -4,11 +4,12 @@ on:
   push:
     branches:
       - feature/mobilecopilot-android-backend
+      - audit/android-ecosystem-readiness
     paths:
       - "MobileCopilot/mobile-copilot/**"
       - ".github/workflows/mobile-android-ci.yml"
   pull_request:
-    branches: [master]
+    branches: [master, feature/mobilecopilot-android-backend]
     paths:
       - "MobileCopilot/mobile-copilot/**"
       - ".github/workflows/mobile-android-ci.yml"
@@ -40,6 +41,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Install Linux dependencies for host unit tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev
       - uses: android-actions/setup-android@v3
         with:
           packages: "platform-tools platforms;android-35 build-tools;35.0.0 ndk;27.0.12077973"
@@ -62,6 +67,9 @@ jobs:
           png += chunk(b"IEND", b"")
           open("icons/icon.png", "wb").write(png)
           PY
+      - name: Run unit tests
+        working-directory: MobileCopilot/mobile-copilot/src-tauri
+        run: cargo test --lib
       - name: Check Rust backend for Android ARM64
         working-directory: MobileCopilot/mobile-copilot/src-tauri
         env:
