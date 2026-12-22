@@ -125,6 +125,30 @@ describe("Google OAuth routes", () => {
     expect(batches[0]).toHaveLength(3);
   });
 
+
+  it("supports first-party popup form posting for account linking", async () => {
+    const { db, calls, batches } = mockDb(1, { account_id: "account-1", device_id: "device-1" });
+    const response = await worker.fetch(new Request(BASE + "/api/v1/auth/google/link/start", {
+      method: "POST",
+      headers: {
+        Origin: "https://app.example.test",
+        "CF-Connecting-IP": "192.0.2.13",
+        "Content-Type": "application/x-www-form-urlencoded",
+      },
+      body: new URLSearchParams({ access_token: "B".repeat(43) }).toString(),
+    }), { DB: db, ALLOWED_ORIGINS: "https://app.example.test", ...ENV });
+
+    expect(response.status).toBe(303);
+    expect(response.headers.get("Location")).toContain("accounts.google.com/o/oauth2/v2/auth");
+    expect(response.headers.get("Location")).not.toContain("access_token");
+    expect(response.headers.get("Set-Cookie")).toContain("__Host-rc_google_oidc=");
+    expect(response.headers.get("Set-Cookie")).toContain("SameSite=Lax");
+    expect(calls.some((call) => call.sql.includes("FROM sessions s"))).toBe(true);
+    expect(calls.some((call) => call.sql.includes("INSERT INTO oidc_transactions"))).toBe(true);
+    expect(batches).toHaveLength(1);
+    expect(batches[0]).toHaveLength(3);
+  });
+
   it("rejects callback state that is not bound to the browser cookie", async () => {
     const db = { prepare: () => { throw new Error("state must not be consumed"); } } as unknown as D1Database;
     const response = await worker.fetch(new Request(BASE + "/api/v1/auth/google/callback?code=auth-code&state=" + "s".repeat(43)), { DB: db, ...ENV });
