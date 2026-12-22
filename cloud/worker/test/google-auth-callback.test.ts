@@ -204,7 +204,7 @@ describe("Google OAuth callback and browser handoff", () => {
         "Content-Type": "application/json",
       },
       body: JSON.stringify({ code: handoffCode, verifier: WEB_VERIFIER }),
-    }), { DB: db, PAIRING_RATE_LIMIT_SECRET: "r".repeat(32), ALLOWED_ORIGINS: WEB_ORIGIN }));
+    }), { DB: db, PAIRING_RATE_LIMIT_SECRET: "r".repeat(32), ALLOWED_ORIGINS: WEB_ORIGIN });
 
     expect(exchange.status).toBe(200);
     const body = await exchange.json() as { ok: boolean; deviceId: string; accessToken: string; expiresAt: number };
