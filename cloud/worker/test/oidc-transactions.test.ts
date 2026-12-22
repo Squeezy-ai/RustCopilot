@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createOidcTransaction } from "../src/oidc-transactions";
+import { consumeOidcTransaction, createOidcTransaction } from "../src/oidc-transactions";
 import type { D1Database } from "../src/auth";
 
 describe("OIDC transaction creation", () => {
@@ -38,6 +38,39 @@ describe("OIDC transaction creation", () => {
     expect(prepared[2].values[5]).toBe(1_000);
     expect(prepared[2].values[6]).toBe(1_600);
     expect(transaction.expiresAt).toBe(1_600);
+  });
+
+  it("maps consumed D1 snake_case columns into the callback transaction shape", async () => {
+    let query = "";
+    let values: unknown[] = [];
+    const db = {
+      prepare: (sql: string) => {
+        query = sql;
+        return {
+          bind: (...args: unknown[]) => {
+            values = args;
+            return {
+              first: async () => ({
+                nonce_hash: "nonce-hash",
+                account_id: "account-1",
+                device_id: "device-1",
+                session_token_hash: "session-hash",
+              }),
+            };
+          },
+        };
+      },
+    } as unknown as D1Database;
+
+    await expect(consumeOidcTransaction(db, "s".repeat(43), 1_234)).resolves.toEqual({
+      nonceHash: "nonce-hash",
+      accountId: "account-1",
+      deviceId: "device-1",
+      sessionTokenHash: "session-hash",
+    });
+    expect(query).toContain("RETURNING nonce_hash, account_id, device_id, session_token_hash");
+    expect(values[0]).toBe(1_234);
+    expect(values[2]).toBe(1_234);
   });
 
   it("rejects incomplete account-link bindings before writing", async () => {
