@@ -57,7 +57,7 @@ The module exposes `clearGoogleAccessToken()` for logout or when an API request 
 
 ## Google account linking
 
-For an already authenticated web session:
+For an already authenticated web session, call the popup helper from a user gesture:
 
 ```ts
 import {
@@ -66,16 +66,16 @@ import {
   getGoogleAccessToken,
 } from "./google-auth";
 
-await beginGoogleAccountLink(CLOUD_API, getGoogleAccessToken()!);
-
-// After Google redirects back to /auth/callback:
-const result = finishGoogleAccountLink();
+const result = await beginGoogleAccountLink(CLOUD_API, getGoogleAccessToken()!);
 if (result === "linked") {
   // Refresh account/profile state from the cloud API.
 }
+
+// In the popup's /auth/callback route during app initialization:
+finishGoogleAccountLink();
 ```
 
-The link-start request uses credentialed CORS so the API's host-only OIDC state cookie is retained for the top-level Google callback. Configure the web origin exactly in `ALLOWED_ORIGINS`. The callback rechecks the exact initiating device session before saving the Google identity. A revoked or expired session cannot complete the link.
+The helper posts the bearer token in an HTTPS form body to the API from a popup; it is never put into the form action URL. The API requires the exact configured web-app Origin and returns a redirect that sets its host-only Lax state cookie as a first-party response before navigating to Google. The callback rechecks the exact initiating device session and sends a same-origin `postMessage` result to the opener; the opener retains its in-memory access token throughout the flow. When using a restrictive Cross-Origin-Opener-Policy, the web app must allow popups (for example `same-origin-allow-popups`) so the result message can reach the opener. A revoked or expired session cannot complete the link.
 
 ## Security properties
 
