@@ -82,7 +82,10 @@ export async function verifyGoogleIdToken(
   const key = await crypto.subtle.importKey("jwk", jwk, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]);
   const signed = new TextEncoder().encode(parts[0] + "." + parts[1]);
   const signature = decodeBase64Url(parts[2]);
-  if (!await crypto.subtle.verify("RSASSA-PKCS1-v1_5", key, signature, signed)) {
+  // Copy into an ArrayBuffer-backed view: WebCrypto rejects SharedArrayBuffer-capable views.
+  const signatureBuffer = new ArrayBuffer(signature.byteLength);
+  new Uint8Array(signatureBuffer).set(signature);
+  if (!await crypto.subtle.verify("RSASSA-PKCS1-v1_5", key, signatureBuffer, signed)) {
     throw new Error("Invalid ID token signature");
   }
 
