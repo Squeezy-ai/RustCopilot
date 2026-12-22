@@ -30,6 +30,7 @@ The Windows agent remains the authority for live Rust+ connections and game/serv
 
 - `GET /api/v1/health` — public service status and API version.
 - `POST /api/v1/bootstrap` — create the first account and its first device using a one-time operator-configured Worker secret (only while no account exists).
+- `GET /api/v1/account` — read safe account metadata for the authenticated account.
 - `POST /api/v1/auth/logout` — revoke the current authenticated device session.
 - `POST /api/v1/devices/pairing-codes` — authenticated device creates a short-lived code for another device on its account.
 - `POST /api/v1/devices/enroll` — redeem a one-time code and create a device session.
