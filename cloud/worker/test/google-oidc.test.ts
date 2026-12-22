@@ -46,7 +46,7 @@ async function makeSignedToken(overrides: Record<string, unknown> = {}) {
   };
 }
 
-function keyFetcher(jwks: unknown): typeof fetch {
+async function nonceHash(nonce: string): Promise<string> {\n  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(nonce));\n  return Buffer.from(digest).toString("base64url");\n}\n\nfunction keyFetcher(jwks: unknown): typeof fetch {
   return async () => new Response(JSON.stringify(jwks), {
     status: 200,
     headers: { "Content-Type": "application/json" },
@@ -76,7 +76,7 @@ describe("Google OIDC token verification", () => {
 
   it("accepts a correctly signed Google identity and normalizes its email", async () => {
     const { token, jwks } = await makeSignedToken({ email: "PERSON@EXAMPLE.COM" });
-    await expect(verifyGoogleIdToken(token, CLIENT_ID, NONCE, NOW, keyFetcher(jwks))).resolves.toEqual({
+    await expect(verifyGoogleIdToken(token, CLIENT_ID, await nonceHash(NONCE), NOW, keyFetcher(jwks))).resolves.toEqual({
       subject: "google-subject-123",
       email: "person@example.com",
       name: "Test User",
@@ -87,17 +87,17 @@ describe("Google OIDC token verification", () => {
     const { token, jwks } = await makeSignedToken();
     const parts = token.split(".");
     parts[2] = (parts[2][0] === "A" ? "B" : "A") + parts[2].slice(1);
-    await expect(verifyGoogleIdToken(parts.join("."), CLIENT_ID, NONCE, NOW, keyFetcher(jwks)))
+    await expect(verifyGoogleIdToken(parts.join("."), CLIENT_ID, await nonceHash(NONCE), NOW, keyFetcher(jwks)))
       .rejects.toThrow("Invalid ID token signature");
   });
 
   it("rejects a nonce mismatch and unverified email", async () => {
     const nonceToken = await makeSignedToken({ nonce: "different-nonce" });
-    await expect(verifyGoogleIdToken(nonceToken.token, CLIENT_ID, NONCE, NOW, keyFetcher(nonceToken.jwks)))
+    await expect(verifyGoogleIdToken(nonceToken.token, CLIENT_ID, await nonceHash(NONCE), NOW, keyFetcher(nonceToken.jwks)))
       .rejects.toThrow("Invalid OIDC nonce");
 
     const emailToken = await makeSignedToken({ email_verified: false });
-    await expect(verifyGoogleIdToken(emailToken.token, CLIENT_ID, NONCE, NOW, keyFetcher(emailToken.jwks)))
+    await expect(verifyGoogleIdToken(emailToken.token, CLIENT_ID, await nonceHash(NONCE), NOW, keyFetcher(emailToken.jwks)))
       .rejects.toThrow("Google email is not verified");
   });
 });
