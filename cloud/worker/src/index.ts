@@ -268,7 +268,7 @@ export default {
         const verifier = createPkceVerifier();
         const authorizationUrl = await createGoogleAuthorizationUrl({ clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET, redirectUri: env.GOOGLE_REDIRECT_URI }, transaction.state, transaction.nonce, verifier);
         const headers = new Headers(cors);
-        headers.append("Set-Cookie", "rc_google_oidc=" + transaction.state + "." + verifier + "; Path=/api/v1/auth/google/callback; Max-Age=600; HttpOnly; Secure; SameSite=Lax");
+        headers.append("Set-Cookie", "__Host-rc_google_oidc=" + transaction.state + "." + verifier + "; Path=/; Max-Age=600; HttpOnly; Secure; SameSite=Lax");
         headers.set("Cache-Control", "no-store");
         if (isLink) return jsonResponse({ ok: true, authorizationUrl }, 200, requestId, headers);
         headers.set("Location", authorizationUrl);
@@ -278,15 +278,15 @@ export default {
 
     if (url.pathname === "/api/v1/auth/google/callback") {
       if (request.method !== "GET") return methodNotAllowedResponse(requestId, cors, "GET, OPTIONS");
-      const clearCookie = "rc_google_oidc=; Path=/api/v1/auth/google/callback; Max-Age=0; HttpOnly; Secure; SameSite=Lax";
+      const clearCookie = "__Host-rc_google_oidc=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax";
       const finish = (body: Record<string, unknown>, status: number): Response => { const headers = new Headers(cors); headers.append("Set-Cookie", clearCookie); return jsonResponse(body, status, requestId, headers); };
       if (!env.DB || !env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET || !env.GOOGLE_REDIRECT_URI) return finish(error("SERVICE_UNAVAILABLE", "Google sign-in is not configured."), 503);
       const state = url.searchParams.get("state") ?? "";
       const code = url.searchParams.get("code") ?? "";
       if (url.searchParams.has("error") || !code || !/^[A-Za-z0-9_-]{43}$/.test(state) || code.length > 4096) return finish(error("GOOGLE_AUTHORIZATION_FAILED", "Google authorization was not completed."), 400);
-      const cookie = request.headers.get("Cookie")?.split(";").map((part) => part.trim()).find((part) => part.startsWith("rc_google_oidc="))?.slice("rc_google_oidc=".length) ?? "";
+      const cookie = request.headers.get("Cookie")?.split(";").map((part) => part.trim()).find((part) => part.startsWith("__Host-rc_google_oidc="))?.slice("__Host-rc_google_oidc=".length) ?? "";
       const cookieParts = cookie.split(".");
-      if (cookieParts.length !== 2 || cookieParts[0] !== state || !/^[A-Za-z0-9_-]{43}$/.test(cookieParts[1])) return finish(error("OIDC_STATE_INVALID", "Google sign-in state is invalid or expired. Start again."), 400);
+      if (cookieParts.length !== 2 || !constantTimeSecretEqual(cookieParts[0], state) || !/^[A-Za-z0-9_-]{43}$/.test(cookieParts[1])) return finish(error("OIDC_STATE_INVALID", "Google sign-in state is invalid or expired. Start again."), 400);
       try {
         const transaction = await consumeOidcTransaction(env.DB, state);
         if (!transaction) return finish(error("OIDC_STATE_INVALID", "Google sign-in state is invalid, expired, or already used."), 400);
