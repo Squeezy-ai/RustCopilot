@@ -303,12 +303,26 @@ export default {
       let accountId: string | null = null;
       let deviceId: string | null = null;
       let sessionTokenHash: string | null = null;
+      const isFormNavigation = isLink &&
+        request.headers.get("Content-Type")?.split(";")[0]?.trim().toLowerCase() === "application/x-www-form-urlencoded";
+      if (isFormNavigation && origin !== webAppRedirectBase(env)?.origin) {
+        return jsonResponse(error("ORIGIN_NOT_ALLOWED", "Account linking form submissions must originate from the configured web app."), 403, requestId, cors);
+      }
       if (isLink) {
+        let token = request.headers.get("Authorization")?.match(/^Bearer ([A-Za-z0-9_-]{43})$/)?.[1] ?? null;
+        if (isFormNavigation) {
+          const form = await readForm(request);
+          token = form?.get("access_token") ?? null;
+        }
+        if (!token || !/^[A-Za-z0-9_-]{43}$/.test(token)) {
+          return jsonResponse(error("UNAUTHORIZED", "A valid device session is required to link Google."), 401, requestId, cors);
+        }
+        const authRequest = isFormNavigation
+          ? new Request(request.url, { headers: { Authorization: "Bearer " + token } })
+          : request;
         let principal;
-        try { principal = await authenticateRequest(request, env.DB); } catch { return jsonResponse(error("SERVICE_UNAVAILABLE", "Authentication is unavailable."), 503, requestId, cors); }
+        try { principal = await authenticateRequest(authRequest, env.DB); } catch { return jsonResponse(error("SERVICE_UNAVAILABLE", "Authentication is unavailable."), 503, requestId, cors); }
         if (!principal) return jsonResponse(error("UNAUTHORIZED", "A valid device session is required to link Google."), 401, requestId, cors);
-        const token = request.headers.get("Authorization")?.match(/^Bearer ([A-Za-z0-9_-]{43})$/)?.[1];
-        if (!token) return jsonResponse(error("UNAUTHORIZED", "A valid device session is required to link Google."), 401, requestId, cors);
         accountId = principal.accountId;
         deviceId = principal.deviceId;
         sessionTokenHash = await hashAccessToken(token);
@@ -333,6 +347,11 @@ export default {
         const headers = new Headers(cors);
         headers.append("Set-Cookie", "__Host-rc_google_oidc=" + transaction.state + "." + verifier + "; Path=/; Max-Age=600; HttpOnly; Secure; SameSite=Lax");
         headers.set("Cache-Control", "no-store");
+        if (isLink && isFormNavigation) {
+          headers.set("Location", authorizationUrl);
+          headers.set("Referrer-Policy", "no-referrer");
+          return new Response(null, { status: 303, headers });
+        }
         if (isLink) return jsonResponse({ ok: true, authorizationUrl }, 200, requestId, headers);
         headers.set("Location", authorizationUrl);
         return new Response(null, { status: 302, headers });
