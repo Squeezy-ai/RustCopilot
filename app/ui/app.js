@@ -92,6 +92,12 @@ function renderDashboard(statuses) {
   $('dash-players').textContent = online.length ? players.toLocaleString('ru-RU') : '—';
   $('dash-players-hint').textContent = online.length ? (capacity ? 'Из ' + capacity.toLocaleString('ru-RU') + ' мест' : 'На подключённых серверах') : 'Нет данных сервера';
   $('dash-queue').textContent = online.length ? queue.toLocaleString('ru-RU') : '—';
+  const queueHint = $('dash-queue-hint');
+  if (queueHint) {
+    queueHint.textContent = online.length
+      ? (queue ? 'Игроков ожидают входа' : 'Очередь пуста')
+      : 'Нет данных очереди';
+  }
   $('dash-server-count').textContent = String(configured);
   $('dash-server-count-hint').textContent = configured === 1 ? 'Сохранённый профиль' : 'Сохранено в приложении';
   $('dash-hero-title').textContent = online.length ? 'Сервер под контролем' : 'RustCopilot готов к работе';
@@ -154,6 +160,8 @@ function renderDashboardError(error) {
   $('dash-players').textContent = '—';
   $('dash-players-hint').textContent = 'Нет связи с приложением';
   $('dash-queue').textContent = '—';
+  const queueHint = $('dash-queue-hint');
+  if (queueHint) queueHint.textContent = 'Нет связи с приложением';
   $('dash-hero-title').textContent = 'Нет связи с приложением';
   $('dash-hero-subtitle').textContent = 'Не удалось получить статус серверов. Нажми «Обновить данные» или перезапусти RustCopilot.';
   $('dash-updated').textContent = 'ОШИБКА ОБНОВЛЕНИЯ';

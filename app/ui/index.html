@@ -429,6 +429,7 @@
   .dash-shortcut i { display:block; color:var(--accent-light); font-size:10px; font-style:normal; font-weight:700; margin-top:14px; }
   @media (max-width:1100px) { .dash-stats,.dash-shortcuts { grid-template-columns:repeat(2,minmax(0,1fr)); } .dash-orbit { margin-right:0; transform:scale(.85); } }
   @media (max-width:760px) { .dash-heading { flex-direction:column; }.dash-hero { padding:21px; }.dash-orbit { display:none; }.dash-stats { grid-template-columns:repeat(2,minmax(0,1fr)); }.dash-shortcuts { grid-template-columns:repeat(2,minmax(0,1fr)); }.dash-section-head { align-items:flex-start; flex-direction:column; } }
+  @media (max-width:460px) { .dash-stats,.dash-shortcuts,.dash-server-list { grid-template-columns:1fr; }.dash-live { align-self:flex-start; white-space:normal; }.dash-stat strong { font-size:22px; } }
 
 </style>
 </head>
@@ -472,7 +473,7 @@
     <div class="dash-stats">
       <article class="dash-stat card"><div class="dash-stat-top"><span>СОСТОЯНИЕ</span><span class="dash-stat-icon">◉</span></div><strong id="dash-connection">Оффлайн</strong><small id="dash-connection-hint">Ожидает подключения</small></article>
       <article class="dash-stat card"><div class="dash-stat-top"><span>ИГРОКИ ОНЛАЙН</span><span class="dash-stat-icon">♙</span></div><strong id="dash-players">—</strong><small id="dash-players-hint">Нет данных сервера</small></article>
-      <article class="dash-stat card"><div class="dash-stat-top"><span>ОЧЕРЕДЬ</span><span class="dash-stat-icon">☷</span></div><strong id="dash-queue">—</strong><small>Игроков ожидают входа</small></article>
+      <article class="dash-stat card"><div class="dash-stat-top"><span>ОЧЕРЕДЬ</span><span class="dash-stat-icon">☷</span></div><strong id="dash-queue">—</strong><small id="dash-queue-hint">Нет данных очереди</small></article>
       <article class="dash-stat card"><div class="dash-stat-top"><span>ПРОФИЛИ СЕРВЕРОВ</span><span class="dash-stat-icon">▤</span></div><strong id="dash-server-count">0</strong><small id="dash-server-count-hint">Сохранено в приложении</small></article>
     </div>
     <div class="dash-section-head"><div><h3>Мои серверы</h3><p>Текущий статус Rust+ подключений</p></div><button class="secondary" onclick="dashboardOpen('connect')">Управление серверами →</button></div>
