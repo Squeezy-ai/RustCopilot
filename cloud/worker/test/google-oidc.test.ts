@@ -46,7 +46,12 @@ async function makeSignedToken(overrides: Record<string, unknown> = {}) {
   };
 }
 
-async function nonceHash(nonce: string): Promise<string> {\n  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(nonce));\n  return Buffer.from(digest).toString("base64url");\n}\n\nfunction keyFetcher(jwks: unknown): typeof fetch {
+async function nonceHash(nonce: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(nonce));
+  return Buffer.from(digest).toString("base64url");
+}
+
+function keyFetcher(jwks: unknown): typeof fetch {
   return async () => new Response(JSON.stringify(jwks), {
     status: 200,
     headers: { "Content-Type": "application/json" },
