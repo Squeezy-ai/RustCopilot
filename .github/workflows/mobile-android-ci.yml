@@ -50,7 +50,7 @@ jobs:
           packages: "platform-tools platforms;android-35 build-tools;35.0.0 ndk;27.0.12077973"
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android
+          targets: aarch64-linux-android x86_64-linux-android
       - name: Generate Tauri placeholder icon
         working-directory: MobileCopilot/mobile-copilot/src-tauri
         run: |
@@ -79,6 +79,15 @@ jobs:
           CC_aarch64_linux_android: ${{ env.ANDROID_HOME }}/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang
           AR_aarch64_linux_android: ${{ env.ANDROID_HOME }}/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar
         run: cargo check --target aarch64-linux-android
+      - name: Check Rust backend for Android x86_64
+        working-directory: MobileCopilot/mobile-copilot/src-tauri
+        env:
+          NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/27.0.12077973
+          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/27.0.12077973
+          CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER: ${{ env.ANDROID_HOME }}/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android24-clang
+          CC_x86_64_linux_android: ${{ env.ANDROID_HOME }}/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android24-clang
+          AR_x86_64_linux_android: ${{ env.ANDROID_HOME }}/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar
+        run: cargo check --target x86_64-linux-android
 
   android-apk:
     name: Build Android APK
@@ -98,7 +107,7 @@ jobs:
           packages: "platform-tools platforms;android-35 build-tools;35.0.0 ndk;27.0.12077973"
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android
+          targets: aarch64-linux-android x86_64-linux-android
       - name: Install frontend dependencies
         working-directory: MobileCopilot/mobile-copilot
         run: npm install
@@ -127,10 +136,67 @@ jobs:
           NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/27.0.12077973
           ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/27.0.12077973
         run: npx tauri android build --apk --target aarch64
-      - name: Upload APK
+      - name: Create temporary Android test signing key
+        run: |
+          mkdir -p "$RUNNER_TEMP/android-signing" "$GITHUB_WORKSPACE/mobile-apk"
+          keytool -genkeypair -v \
+            -keystore "$RUNNER_TEMP/android-signing/debug.keystore" \
+            -storepass android -alias androiddebugkey -keypass android \
+            -dname "CN=Android Debug,O=Android,C=US" \
+            -keyalg RSA -keysize 2048 -validity 10000
+      - name: Sign and verify ARM64 APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="$(find MobileCopilot/mobile-copilot/src-tauri/gen/android/app/build/outputs/apk -type f -name '*.apk' -print -quit)"
+          test -n "$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -f -p 4 \
+            "$APK" "$RUNNER_TEMP/android-signing/aligned-arm64.apk"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign \
+            --ks "$RUNNER_TEMP/android-signing/debug.keystore" \
+            --ks-key-alias androiddebugkey \
+            --ks-pass pass:android --key-pass pass:android \
+            --out "$GITHUB_WORKSPACE/mobile-apk/RustCopilot-Mobile-Android-ARM64.apk" \
+            "$RUNNER_TEMP/android-signing/aligned-arm64.apk"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose \
+            "$GITHUB_WORKSPACE/mobile-apk/RustCopilot-Mobile-Android-ARM64.apk"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging \
+            "$GITHUB_WORKSPACE/mobile-apk/RustCopilot-Mobile-Android-ARM64.apk" | head -n 1
+      - name: Upload signed ARM64 APK
         uses: actions/upload-artifact@v4
         with:
           name: RustCopilot-Mobile-Android-ARM64
-          path: MobileCopilot/mobile-copilot/src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+          path: mobile-apk/RustCopilot-Mobile-Android-ARM64.apk
+          if-no-files-found: error
+          retention-days: 14
+      - name: Build x86_64 APK for Android emulator
+        working-directory: MobileCopilot/mobile-copilot
+        env:
+          NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/27.0.12077973
+          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/27.0.12077973
+        run: npx tauri android build --apk --target x86_64
+      - name: Sign and verify x86_64 APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="$(find MobileCopilot/mobile-copilot/src-tauri/gen/android/app/build/outputs/apk -type f -name '*.apk' -print -quit)"
+          test -n "$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -f -p 4 \
+            "$APK" "$RUNNER_TEMP/android-signing/aligned-x86_64.apk"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign \
+            --ks "$RUNNER_TEMP/android-signing/debug.keystore" \
+            --ks-key-alias androiddebugkey \
+            --ks-pass pass:android --key-pass pass:android \
+            --out "$GITHUB_WORKSPACE/mobile-apk/RustCopilot-Mobile-Android-x86_64.apk" \
+            "$RUNNER_TEMP/android-signing/aligned-x86_64.apk"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose \
+            "$GITHUB_WORKSPACE/mobile-apk/RustCopilot-Mobile-Android-x86_64.apk"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging \
+            "$GITHUB_WORKSPACE/mobile-apk/RustCopilot-Mobile-Android-x86_64.apk" | head -n 1
+      - name: Upload x86_64 emulator APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: RustCopilot-Mobile-Android-x86_64
+          path: mobile-apk/RustCopilot-Mobile-Android-x86_64.apk
           if-no-files-found: error
           retention-days: 14
