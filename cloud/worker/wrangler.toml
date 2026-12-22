@@ -1,7 +1,9 @@
 name = "rustcopilot-cloud-api"
 main = "src/index.ts"
 compatibility_date = "2026-12-21"
-workers_dev = true
+# Keep the Worker off the public workers.dev hostname until an explicit,
+# reviewed route is added for the deployment target.
+workers_dev = false
 
 [vars]
 # Comma-separated exact browser origins. Keep empty until the web client origin is known.
