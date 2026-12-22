@@ -9,6 +9,7 @@ const ENV = {
   GOOGLE_REDIRECT_URI: BASE + "/api/v1/auth/google/callback",
   PAIRING_RATE_LIMIT_SECRET: "r".repeat(32),
   WEB_APP_REDIRECT_URI: "https://app.example.test/auth/callback",
+  ALLOWED_ORIGINS: "https://app.example.test",
 };
 
 function mockDb(rateAttempts = 1, principal: { account_id: string; device_id: string } | null = null) {
@@ -127,9 +128,9 @@ describe("Google OAuth routes", () => {
   it("rejects callback state that is not bound to the browser cookie", async () => {
     const db = { prepare: () => { throw new Error("state must not be consumed"); } } as unknown as D1Database;
     const response = await worker.fetch(new Request(BASE + "/api/v1/auth/google/callback?code=auth-code&state=" + "s".repeat(43)), { DB: db, ...ENV });
-    expect(response.status).toBe(400);
+    expect(response.status).toBe(303);
+    expect(response.headers.get("Location")).toBe("https://app.example.test/auth/callback#google_error=OIDC_STATE_INVALID");
     expect(response.headers.get("Set-Cookie")).toContain("Max-Age=0");
-    expect(await response.json()).toMatchObject({ error: { code: "OIDC_STATE_INVALID" } });
   });
 
   it("rejects unsupported methods", async () => {
