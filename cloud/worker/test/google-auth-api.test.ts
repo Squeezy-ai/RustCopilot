@@ -6,6 +6,15 @@ const BASE = "https://cloud.example.test";
 const ENV = { GOOGLE_CLIENT_ID: "client-id", GOOGLE_CLIENT_SECRET: "client-secret", GOOGLE_REDIRECT_URI: BASE + "/api/v1/auth/google/callback" };
 
 describe("Google OAuth routes", () => {
+  it("allows credentialed CORS only for configured origins", async () => {
+    const response = await worker.fetch(new Request(BASE + "/api/v1/auth/google/link/start", {
+      method: "OPTIONS",
+      headers: { Origin: "https://app.example.test", "Access-Control-Request-Method": "POST" },
+    }), { ALLOWED_ORIGINS: "https://app.example.test" });
+    expect(response.status).toBe(204);
+    expect(response.headers.get("Access-Control-Allow-Origin")).toBe("https://app.example.test");
+    expect(response.headers.get("Access-Control-Allow-Credentials")).toBe("true");
+  });
   it("fails closed when Google credentials are missing", async () => {
     const response = await worker.fetch(new Request(BASE + "/api/v1/auth/google/start"), {});
     expect(response.status).toBe(503);
@@ -46,6 +55,7 @@ describe("Google OAuth routes", () => {
       headers: { Authorization: "Bearer " + "A".repeat(43) },
     }), { DB: db, ...ENV });
     expect(response.status).toBe(200);
+    expect(response.headers.get("Access-Control-Allow-Origin")).toBeNull();
     const body = await response.json() as { authorizationUrl: string };
     expect(body.authorizationUrl).toContain("accounts.google.com/o/oauth2/v2/auth");
     expect(body.authorizationUrl).toContain("code_challenge_method=S256");
