@@ -250,7 +250,7 @@ export default {
         const authorizationUrl = await createGoogleAuthorizationUrl({ clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET, redirectUri: env.GOOGLE_REDIRECT_URI }, transaction.state, transaction.nonce, verifier);
         const headers = new Headers(cors);
         headers.set("Location", authorizationUrl);
-        headers.append("Set-Cookie", transaction.state + "." + verifier ? "rc_google_oidc=" + transaction.state + "." + verifier + "; Path=/api/v1/auth/google/callback; Max-Age=600; HttpOnly; Secure; SameSite=Lax" : "");
+        headers.append("Set-Cookie", "rc_google_oidc=" + transaction.state + "." + verifier + "; Path=/api/v1/auth/google/callback; Max-Age=600; HttpOnly; Secure; SameSite=Lax");
         headers.set("Cache-Control", "no-store");
         return new Response(null, { status: 302, headers });
       } catch { return jsonResponse(error("GOOGLE_SIGN_IN_UNAVAILABLE", "Google sign-in could not be started."), 503, requestId, cors); }
