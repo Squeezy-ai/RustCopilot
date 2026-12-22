@@ -96,6 +96,12 @@ describe("Google OIDC token verification", () => {
       .rejects.toThrow("Invalid ID token signature");
   });
 
+  it("rejects an ID token before its not-before time", async () => {
+    const { token, jwks } = await makeSignedToken({ nbf: NOW + 120 });
+    await expect(verifyGoogleIdToken(token, CLIENT_ID, await nonceHash(NONCE), NOW, keyFetcher(jwks)))
+      .rejects.toThrow("ID token is not yet valid");
+  });
+
   it("rejects a nonce mismatch and unverified email", async () => {
     const nonceToken = await makeSignedToken({ nonce: "different-nonce" });
     await expect(verifyGoogleIdToken(nonceToken.token, CLIENT_ID, await nonceHash(NONCE), NOW, keyFetcher(nonceToken.jwks)))
