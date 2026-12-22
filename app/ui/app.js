@@ -48,22 +48,22 @@ function openTab(id, btn) {
 let dashboardRefreshing = false;
 
 function dashboardOpen(id) {
-  const btn = [...document.querySelectorAll('.nav-btn')]
-    .find((item) => (item.getAttribute('onclick') || '').includes(`openTab('${id}'`));
+  const btn = Array.from(document.querySelectorAll('.nav-btn'))
+    .find((item) => (item.getAttribute('onclick') || '').includes("openTab('" + id + "'"));
   if (btn) openTab(id, btn);
 }
 
 function renderDashboard(statuses) {
   const list = Array.isArray(statuses) ? statuses : [];
   const online = list.filter((server) => server.connected);
-  const configured = Array.isArray(CFG?.servers) ? CFG.servers.length : 0;
+  const configured = Array.isArray(CFG && CFG.servers) ? CFG.servers.length : 0;
   const players = online.reduce((sum, server) => sum + (Number(server.players) || 0), 0);
   const capacity = online.reduce((sum, server) => sum + (Number(server.max_players) || 0), 0);
   const queue = online.reduce((sum, server) => sum + (Number(server.queue) || 0), 0);
 
   $('dash-connection').textContent = online.length ? (online.length === 1 ? 'Онлайн' : online.length + ' онлайн') : 'Оффлайн';
   $('dash-connection-hint').textContent = online.length
-    ? online.map((server) => server.name).join(', ')
+    ? online.map((server) => server.name || 'Сервер').join(', ')
     : (configured ? 'Нет активного подключения' : 'Сначала добавь сервер');
   $('dash-players').textContent = online.length ? players.toLocaleString('ru-RU') : '—';
   $('dash-players-hint').textContent = online.length ? (capacity ? 'Из ' + capacity.toLocaleString('ru-RU') + ' мест' : 'На подключённых серверах') : 'Нет данных сервера';
@@ -76,7 +76,7 @@ function renderDashboard(statuses) {
     : 'Подключи Rust+ и следи за происходящим на сервере в реальном времени.';
   $('dash-updated').textContent = 'ОБНОВЛЕНО ' + new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
-  const cards = list.length ? list : (CFG?.servers || []).map((profile) => ({
+  const cards = list.length ? list : ((CFG && CFG.servers) || []).map((profile) => ({
     name: profile.name || 'Без названия', connected: false, players: 0, max_players: 0, queue: 0,
     last_error: 'Ожидает подключения',
   }));
@@ -104,7 +104,7 @@ function renderDashboard(statuses) {
     const meta = document.createElement('div');
     meta.className = 'dash-server-meta';
     const stats = server.connected
-      ? [`♙ ${server.players || 0}/${server.max_players || 0} игроков`, `☷ Очередь: ${server.queue || 0}`]
+      ? ['♙ ' + (server.players || 0) + '/' + (server.max_players || 0) + ' игроков', '☷ Очередь: ' + (server.queue || 0)]
       : ['Нет активных данных'];
     for (const item of stats) {
       const span = document.createElement('span');
@@ -137,7 +137,19 @@ async function refreshDashboard() {
     dashboardRefreshing = false;
   }
 }
-window.setInterval(refreshDashboard, 5000);
+
+window.setInterval(() => {
+  const dashboard = $('dashboard');
+  if (document.visibilityState === 'visible' && dashboard && dashboard.classList.contains('active')) {
+    refreshDashboard();
+  }
+}, 5000);
+document.addEventListener('visibilitychange', () => {
+  const dashboard = $('dashboard');
+  if (document.visibilityState === 'visible' && dashboard && dashboard.classList.contains('active')) {
+    refreshDashboard();
+  }
+});
 
 // ---------- внешний вид: темы, масштаб, анимации ----------
 function applyTheme(theme, save = true) {
@@ -510,7 +522,7 @@ listen('status', (ev) => {
   }
 });
 
-// Синхронизируем главную панель с событиями подключения.
+// Обновляем Dashboard сразу после изменения Rust+ статуса.
 listen('status', () => refreshDashboard());
 
 listen('server-event', (ev) => {
