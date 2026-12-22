@@ -15,6 +15,13 @@ export interface ConsumedOidcTransaction {
   sessionTokenHash: string | null;
 }
 
+interface ConsumedOidcTransactionRow {
+  nonce_hash: string;
+  account_id: string | null;
+  device_id: string | null;
+  session_token_hash: string | null;
+}
+
 function toBase64Url(bytes: Uint8Array): string {
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
@@ -64,9 +71,16 @@ export async function consumeOidcTransaction(
 ): Promise<ConsumedOidcTransaction | null> {
   if (!/^[A-Za-z0-9_-]{43}$/.test(state)) return null;
   const stateHash = await sha256(state);
-  return db.prepare(
+  const row = await db.prepare(
     "UPDATE oidc_transactions SET consumed_at = ? WHERE state_hash = ? AND consumed_at IS NULL AND expires_at > ? RETURNING nonce_hash, account_id, device_id, session_token_hash",
-  ).bind(nowSeconds, stateHash, nowSeconds).first<ConsumedOidcTransaction>();
+  ).bind(nowSeconds, stateHash, nowSeconds).first<ConsumedOidcTransactionRow>();
+  if (!row) return null;
+  return {
+    nonceHash: row.nonce_hash,
+    accountId: row.account_id,
+    deviceId: row.device_id,
+    sessionTokenHash: row.session_token_hash,
+  };
 }
 
 /** Checks that the exact session which initiated account linking is still active. */
