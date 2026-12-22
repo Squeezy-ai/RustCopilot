@@ -44,9 +44,15 @@ export async function createOidcTransaction(
   const state = randomSecret();
   const nonce = randomSecret();
   const expiresAt = nowSeconds + OIDC_TRANSACTION_TTL_SECONDS;
-  await db.prepare(
-    "INSERT INTO oidc_transactions (state_hash, nonce_hash, account_id, device_id, session_token_hash, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-  ).bind(await sha256(state), await sha256(nonce), accountId, deviceId, sessionTokenHash, nowSeconds, expiresAt).run();
+  const statements = [
+    db.prepare("DELETE FROM oidc_transactions WHERE expires_at <= ?").bind(nowSeconds),
+    db.prepare("DELETE FROM oidc_transactions WHERE consumed_at IS NOT NULL"),
+    db.prepare(
+      "INSERT INTO oidc_transactions (state_hash, nonce_hash, account_id, device_id, session_token_hash, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    ).bind(await sha256(state), await sha256(nonce), accountId, deviceId, sessionTokenHash, nowSeconds, expiresAt),
+  ];
+  // Cleanup and insertion are atomic; consumed/expired states can never be reused.
+  await db.batch(statements);
   return { state, nonce, expiresAt };
 }
 
