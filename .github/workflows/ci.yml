@@ -45,13 +45,14 @@ jobs:
       - name: Package portable ZIP
         shell: pwsh
         run: |
+          $appVersion = (Get-Content "app/src-tauri/tauri.conf.json" -Raw | ConvertFrom-Json).version
           $portable = "app/src-tauri/target/release/portable"
           New-Item -ItemType Directory -Force -Path $portable | Out-Null
           $app = "app/src-tauri/target/release/rustcopilotpro-tauri.exe"
           if (!(Test-Path $app)) { throw "Portable executable not found: $app" }
           Copy-Item $app "$portable/RustCopilotPro.exe"
           @"
-          RustCopilot PRO 0.7.6 — Portable
+          RustCopilot PRO $appVersion — Portable
 
           Run RustCopilotPro.exe to start the application.
           Microsoft Edge WebView2 Runtime is required. On most Windows 10/11
