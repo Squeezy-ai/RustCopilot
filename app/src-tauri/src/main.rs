@@ -78,7 +78,11 @@ impl AppState {
             .build()
             .expect("tokio runtime");
         let handle = runtime.handle().clone();
-        let manager = ServerManager::new(handle, &cfg.servers);
+        let manager = ServerManager::new_with_autoconnect(
+            handle,
+            &cfg.servers,
+            cfg.auto_connect,
+        );
         let alerts = alerts::AlertBus::new(cfg.notifications.clone(), runtime.handle().clone());
         Self {
             runtime,
