@@ -226,6 +226,41 @@ impl Config {
     pub fn save(&self) -> anyhow::Result<()> {
         save_to_path(self, &Self::path())
     }
+
+    /// Saves to `path` (tests). Same atomic write as [`Config::save`].
+    #[cfg(test)]
+    pub(crate) fn save_to(&self, path: &std::path::Path) -> anyhow::Result<()> {
+        save_to_path(self, path)
+    }
+
+    /// Loads from `path` with the same migration as [`Config::load`].
+    #[cfg(test)]
+    pub(crate) fn load_from(path: &std::path::Path) -> anyhow::Result<Self> {
+        let raw = std::fs::read_to_string(path)
+            .with_context(|| format!("read {}", path.display()))?;
+        let mut cfg = parse_config(&raw).with_context(|| format!("parse {}", path.display()))?;
+        if cfg.ui.theme == "Dark" {
+            cfg.ui.theme = "PRO Dark".into();
+        }
+        Ok(cfg)
+    }
+
+    /// Reads the stored network mode without writing anything. The start-up
+    /// path uses it before the first network-capable step (WebView2), so
+    /// Offline Mode can block a download even before the config is loaded.
+    pub fn stored_network_mode() -> crate::net_policy::NetworkMode {
+        read_network_mode(&Self::path())
+    }
+}
+
+/// Mode from a config file path. A missing or broken file means Normal, the
+/// same fallback as [`Config::load`] with defaults.
+fn read_network_mode(path: &std::path::Path) -> crate::net_policy::NetworkMode {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|raw| parse_config(&raw).ok())
+        .map(|cfg| cfg.network_mode())
+        .unwrap_or_default()
 }
 
 fn parse_config(raw: &str) -> anyhow::Result<Config> {
@@ -374,6 +409,29 @@ theme = "PRO Dark"
         let loaded = parse_config(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(loaded.network_mode(), NetworkMode::Offline);
         assert!(loaded.safe_mode);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stored_mode_is_read_from_new_and_old_config_files() {
+        use crate::net_policy::NetworkMode;
+
+        let dir = std::env::temp_dir()
+            .join(format!("rustcopilotpro_stored_mode_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let new_field = dir.join("new.toml");
+        std::fs::write(&new_field, "servers = []\nnetwork_mode = \"offline\"\n").unwrap();
+        assert_eq!(read_network_mode(&new_field), NetworkMode::Offline);
+
+        // Old config with the legacy flag only.
+        let old_field = dir.join("old.toml");
+        std::fs::write(&old_field, "servers = []\nsafe_mode = true\n").unwrap();
+        assert_eq!(read_network_mode(&old_field), NetworkMode::Safe);
+
+        // No config file yet: previous behavior.
+        assert_eq!(read_network_mode(&dir.join("missing.toml")), NetworkMode::Normal);
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 

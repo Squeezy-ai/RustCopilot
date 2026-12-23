@@ -129,24 +129,32 @@ fn apply_notifications(state: &AppState, cfg: &config::NotificationsCfg) {
     }
 }
 
+/// Saves settings from the UI and applies the live network mode.
+/// The live mode wins, so the saved settings never revert a mode change, and
+/// the mode step writes nothing: no old copy can land on top of new settings.
 #[tauri::command]
-fn save_config(state: State<AppState>, mut cfg: Config) -> Result<(), String> {
-    let mode = cfg.network_mode();
-    cfg.set_network_mode(mode);
+fn save_config(state: State<AppState>, cfg: Config) -> Result<(), String> {
+    let mode = state.policy.mode();
+    let cfg = merge_saved_config(cfg, mode);
     cfg.save().map_err(|e| e.to_string())?;
     apply_notifications(&state, &cfg.notifications);
-    // The mode is applied at once: reloading the app is not needed.
-    apply_network_mode(&state, mode)?;
     *state.cfg.lock().unwrap() = cfg;
-    Ok(())
+    apply_network_mode(&state, mode)
 }
 
-/// Stores and applies a network mode at once, without restarting the app.
+/// Puts the live network mode into settings that come from the UI.
+fn merge_saved_config(mut cfg: Config, live_mode: NetworkMode) -> Config {
+    cfg.set_network_mode(live_mode);
+    cfg
+}
+
+/// Applies a network mode to the live app without writing the config file.
+/// The caller stores the mode in the config and saves it once, so settings and
+/// the mode cannot overwrite each other.
 fn apply_network_mode(state: &AppState, mode: NetworkMode) -> Result<(), String> {
     {
         let mut cfg = state.cfg.lock().unwrap();
         cfg.set_network_mode(mode);
-        cfg.save().map_err(|e| e.to_string())?;
     }
     state.policy.set_mode(mode);
     if mode != NetworkMode::Normal {
@@ -157,12 +165,24 @@ fn apply_network_mode(state: &AppState, mode: NetworkMode) -> Result<(), String>
     Ok(())
 }
 
+/// Stores the mode in the config once and applies it. A failed save leaves the
+/// previous mode in place.
+fn set_mode_and_save(state: &AppState, mode: NetworkMode) -> Result<(), String> {
+    let snapshot = {
+        let mut cfg = state.cfg.lock().unwrap();
+        cfg.set_network_mode(mode);
+        cfg.clone()
+    };
+    snapshot.save().map_err(|e| e.to_string())?;
+    apply_network_mode(state, mode)
+}
+
 /// Sets the network mode (normal, safe or offline).
 #[tauri::command]
 fn set_network_mode(state: State<AppState>, mode: String) -> Result<(), String> {
     let mode = NetworkMode::parse(&mode)
         .ok_or_else(|| format!("неизвестный сетевой режим: {mode}"))?;
-    apply_network_mode(&state, mode)
+    set_mode_and_save(&state, mode)
 }
 
 /// Mode plus the list of allowed and stopped network actions for the UI.
@@ -189,7 +209,7 @@ fn get_network_mode(state: State<AppState>) -> serde_json::Value {
 /// Turning it off never connects anything by itself.
 #[tauri::command]
 fn set_safe_mode(state: State<AppState>, enabled: bool) -> Result<(), String> {
-    apply_network_mode(
+    set_mode_and_save(
         &state,
         if enabled {
             NetworkMode::Safe
@@ -1836,9 +1856,16 @@ fn install_webview2() -> bool {
     find_system_webview2().is_some()
 }
 
+/// Offline Mode forbids the WebView2 download, the same as every other
+/// outgoing action. Safe and Normal Mode keep the one-click install.
+pub(crate) fn webview_download_allowed(mode: NetworkMode) -> bool {
+    NetPolicy::new(mode).allow(Action::WebViewInstall)
+}
+
 /// Ни встроенного, ни системного рантайма: предложить автоустановку в один
 /// клик, при отказе — инструкция для ручной установки.
-fn warn_no_webview2(found_local: bool, bad_env: Option<String>) -> ! {
+/// `allow_download` is false in Offline Mode: no download, text only.
+fn warn_no_webview2(found_local: bool, bad_env: Option<String>, allow_download: bool) -> ! {
     use windows::core::{w, PCWSTR};
     use windows::Win32::UI::WindowsAndMessaging::{
         MessageBoxW, MB_ICONERROR, MB_ICONQUESTION, MB_OK, MB_SETFOREGROUND, MB_YESNO, IDYES,
@@ -1849,6 +1876,24 @@ fn warn_no_webview2(found_local: bool, bad_env: Option<String>) -> ! {
     if let Some(env) = bad_env {
         let text = format!(
             "Переменная среды WEBVIEW2_BROWSER_EXECUTABLE_FOLDER указывает на папку без msedgewebview2.exe:\n{env}\n\nУдалите эту переменную, либо укажите её на папку с WebView2 Runtime.\nВстроенная папка WebView2Runtime рядом с программой: {}.",
+            if found_local { "найдена" } else { "не найдена" }
+        );
+        let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+        unsafe {
+            MessageBoxW(
+                None,
+                PCWSTR(wide.as_ptr()),
+                w!("RustCopilotPro — WebView2 Runtime"),
+                MB_OK | MB_ICONERROR | MB_SETFOREGROUND,
+            );
+        }
+        std::process::exit(1);
+    }
+
+    // Offline Mode: no download and no other network action at start-up.
+    if !allow_download {
+        let text = format!(
+            "Не найден Microsoft Edge WebView2 Runtime (нужен для интерфейса программы).\n\nСейчас включён Offline Mode: автоматическая загрузка запрещена.\n\n1) Установите WebView2 при подключении к интернету:\nhttps://developer.microsoft.com/microsoft-edge/webview2\n2) Либо положите папку WebView2Runtime рядом с программой (встроенная папка: {}).\n3) Либо задайте network_mode = \"normal\" в config.toml и запустите программу снова.",
             if found_local { "найдена" } else { "не найдена" }
         );
         let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
@@ -1918,6 +1963,10 @@ fn warn_no_webview2(found_local: bool, bad_env: Option<String>) -> ! {
 }
 
 fn main() {
+    // This check runs before any other set-up, so read the stored network mode
+    // first (a plain file read). Offline Mode must not download WebView2.
+    let allow_webview_download = webview_download_allowed(Config::stored_network_mode());
+
     // Встроенный WebView2 Runtime рядом с exe: для систем без установленного
     // рантайма (например LTSC). Папка WebView2Runtime лежит рядом с exe
     // в бандле или в src-tauri/ при запуске из target/release.
@@ -1941,7 +1990,7 @@ fn main() {
     });
     match local.or_else(find_system_webview2) {
         Some(dir) => std::env::set_var("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", dir),
-        None => warn_no_webview2(local_runtime, None),
+        None => warn_no_webview2(local_runtime, None, allow_webview_download),
     }
 
     // Очистка HTTP-кэша WebView2: без этого после обновления exe WebView2
@@ -2034,4 +2083,96 @@ fn main() {
                 let _ = mag_apply_color(1.0, 1.0, 0.0);
             }
         });
+}
+
+#[cfg(test)]
+mod startup_tests {
+    use super::*;
+
+    fn temp_path(name: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+        let dir = std::env::temp_dir()
+            .join(format!("rustcopilotpro_{name}_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        (dir, path)
+    }
+
+    #[test]
+    fn offline_mode_never_allows_the_webview_download() {
+        assert!(!webview_download_allowed(NetworkMode::Offline));
+        assert!(webview_download_allowed(NetworkMode::Safe));
+        assert!(webview_download_allowed(NetworkMode::Normal));
+    }
+
+    #[test]
+    fn offline_mode_blocks_every_startup_network_action() {
+        // Nothing that the start-up path can start is allowed in Offline.
+        let policy = NetPolicy::new(NetworkMode::Offline);
+        for action in [
+            Action::AutoConnect,
+            Action::BackgroundPoll,
+            Action::Broadcasts,
+            Action::TrackerBackground,
+            Action::TelegramBot,
+            Action::Notifications,
+            Action::WebViewInstall,
+        ] {
+            assert!(!policy.allow(action), "{:?} must be blocked in Offline", action);
+        }
+    }
+
+    #[test]
+    fn settings_save_and_mode_change_keep_each_other() {
+        let (dir, path) = temp_path("save_and_mode");
+        // 1. The UI saves settings while the live mode is Offline.
+        let mut incoming = Config::default();
+        incoming.auto_connect = false;
+        incoming.ui.theme = "Light".into();
+        incoming.notifications.discord_webhook = "https://example.invalid/new".into();
+        let saved = merge_saved_config(incoming, NetworkMode::Offline);
+        saved.save_to(&path).unwrap();
+
+        // 2. The user then changes the mode. Only the mode changes on disk.
+        let changed = merge_saved_config(saved, NetworkMode::Safe);
+        changed.save_to(&path).unwrap();
+
+        let loaded = Config::load_from(&path).unwrap();
+        assert_eq!(loaded.network_mode(), NetworkMode::Safe);
+        assert!(loaded.safe_mode, "legacy flag must follow the mode");
+        assert_eq!(loaded.ui.theme, "Light");
+        assert_eq!(
+            loaded.notifications.discord_webhook,
+            "https://example.invalid/new"
+        );
+        assert!(!loaded.auto_connect);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn saving_settings_does_not_revert_the_live_mode() {
+        let (dir, path) = temp_path("mode_wins");
+        // The mode is Offline, but the UI still holds an old config copy.
+        let mut stale = Config::default();
+        stale.network_mode = Some("normal".into());
+        stale.ui.font_scale = 1.25;
+        let saved = merge_saved_config(stale, NetworkMode::Offline);
+        saved.save_to(&path).unwrap();
+
+        let loaded = Config::load_from(&path).unwrap();
+        assert_eq!(loaded.network_mode(), NetworkMode::Offline);
+        assert_eq!(loaded.ui.font_scale, 1.25);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn old_config_still_migrates_after_the_save_path_changes() {
+        let (dir, path) = temp_path("old_config");
+        std::fs::write(&path, "servers = []\nsafe_mode = true\n[ui]\ntheme = \"Dark\"\n").unwrap();
+        let loaded = Config::load_from(&path).unwrap();
+        assert_eq!(loaded.network_mode(), NetworkMode::Safe);
+        assert_eq!(loaded.ui.theme, "PRO Dark");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
