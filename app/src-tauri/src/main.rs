@@ -139,7 +139,8 @@ fn save_config(state: State<AppState>, cfg: Config) -> Result<(), String> {
     cfg.save().map_err(|e| e.to_string())?;
     apply_notifications(&state, &cfg.notifications);
     *state.cfg.lock().unwrap() = cfg;
-    apply_network_mode(&state, mode)
+    apply_network_mode(&state, mode);
+    Ok(())
 }
 
 /// Puts the live network mode into settings that come from the UI.
@@ -151,30 +152,38 @@ fn merge_saved_config(mut cfg: Config, live_mode: NetworkMode) -> Config {
 /// Applies a network mode to the live app without writing the config file.
 /// The caller stores the mode in the config and saves it once, so settings and
 /// the mode cannot overwrite each other.
-fn apply_network_mode(state: &AppState, mode: NetworkMode) -> Result<(), String> {
-    {
-        let mut cfg = state.cfg.lock().unwrap();
-        cfg.set_network_mode(mode);
-    }
+fn apply_network_mode(state: &AppState, mode: NetworkMode) {
     state.policy.set_mode(mode);
     if mode != NetworkMode::Normal {
         // Safe and Offline Mode stop the Telegram long poll at once.
         halt_bot(state);
     }
     state.manager.lock().unwrap().apply_mode(mode);
+}
+
+/// Writes the new mode with one save. `cfg` is updated only after the write
+/// succeeds, so a failed save keeps the previous mode in memory and on disk.
+fn persist_mode(
+    cfg: &mut Config,
+    mode: NetworkMode,
+    save: impl FnOnce(&Config) -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    let next = merge_saved_config(cfg.clone(), mode);
+    save(&next)?;
+    *cfg = next;
     Ok(())
 }
 
 /// Stores the mode in the config once and applies it. A failed save leaves the
-/// previous mode in place.
+/// previous mode in memory, on disk and in the network policy, so the UI can go
+/// back to the mode that is in use.
 fn set_mode_and_save(state: &AppState, mode: NetworkMode) -> Result<(), String> {
-    let snapshot = {
+    {
         let mut cfg = state.cfg.lock().unwrap();
-        cfg.set_network_mode(mode);
-        cfg.clone()
-    };
-    snapshot.save().map_err(|e| e.to_string())?;
-    apply_network_mode(state, mode)
+        persist_mode(&mut cfg, mode, |next| next.save()).map_err(|e| e.to_string())?;
+    }
+    apply_network_mode(state, mode);
+    Ok(())
 }
 
 /// Sets the network mode (normal, safe or offline).
@@ -2173,6 +2182,103 @@ mod startup_tests {
         let loaded = Config::load_from(&path).unwrap();
         assert_eq!(loaded.network_mode(), NetworkMode::Safe);
         assert_eq!(loaded.ui.theme, "PRO Dark");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod mode_save_tests {
+    use super::*;
+
+    fn temp_dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir()
+            .join(format!("rustcopilotpro_{name}_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn mode_save_success_writes_the_file_and_keeps_the_settings() {
+        let dir = temp_dir("mode_save_ok");
+        let path = dir.join("config.toml");
+        let mut cfg = Config::default();
+        cfg.auto_connect = false;
+        cfg.ui.theme = "Keep".into();
+        cfg.notifications.discord_webhook = "https://example.invalid/keep".into();
+
+        persist_mode(&mut cfg, NetworkMode::Offline, |next| next.save_to(&path))
+            .expect("save must work in a writable folder");
+        assert_eq!(cfg.network_mode(), NetworkMode::Offline);
+        assert!(cfg.safe_mode);
+
+        // Reload: the mode and every other setting are on disk.
+        let loaded = Config::load_from(&path).unwrap();
+        assert_eq!(loaded.network_mode(), NetworkMode::Offline);
+        assert!(loaded.safe_mode);
+        assert!(!loaded.auto_connect);
+        assert_eq!(loaded.ui.theme, "Keep");
+        assert_eq!(
+            loaded.notifications.discord_webhook,
+            "https://example.invalid/keep"
+        );
+
+        // Switch again: other settings stay as they are.
+        persist_mode(&mut cfg, NetworkMode::Safe, |next| next.save_to(&path)).unwrap();
+        let loaded = Config::load_from(&path).unwrap();
+        assert_eq!(loaded.network_mode(), NetworkMode::Safe);
+        assert_eq!(loaded.ui.theme, "Keep");
+        assert_eq!(
+            loaded.notifications.discord_webhook,
+            "https://example.invalid/keep"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn failed_mode_save_keeps_the_previous_mode_in_memory_and_on_disk() {
+        let dir = temp_dir("mode_save_err");
+        let path = dir.join("config.toml");
+        let mut cfg = Config::default();
+        cfg.set_network_mode(NetworkMode::Safe);
+        cfg.ui.theme = "Keep".into();
+        cfg.save_to(&path).unwrap();
+
+        // A folder in place of config.toml makes the write fail for real.
+        let blocked = dir.join("blocked.toml");
+        std::fs::create_dir_all(&blocked).unwrap();
+        let err = persist_mode(&mut cfg, NetworkMode::Offline, |next| next.save_to(&blocked));
+        assert!(err.is_err(), "save into a folder must fail");
+
+        // Memory keeps the old mode, so the UI can go back to it.
+        assert_eq!(cfg.network_mode(), NetworkMode::Safe);
+        assert!(cfg.safe_mode);
+
+        // The real file is untouched.
+        let loaded = Config::load_from(&path).unwrap();
+        assert_eq!(loaded.network_mode(), NetworkMode::Safe);
+        assert_eq!(loaded.ui.theme, "Keep");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mode_change_never_reverts_a_saved_setting() {
+        let dir = temp_dir("mode_keeps_settings");
+        let path = dir.join("config.toml");
+        // The UI saved new settings while the mode was Normal.
+        let mut saved = Config::default();
+        saved.ui.theme = "Light".into();
+        saved.save_to(&path).unwrap();
+
+        // The user then changes the mode only.
+        let mut cfg = Config::load_from(&path).unwrap();
+        persist_mode(&mut cfg, NetworkMode::Offline, |next| next.save_to(&path)).unwrap();
+
+        let loaded = Config::load_from(&path).unwrap();
+        assert_eq!(loaded.network_mode(), NetworkMode::Offline);
+        assert_eq!(loaded.ui.theme, "Light");
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -213,8 +213,12 @@ async function refreshModeDetails() {
 }
 
 // Применяет режим сразу; бэкенд сохраняет его в config.toml.
+// Если сохранение не удалось, бэкенд оставляет прежний режим, и кнопки
+// возвращаются к нему.
 async function setNetworkMode(mode) {
   const log = $('connect-log');
+  const prev = NETWORK.mode;
+  if (prev === mode) return;
   NETWORK.mode = mode;
   renderModeUi();
   try {
@@ -228,7 +232,13 @@ async function setNetworkMode(mode) {
             : 'Offline: все сетевые запросы запрещены (Rust+, Telegram, Discord, Steam, BattleMetrics).';
     }
   } catch (e) {
-    if (log) log.textContent = 'Ошибка смены режима: ' + String(e);
+    // Режим не сохранился: вернуть кнопки к действующему режиму.
+    NETWORK.mode = prev;
+    renderModeUi();
+    if (log) {
+      log.textContent =
+        'Ошибка смены режима: ' + String(e) + '. Режим не изменён: остаётся ' + prev + '.';
+    }
   }
 }
 
