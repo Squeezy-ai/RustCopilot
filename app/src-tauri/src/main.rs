@@ -607,16 +607,33 @@ struct ColorCfg {
     /// Насыщенность: 0..2 (Magnification API, 1.0 = как есть).
     #[serde(default = "default_sat")]
     saturation: f32,
-    /// Активный пресет V-Vision: normal/vvision/night/antiglare.
+    /// Активный пресет V-Vision: normal/vvision/night/night_mild/night_balanced/
+    /// night_warm/night_custom/antiglare.
     #[serde(default)]
     vision_preset: String,
+    /// Night Mode strength: 0 = no effect, 1 = the values as set.
+    #[serde(default = "default_one")]
+    intensity: f32,
+    /// Colour temperature: -1 cooler, 0 as is, +1 warmer.
+    #[serde(default)]
+    warmth: f32,
 }
 
 fn default_sat() -> f32 { 1.0 }
+fn default_one() -> f32 { 1.0 }
 
 impl Default for ColorCfg {
     fn default() -> Self {
-        Self { enabled: false, brightness: 0.0, contrast: 1.0, gamma: 1.0, saturation: 1.0, vision_preset: "normal".into() }
+        Self {
+            enabled: false,
+            brightness: 0.0,
+            contrast: 1.0,
+            gamma: 1.0,
+            saturation: 1.0,
+            vision_preset: "normal".into(),
+            intensity: default_one(),
+            warmth: 0.0,
+        }
     }
 }
 
@@ -628,16 +645,83 @@ fn get_color_cfg() -> ColorCfg {
 
 #[tauri::command]
 fn set_color_cfg(cfg: ColorCfg) -> Result<(), String> {
-    // Сначала применяем: если драйвер/API отклонил — не сохраняем в color.json.
-    apply_color_ramp(&cfg)?;
-    let (sat, con, bri) = if cfg.enabled {
-        (cfg.saturation, cfg.contrast, cfg.brightness)
-    } else {
-        (1.0, 1.0, 0.0)
-    };
-    mag_apply_color(sat, con, bri)?;
+    apply_color_cfg_now(&cfg)?;
     save_json("color.json", &cfg);
     Ok(())
+}
+
+fn apply_color_cfg_now(cfg: &ColorCfg) -> Result<(), String> {
+    apply_color_params(&resolve_params(cfg))
+}
+
+fn apply_color_params(p: &ColorParams) -> Result<(), String> {
+    // Сначала гамма: если драйвер/API отклонил — не сохраняем настройки.
+    apply_color_ramp_params(p)?;
+    apply_color_matrix(p)?;
+    if let Ok(mut applied) = APPLIED_COLOR.lock() {
+        *applied = *p;
+    }
+    Ok(())
+}
+
+/// Параметры, которые сейчас на экране. Переход начинается с них.
+fn applied_color() -> ColorParams {
+    APPLIED_COLOR.lock().map(|g| *g).unwrap_or(NEUTRAL_PARAMS)
+}
+/// Smooth on/off and slider changes: about 250 ms from the current state to
+/// the new one, so the screen does not jump.
+#[tauri::command]
+async fn fade_color_cfg(cfg: ColorCfg) -> Result<(), String> {
+    // Переход начинается с того, что сейчас на экране, а не из файла:
+    // после неудачного сохранения картинка иначе прыгает.
+    let from = applied_color();
+    let to = resolve_params(&cfg);
+    const STEPS: u32 = 12;
+    for step in 1..=STEPS {
+        let t = step as f32 / STEPS as f32;
+        if let Err(e) = apply_color_params(&lerp_params(from, to, t)) {
+            // Не оставлять экран на середине перехода.
+            let _ = apply_color_params(&from);
+            return Err(e);
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    save_json("color.json", &cfg);
+    Ok(())
+}
+/// Night Mode presets: intensity, warmth, brightness, contrast and a label.
+const NIGHT_PRESETS: &[(&str, f32, f32, f32, f32, &str)] = &[
+    ("mild",     0.45, 0.20, 0.02, 1.03, "🌙 Mild — лёгкий эффект"),
+    ("balanced", 0.70, 0.45, 0.04, 1.05, "🌙 Balanced — умеренный эффект"),
+    ("warm",     0.75, 0.85, 0.04, 1.04, "🌙 Warm — теплее, без желтизны"),
+];
+
+#[tauri::command]
+fn set_night_preset(preset: String) -> Result<String, String> {
+    let mut cfg: ColorCfg = load_json("color.json");
+    if preset == "custom" {
+        // Keep the user values and just enable the mode.
+        cfg.enabled = true;
+        cfg.vision_preset = "night_custom".into();
+        set_color_cfg(cfg)?;
+        return Ok("🌙 Custom — ваши значения".into());
+    }
+    let Some((name, intensity, warmth, bri, con, msg)) =
+        NIGHT_PRESETS.iter().find(|(n, ..)| *n == preset)
+    else {
+        return Err(format!("Неизвестный ночной пресет: {preset}"));
+    };
+    cfg.enabled = true;
+    cfg.intensity = *intensity;
+    cfg.warmth = *warmth;
+    cfg.brightness = *bri;
+    cfg.contrast = *con;
+    // Mild gamma lift of shadows; higher values wash the picture out.
+    cfg.gamma = 1.3;
+    cfg.saturation = 1.0;
+    cfg.vision_preset = format!("night_{name}");
+    set_color_cfg(cfg)?;
+    Ok(format!("Активен режим: {msg}"))
 }
 
 /// Пресеты V-Vision: насыщенность + контраст + яркость через Magnification API
@@ -645,13 +729,16 @@ fn set_color_cfg(cfg: ColorCfg) -> Result<(), String> {
 #[tauri::command]
 fn set_vision_preset(preset: String) -> Result<String, String> {
     // (имя, насыщенность, контраст, яркость, гамма, описание)
-    let presets: &[(&str, f32, f32, f32, f32, &str)] = &[
-        ("normal",    1.00, 1.00,  0.00, 1.00, "⚖️ Оригинал (Сброс)"),
-        ("vvision",   1.55, 1.12,  0.02, 1.00, "👁️ V-Vision (Сочность + Чёткость)"),
-        ("night",     1.20, 1.15,  0.16, 2.20, "🌙 Ночное зрение (Высветление теней)"),
-        ("antiglare", 1.25, 1.16, -0.06, 0.85, "☀️ Анти-блик (День / Пустыня)"),
+    let presets: &[(&str, f32, f32, f32, f32, f32, f32, &str)] = &[
+        // (имя, насыщенность, контраст, яркость, гамма, intensity, warmth, описание)
+        ("normal",    1.00, 1.00,  0.00, 1.00, 1.00, 0.00, "⚖️ Оригинал (Сброс)"),
+        ("vvision",   1.55, 1.12,  0.02, 1.00, 1.00, 0.00, "👁️ V-Vision (Сочность + Чёткость)"),
+        ("night",     1.00, 1.05,  0.04, 1.30, 0.70, 0.45, "🌙 Ночное зрение (Balanced)"),
+        ("antiglare", 1.25, 1.16, -0.06, 0.85, 1.00, 0.00, "☀️ Анти-блик (День / Пустыня)"),
     ];
-    let Some((name, sat, con, bri, gamma, msg)) = presets.iter().find(|(n, ..)| *n == preset) else {
+    let Some((name, sat, con, bri, gamma, intensity, warmth, msg)) =
+        presets.iter().find(|(n, ..)| *n == preset)
+    else {
         return Err(format!("Неизвестный пресет: {preset}"));
     };
     let enabled = *name != "normal";
@@ -662,6 +749,8 @@ fn set_vision_preset(preset: String) -> Result<String, String> {
         gamma: *gamma,
         saturation: *sat,
         vision_preset: name.to_string(),
+        intensity: *intensity,
+        warmth: *warmth,
     };
     set_color_cfg(cfg)?;
     Ok(format!("Активен режим: {msg}"))
@@ -721,8 +810,92 @@ fn profile_delete(name: String) -> Result<(), String> {
     std::fs::remove_file(path).map_err(|e| e.to_string())
 }
 
-/// Цветовая матрица Windows Magnification API: насыщенность, контраст, яркость.
-fn mag_apply_color(sat: f32, contrast: f32, brightness: f32) -> Result<(), String> {
+/// Итоговые параметры коррекции: значения из конфига, ослабленные Intensity.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ColorParams {
+    pub brightness: f32,
+    pub contrast: f32,
+    pub saturation: f32,
+    pub gamma: f32,
+    pub gain_r: f32,
+    pub gain_g: f32,
+    pub gain_b: f32,
+}
+
+/// Neutral values: screen as is.
+pub const NEUTRAL_PARAMS: ColorParams = ColorParams {
+    brightness: 0.0,
+    contrast: 1.0,
+    saturation: 1.0,
+    gamma: 1.0,
+    gain_r: 1.0,
+    gain_g: 1.0,
+    gain_b: 1.0,
+};
+
+fn lerp_f(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+fn lerp_params(from: ColorParams, to: ColorParams, t: f32) -> ColorParams {
+    ColorParams {
+        brightness: lerp_f(from.brightness, to.brightness, t),
+        contrast: lerp_f(from.contrast, to.contrast, t),
+        saturation: lerp_f(from.saturation, to.saturation, t),
+        gamma: lerp_f(from.gamma, to.gamma, t),
+        gain_r: lerp_f(from.gain_r, to.gain_r, t),
+        gain_g: lerp_f(from.gain_g, to.gain_g, t),
+        gain_b: lerp_f(from.gain_b, to.gain_b, t),
+    }
+}
+
+/// Counts the final parameters. The limits stop too much darkening (gamma
+/// below 1.8), a lifted black level (brightness above 0.15) and a strong
+/// colour cast (channel gain stays within ±15 %).
+pub fn resolve_params(cfg: &ColorCfg) -> ColorParams {
+    if !cfg.enabled {
+        return NEUTRAL_PARAMS;
+    }
+    let warmth = cfg.warmth.clamp(-1.0, 1.0);
+    let target = ColorParams {
+        brightness: cfg.brightness.clamp(-0.15, 0.15),
+        contrast: cfg.contrast.clamp(0.9, 1.3),
+        saturation: cfg.saturation.clamp(0.5, 1.5),
+        gamma: cfg.gamma.clamp(0.85, 1.8),
+        // Warmth: red goes up, blue goes down, green stays. The picture gets
+        // warmer, but there is no yellow veil.
+        gain_r: 1.0 + 0.10 * warmth,
+        gain_g: 1.0,
+        gain_b: 1.0 - 0.08 * warmth,
+    };
+    lerp_params(NEUTRAL_PARAMS, target, cfg.intensity.clamp(0.0, 1.0))
+}
+
+/// Last parameters that reached the screen. A fade starts from here.
+static APPLIED_COLOR: std::sync::Mutex<ColorParams> = std::sync::Mutex::new(NEUTRAL_PARAMS);
+
+/// Windows Magnification colour matrix (5×5, row by row).
+/// It holds saturation, contrast, brightness and the channel gains (warmth).
+pub fn build_color_matrix(p: &ColorParams) -> [f32; 25] {
+    let (lum_r, lum_g, lum_b) = (0.2126f32, 0.7152f32, 0.0722f32);
+    let sat = p.saturation;
+    let sr = (1.0 - sat) * lum_r;
+    let sg = (1.0 - sat) * lum_g;
+    let sb = (1.0 - sat) * lum_b;
+    let c = p.contrast;
+    let t = (1.0 - c) / 2.0 + p.brightness;
+    let (gr, gg, gb) = (p.gain_r, p.gain_g, p.gain_b);
+    [
+        c * (sr + sat) * gr, c * sr * gr,         c * sr * gr,         0.0, 0.0,
+        c * sg * gg,         c * (sg + sat) * gg, c * sg * gg,         0.0, 0.0,
+        c * sb * gb,         c * sb * gb,         c * (sb + sat) * gb, 0.0, 0.0,
+        0.0,                 0.0,                 0.0,                 1.0, 0.0,
+        t,                   t,                   t,                   0.0, 1.0,
+    ]
+}
+
+/// Colour matrix through the Windows Magnification API.
+fn apply_color_matrix(p: &ColorParams) -> Result<(), String> {
     use windows::Win32::UI::Magnification::{
         MagInitialize, MagSetFullscreenColorEffect, MAGCOLOREFFECT,
     };
@@ -730,21 +903,8 @@ fn mag_apply_color(sat: f32, contrast: f32, brightness: f32) -> Result<(), Strin
         if !MagInitialize().as_bool() {
             return Err("Не удалось инициализировать Magnification API".into());
         }
-        let lum_r = 0.2126f32;
-        let lum_g = 0.7152f32;
-        let lum_b = 0.0722f32;
-        let sr = (1.0 - sat) * lum_r;
-        let sg = (1.0 - sat) * lum_g;
-        let sb = (1.0 - sat) * lum_b;
-        let t = (1.0 - contrast) / 2.0 + brightness;
         let effect = MAGCOLOREFFECT {
-            transform: [
-                contrast * (sr + sat), contrast * sr,          contrast * sr,          0.0, 0.0,
-                contrast * sg,         contrast * (sg + sat),  contrast * sg,          0.0, 0.0,
-                contrast * sb,         contrast * sb,          contrast * (sb + sat),  0.0, 0.0,
-                0.0,                   0.0,                    0.0,                    1.0, 0.0,
-                t,                     t,                      t,                      0.0, 1.0,
-            ],
+            transform: build_color_matrix(p),
         };
         if !MagSetFullscreenColorEffect(&effect).as_bool() {
             return Err("Magnification API отклонил цветовую матрицу".into());
@@ -759,16 +919,20 @@ fn gamma_ramp_identity_value(i: u32) -> u16 {
 }
 
 fn build_gamma_ramp(cfg: &ColorCfg) -> [u16; 768] {
-    let identity = gamma_ramp_identity_value;
+    build_gamma_ramp_params(&resolve_params(cfg))
+}
+
+/// Gamma ramp for all three channels. Only gamma lives here; brightness,
+/// contrast, saturation and warmth go through the colour matrix.
+fn build_gamma_ramp_params(p: &ColorParams) -> [u16; 768] {
     let mut ramp = [0u16; 768];
     for i in 0..256u32 {
-        let v = if cfg.enabled && (cfg.gamma - 1.0).abs() > f32::EPSILON {
-            // Гамма-рамп: только гамма. Яркость/контраст/насыщенность — через Magnification API.
+        let v = if (p.gamma - 1.0).abs() > f32::EPSILON {
             let x = i as f32 / 255.0;
-            let v = x.powf(1.0 / cfg.gamma.clamp(0.5, 3.0));
+            let v = x.powf(1.0 / p.gamma);
             (v.clamp(0.0, 1.0) * 65535.0) as u16
         } else {
-            identity(i)
+            gamma_ramp_identity_value(i)
         };
         ramp[i as usize] = v;
         ramp[256 + i as usize] = v;
@@ -814,7 +978,39 @@ fn display_dc_names() -> Vec<String> {
 
 #[cfg(test)]
 mod gamma_ramp_tests {
-    use super::{build_gamma_ramp, gamma_ramp_identity_value, ColorCfg};
+    use super::{
+        build_color_matrix, build_gamma_ramp, build_gamma_ramp_params, gamma_ramp_identity_value,
+        lerp_params, resolve_params, ColorCfg, NEUTRAL_PARAMS,
+    };
+
+    fn night_cfg() -> ColorCfg {
+        ColorCfg {
+            enabled: true,
+            brightness: 0.04,
+            contrast: 1.05,
+            gamma: 1.3,
+            saturation: 1.0,
+            vision_preset: "night_balanced".into(),
+            intensity: 0.7,
+            warmth: 0.45,
+        }
+    }
+
+    #[test]
+    fn color_json_keeps_night_values() {
+        let cfg = night_cfg();
+        let text = serde_json::to_string(&cfg).expect("serialize");
+        let back: ColorCfg = serde_json::from_str(&text).expect("deserialize");
+        assert_eq!(back.intensity, cfg.intensity);
+        assert_eq!(back.warmth, cfg.warmth);
+        assert_eq!(back.vision_preset, cfg.vision_preset);
+        // Старый color.json без intensity и warmth читается с нейтральными значениями.
+        let old = r#"{"enabled":true,"brightness":0.16,"contrast":1.15,"gamma":2.2,"saturation":1.2,"vision_preset":"night"}"#;
+        let old: ColorCfg = serde_json::from_str(old).expect("deserialize old");
+        assert_eq!(old.intensity, 1.0);
+        assert_eq!(old.warmth, 0.0);
+        assert_eq!(resolve_params(&old).gain_r, 1.0);
+    }
 
     #[test]
     fn identity_ramp_uses_full_windows_range() {
@@ -836,22 +1032,96 @@ mod gamma_ramp_tests {
     }
 
     #[test]
-    fn night_gamma_brightens_midtones() {
-        let cfg = ColorCfg { enabled: true, gamma: 2.2, ..Default::default() };
-        let ramp = build_gamma_ramp(&cfg);
-        assert!(ramp[128] > gamma_ramp_identity_value(128));
+    fn neutral_params_give_identity_matrix_and_ramp() {
+        let m = build_color_matrix(&NEUTRAL_PARAMS);
+        for (i, want) in [(0usize, 1.0f32), (6, 1.0), (12, 1.0), (18, 1.0), (24, 1.0)] {
+            assert!((m[i] - want).abs() < 1e-6, "matrix[{i}] = {}", m[i]);
+        }
+        let ramp = build_gamma_ramp_params(&NEUTRAL_PARAMS);
+        for i in [0u32, 64, 128, 255] {
+            let v = gamma_ramp_identity_value(i);
+            assert_eq!(ramp[i as usize], v);
+            assert_eq!(ramp[256 + i as usize], v);
+            assert_eq!(ramp[512 + i as usize], v);
+        }
+    }
+
+    #[test]
+    fn zero_intensity_and_disabled_both_give_neutral() {
+        let mut cfg = night_cfg();
+        cfg.intensity = 0.0;
+        assert_eq!(resolve_params(&cfg), NEUTRAL_PARAMS);
+        let mut off = night_cfg();
+        off.enabled = false;
+        assert_eq!(resolve_params(&off), NEUTRAL_PARAMS);
+    }
+
+    #[test]
+    fn night_mode_keeps_shadows_readable() {
+        let p = resolve_params(&night_cfg());
+        let ramp = build_gamma_ramp_params(&p);
+        // Тени чуть светлее, но чёрный остаётся чёрным и белый не клиппуется.
+        assert!(ramp[64] > gamma_ramp_identity_value(64));
         assert_eq!(ramp[0], 0);
         assert_eq!(ramp[255], 65535);
+        // Никакого молочного подъёма чёрного.
+        assert!(p.brightness <= 0.05, "brightness = {}", p.brightness);
+        assert!(p.gamma <= 1.8);
+        assert!(p.contrast >= 1.0);
+    }
+
+    #[test]
+    fn extreme_values_are_clamped() {
+        let mut cfg = night_cfg();
+        cfg.gamma = 3.0;
+        cfg.brightness = 0.5;
+        cfg.contrast = 2.0;
+        cfg.warmth = 4.0;
+        let p = resolve_params(&cfg);
+        assert!(p.gamma <= 1.8);
+        assert!(p.brightness <= 0.15);
+        assert!(p.contrast <= 1.3);
+        assert!(p.gain_r <= 1.15);
+        assert!(p.gain_b >= 0.85);
+    }
+
+    #[test]
+    fn warmth_moves_red_and_blue_and_keeps_green() {
+        let mut warm = night_cfg();
+        warm.warmth = 1.0;
+        let w = resolve_params(&warm);
+        assert!(w.gain_r > 1.0);
+        assert!(w.gain_b < 1.0);
+        assert!((w.gain_g - 1.0).abs() < 1e-6);
+        let mut cool = night_cfg();
+        cool.warmth = -1.0;
+        let c = resolve_params(&cool);
+        assert!(c.gain_r < 1.0);
+        assert!(c.gain_b > 1.0);
+    }
+
+    #[test]
+    fn fade_endpoints_are_the_old_and_new_state() {
+        let from = NEUTRAL_PARAMS;
+        let to = resolve_params(&night_cfg());
+        assert_eq!(lerp_params(from, to, 0.0), from);
+        assert_eq!(lerp_params(from, to, 1.0), to);
+        let mid = lerp_params(from, to, 0.5);
+        assert!(mid.gamma > from.gamma && mid.gamma < to.gamma);
     }
 }
 
 /// Применяет гамма-рамп ко всем активным мониторам.
 fn apply_color_ramp(cfg: &ColorCfg) -> Result<(), String> {
+    apply_color_ramp_params(&resolve_params(cfg))
+}
+
+fn apply_color_ramp_params(p: &ColorParams) -> Result<(), String> {
     use windows::Win32::Graphics::Gdi::{CreateDCW, DeleteDC};
     use windows::Win32::UI::ColorSystem::SetDeviceGammaRamp;
     use windows::core::PCWSTR;
 
-    let ramp = build_gamma_ramp(cfg);
+    let ramp = build_gamma_ramp_params(p);
     let mut names = display_dc_names();
     if names.is_empty() {
         names.push("DISPLAY".to_string());
@@ -2087,7 +2357,7 @@ fn main() {
             // Если прошлая сессия завершилась аварийно (например, процесс убили),
             // гамма-рамп или цветовая матрица могли остаться применёнными — сбрасываем.
             let _ = apply_color_ramp(&ColorCfg::default());
-            let _ = mag_apply_color(1.0, 1.0, 0.0);
+            let _ = apply_color_matrix(&NEUTRAL_PARAMS);
             // Восстановить прицел, если был включён в прошлой сессии.
             let cfg: CrosshairCfg = load_json("crosshair.json");
             if cfg.enabled {
@@ -2101,7 +2371,7 @@ fn main() {
             // При выходе вернуть глобальные цвета и матрицу в норму.
             if let tauri::RunEvent::Exit = event {
                 let _ = apply_color_ramp(&ColorCfg::default());
-                let _ = mag_apply_color(1.0, 1.0, 0.0);
+                let _ = apply_color_matrix(&NEUTRAL_PARAMS);
             }
         });
 }
