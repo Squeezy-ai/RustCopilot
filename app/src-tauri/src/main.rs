@@ -1885,7 +1885,7 @@ pub(crate) fn webview_download_allowed(mode: NetworkMode) -> bool {
 
 /// Ни встроенного, ни системного рантайма: предложить автоустановку в один
 /// клик, при отказе — инструкция для ручной установки.
-/// `allow_download` is false in Offline Mode: no download, text only.
+/// Restricted modes do not download: show manual installation instructions.
 fn warn_no_webview2(found_local: bool, bad_env: Option<String>, allow_download: bool) -> ! {
     use windows::core::{w, PCWSTR};
     use windows::Win32::UI::WindowsAndMessaging::{
@@ -2126,7 +2126,7 @@ mod startup_tests {
     }
 
     #[test]
-    fn offline_mode_never_allows_the_webview_download() {
+    fn restricted_modes_never_allow_the_webview_download() {
         assert!(!webview_download_allowed(NetworkMode::Offline));
         assert!(!webview_download_allowed(NetworkMode::Safe));
         assert!(webview_download_allowed(NetworkMode::Normal));
