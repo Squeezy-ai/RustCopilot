@@ -181,7 +181,9 @@ fn connect_rustplus(
     {
         let mut cfg = state.config.lock().unwrap();
         cfg.servers = vec![profile.clone()];
-        cfg.save().map_err(|e| format!("Не удалось сохранить настройки: {e}"))?;
+        let config_path = state.data_dir.join("config.toml");
+        cfg.save_to(&config_path)
+            .map_err(|e| format!("Не удалось сохранить настройки: {e}"))?;
     }
 
     let shared = Arc::new(RwLock::new(ServerState::default()));
