@@ -36,6 +36,8 @@ let CFG = null;
 let RECYCLER_DB = [];
 let KNOWLEDGE = null;
 let botRunning = false;
+// Текущий сетевой режим: normal | safe | offline.
+let NETWORK = { mode: 'normal' };
 
 // ---------- навигация ----------
 function openTab(id, btn) {
@@ -103,9 +105,14 @@ function fillConfig(cfg) {
   $('tg_chat').value = cfg.notifications.telegram.chat_id || '';
   // Older config files did not have this option; preserve the historical default.
   $('auto_connect').checked = cfg.auto_connect !== false;
-  // Safe Mode is off by default for older config files (normal behavior).
-  $('safe_mode').checked = cfg.safe_mode === true;
-  updateSafeStatus();
+  // Older config files have no network_mode: safe_mode decides the mode.
+  NETWORK.mode =
+    cfg.network_mode === 'safe' || cfg.network_mode === 'offline'
+      ? cfg.network_mode
+      : cfg.safe_mode === true
+        ? 'safe'
+        : 'normal';
+  renderModeUi();
 }
 
 function collectConfig() {
@@ -132,7 +139,8 @@ function collectConfig() {
     // never drops user data.
     ...cfg,
     auto_connect: $('auto_connect') ? $('auto_connect').checked : cfg.auto_connect !== false,
-    safe_mode: $('safe_mode') ? $('safe_mode').checked : cfg.safe_mode === true,
+    network_mode: NETWORK.mode,
+    safe_mode: NETWORK.mode !== 'normal',
     servers: [server, ...((CFG && CFG.servers) || []).slice(1)],
     notifications: {
       ...((cfg && cfg.notifications) || {}),
@@ -162,35 +170,75 @@ async function autoConnectChanged() {
   }
 }
 
-// Safe Mode: shows the current mode and applies it at once (saved in config.toml).
-function updateSafeStatus() {
-  const el = $('safe-status');
-  if (!el) return;
-  const on = $('safe_mode').checked;
-  el.textContent = on
-    ? '🛡 Safe Mode включён: фоновый опрос Rust+, автопереподключение и запросы при запуске отключены. Соединение отключено — подключайтесь вручную.'
-    : 'Safe Mode выключен: обычное поведение приложения (опрос и переподключение по настройкам).';
+// ---------- сетевой режим ----------
+const MODE_TITLES = {
+  normal: '🌐 Normal: обычная работа — автоподключение, фоновый опрос и уведомления по настройкам.',
+  safe: '🛡 Safe: автоматические запросы остановлены. Соединения закрыты, подключение и обновление — только вручную.',
+  offline: '✈ Offline: сеть запрещена полностью. Доступны только локальные функции.',
+};
+
+// Перерисовывает кнопки режима и список разрешённых действий.
+function renderModeUi() {
+  for (const m of ['normal', 'safe', 'offline']) {
+    const btn = $('mode-btn-' + m);
+    if (!btn) continue;
+    btn.classList.toggle('primary', NETWORK.mode === m);
+    btn.classList.toggle('secondary', NETWORK.mode !== m);
+  }
+  const el = $('mode-status');
+  if (el) el.textContent = MODE_TITLES[NETWORK.mode] || MODE_TITLES.normal;
+  refreshModeDetails();
 }
 
-async function safeModeChanged() {
-  const log = $('connect-log');
-  const on = $('safe_mode').checked;
-  updateSafeStatus();
+async function refreshModeDetails() {
+  const box = $('mode-details');
+  if (!box) return;
   try {
-    const cfg = collectConfig();
-    CFG = cfg;
-    await invoke('set_safe_mode', { enabled: on });
-    log.textContent = on
-      ? 'Safe Mode включён: сетевые запросы остановлены, соединения закрыты. Ручное подключение работает.'
-      : 'Safe Mode выключен: обычное поведение восстановлено.';
+    const info = await invoke('get_network_mode');
+    box.textContent = '';
+    const head = document.createElement('div');
+    head.textContent = info.description || '';
+    box.appendChild(head);
+    const list = document.createElement('ul');
+    list.style.margin = '8px 0 0 18px';
+    for (const a of info.actions || []) {
+      const li = document.createElement('li');
+      li.textContent = `${a.allowed ? '✅' : '⛔'} ${a.label}${a.allowed ? '' : ' — ' + a.reason}`;
+      list.appendChild(li);
+    }
+    box.appendChild(list);
   } catch (e) {
-    log.textContent = 'Ошибка сохранения Safe Mode: ' + String(e);
+    box.textContent = 'Список действий недоступен: ' + String(e);
   }
 }
 
-// Ручное обновление данных Rust+: работает и в Safe Mode.
+// Применяет режим сразу; бэкенд сохраняет его в config.toml.
+async function setNetworkMode(mode) {
+  const log = $('connect-log');
+  NETWORK.mode = mode;
+  renderModeUi();
+  try {
+    await invoke('set_network_mode', { mode });
+    if (log) {
+      log.textContent =
+        mode === 'normal'
+          ? 'Normal: режим сохранён. Автоподключение сработает только после перезапуска или кнопки «Подключиться».'
+          : mode === 'safe'
+            ? 'Safe: фоновый опрос, переподключение, трекер и алерты остановлены. Подключение и обновление — вручную.'
+            : 'Offline: все сетевые запросы запрещены (Rust+, Telegram, Discord, Steam, BattleMetrics).';
+    }
+  } catch (e) {
+    if (log) log.textContent = 'Ошибка смены режима: ' + String(e);
+  }
+}
+
+// Ручное обновление данных Rust+: работает в Normal и Safe, в Offline запрещено.
 async function refreshServerData() {
   const log = $('connect-log');
+  if (NETWORK.mode === 'offline') {
+    log.textContent = 'Offline Mode: сетевые запросы запрещены. Переключите режим.';
+    return;
+  }
   try {
     await invoke('server_command', { cmd: 'refresh' });
     log.textContent = 'Запрошено обновление данных (метки и команда).';
@@ -201,6 +249,18 @@ async function refreshServerData() {
 
 async function connectRust() {
   const log = $('connect-log');
+  if (NETWORK.mode === 'offline') {
+    log.textContent = 'Offline Mode: подключение запрещено. Переключите режим на Safe или Normal.';
+    return;
+  }
+  if (
+    NETWORK.mode === 'safe' &&
+    !confirm(
+      'Safe Mode: ручное подключение отправит 6 запросов к Rust+ (данные сервера, карта, метки, команда, время). Подписка на события останется выключенной. Продолжить?'
+    )
+  ) {
+    return;
+  }
   try {
     const cfg = collectConfig();
     CFG = cfg;
@@ -479,8 +539,12 @@ listen('status', (ev) => {
       .join(' · ');
   } else {
     dot.classList.remove('online');
-    const safe = $('safe_mode') && $('safe_mode').checked;
-    text.textContent = safe ? 'Safe Mode: соединение отключено' : 'Отключено от Rust+';
+    text.textContent =
+      NETWORK.mode === 'offline'
+        ? 'Offline Mode: сеть запрещена'
+        : NETWORK.mode === 'safe'
+          ? 'Safe Mode: соединение отключено'
+          : 'Отключено от Rust+';
   }
 });
 

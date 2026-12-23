@@ -6,6 +6,8 @@ pub mod sound;
 pub mod telegram;
 
 use crate::config::NotificationsCfg;
+use crate::net_policy::{Action, NetPolicy};
+use std::sync::Arc;
 use tokio::runtime::Handle;
 
 /// A local popup notification.
@@ -25,17 +27,21 @@ pub struct AlertBus {
     popup_tx: std::sync::mpsc::Sender<Toast>,
     popup_rx: std::sync::mpsc::Receiver<Toast>,
     runtime: Handle,
+    /// Remote channels respect the network mode: Safe and Offline Mode stop
+    /// Telegram/Discord sends. Local popups and sound keep working.
+    policy: Arc<NetPolicy>,
 }
 
 impl AlertBus {
     /// Creates a new bus with an internal popup channel.
-    pub fn new(cfg: NotificationsCfg, runtime: Handle) -> Self {
+    pub fn new(cfg: NotificationsCfg, runtime: Handle, policy: Arc<NetPolicy>) -> Self {
         let (popup_tx, popup_rx) = std::sync::mpsc::channel();
         Self {
             cfg,
             popup_tx,
             popup_rx,
             runtime,
+            policy,
         }
     }
 
@@ -68,6 +74,11 @@ impl AlertBus {
         }
 
         let text = format!("{title}\n{body}");
+
+        if !self.policy.allow(Action::Notifications) {
+            tracing::debug!("network policy: remote alert channels are off");
+            return;
+        }
 
         let tg = &self.cfg.telegram;
         if !tg.bot_token.is_empty() && !tg.chat_id.is_empty() {

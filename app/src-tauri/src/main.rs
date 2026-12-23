@@ -14,6 +14,7 @@ mod genetics;
 mod gene_scan;
 mod items;
 mod knowledge;
+mod net_policy;
 mod power;
 mod recycler;
 mod servers;
@@ -22,14 +23,17 @@ mod tracker;
 mod tweaks;
 
 use config::Config;
+use net_policy::{Action, NetPolicy, NetworkMode};
 use servers::ServerManager;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::sync::mpsc::UnboundedSender;
 
 pub struct AppState {
     pub runtime: tokio::runtime::Runtime,
     pub cfg: Mutex<Config>,
+    /// One gate for every outgoing connection (Rust+, Telegram, Discord, Steam).
+    pub policy: Arc<NetPolicy>,
     pub manager: Mutex<ServerManager>,
     pub alerts: Mutex<Option<alerts::AlertBus>>,
     pub bot_handle: Mutex<Option<bot::BotHandle>>,
@@ -78,17 +82,23 @@ impl AppState {
             .build()
             .expect("tokio runtime");
         let handle = runtime.handle().clone();
-        // Safe Mode forbids auto-connect and every request at launch.
+        // Safe and Offline Mode forbid auto-connect and every request at launch.
+        let policy = NetPolicy::new(cfg.network_mode());
         let manager = ServerManager::new_with_options(
             handle,
             &cfg.servers,
             cfg.auto_connect,
-            cfg.safe_mode,
+            policy.clone(),
         );
-        let alerts = alerts::AlertBus::new(cfg.notifications.clone(), runtime.handle().clone());
+        let alerts = alerts::AlertBus::new(
+            cfg.notifications.clone(),
+            runtime.handle().clone(),
+            policy.clone(),
+        );
         Self {
             runtime,
             cfg: Mutex::new(cfg),
+            policy,
             manager: Mutex::new(manager),
             alerts: Mutex::new(Some(alerts)),
             bot_handle: Mutex::new(None),
@@ -120,34 +130,73 @@ fn apply_notifications(state: &AppState, cfg: &config::NotificationsCfg) {
 }
 
 #[tauri::command]
-fn save_config(state: State<AppState>, cfg: Config) -> Result<(), String> {
+fn save_config(state: State<AppState>, mut cfg: Config) -> Result<(), String> {
+    let mode = cfg.network_mode();
+    cfg.set_network_mode(mode);
     cfg.save().map_err(|e| e.to_string())?;
     apply_notifications(&state, &cfg.notifications);
+    // The mode is applied at once: reloading the app is not needed.
+    apply_network_mode(&state, mode)?;
     *state.cfg.lock().unwrap() = cfg;
     Ok(())
 }
 
-/// Safe Mode: сохраняет настройку и сразу применяет её.
-/// Включение закрывает все подключения (нет фонового опроса и переподключения).
-/// Выключение возвращает обычное поведение: если автоподключение включено,
-/// сохранённые серверы подключаются снова.
+/// Stores and applies a network mode at once, without restarting the app.
+fn apply_network_mode(state: &AppState, mode: NetworkMode) -> Result<(), String> {
+    {
+        let mut cfg = state.cfg.lock().unwrap();
+        cfg.set_network_mode(mode);
+        cfg.save().map_err(|e| e.to_string())?;
+    }
+    state.policy.set_mode(mode);
+    if mode != NetworkMode::Normal {
+        // Safe and Offline Mode stop the Telegram long poll at once.
+        halt_bot(state);
+    }
+    state.manager.lock().unwrap().apply_mode(mode);
+    Ok(())
+}
+
+/// Sets the network mode (normal, safe or offline).
+#[tauri::command]
+fn set_network_mode(state: State<AppState>, mode: String) -> Result<(), String> {
+    let mode = NetworkMode::parse(&mode)
+        .ok_or_else(|| format!("неизвестный сетевой режим: {mode}"))?;
+    apply_network_mode(&state, mode)
+}
+
+/// Mode plus the list of allowed and stopped network actions for the UI.
+#[tauri::command]
+fn get_network_mode(state: State<AppState>) -> serde_json::Value {
+    let mode = state.policy.mode();
+    let actions: Vec<serde_json::Value> = state
+        .policy
+        .describe()
+        .into_iter()
+        .map(|(label, allowed, reason)| {
+            serde_json::json!({ "label": label, "allowed": allowed, "reason": reason })
+        })
+        .collect();
+    serde_json::json!({
+        "mode": mode.as_str(),
+        "label": mode.label(),
+        "description": mode.description(),
+        "actions": actions,
+    })
+}
+
+/// Safe Mode wrapper kept for the first version of the setting.
+/// Turning it off never connects anything by itself.
 #[tauri::command]
 fn set_safe_mode(state: State<AppState>, enabled: bool) -> Result<(), String> {
-    let (profiles, auto_connect, mut cfg) = {
-        let mut cfg = state.cfg.lock().unwrap();
-        cfg.safe_mode = enabled;
-        (cfg.servers.clone(), cfg.auto_connect, cfg.clone())
-    };
-    cfg.save().map_err(|e| e.to_string())?;
-    {
-        let mut manager = state.manager.lock().unwrap();
-        manager.set_safe_mode(enabled);
-        if !enabled && auto_connect {
-            manager.restart(&profiles);
-        }
-    }
-    *state.cfg.lock().unwrap() = cfg;
-    Ok(())
+    apply_network_mode(
+        &state,
+        if enabled {
+            NetworkMode::Safe
+        } else {
+            NetworkMode::Normal
+        },
+    )
 }
 
 /// Состояние режима для интерфейса: включён ли Safe Mode.
@@ -159,12 +208,15 @@ fn get_safe_mode(state: State<AppState>) -> bool {
 /// Сохраняет конфиг и перезапускает подключения к серверам.
 #[tauri::command]
 fn connect_server(state: State<AppState>, cfg: Config) -> Result<(), String> {
+    // Offline Mode forbids the manual connection too: no socket at all.
+    if !state.policy.allow(Action::ManualRequest) {
+        return Err(servers::offline_error());
+    }
     cfg.save().map_err(|e| e.to_string())?;
     let profiles = cfg.servers.clone();
     apply_notifications(&state, &cfg.notifications);
     *state.cfg.lock().unwrap() = cfg;
-    state.manager.lock().unwrap().restart(&profiles);
-    Ok(())
+    state.manager.lock().unwrap().restart(&profiles)
 }
 
 #[derive(serde::Serialize, Clone)]
@@ -209,6 +261,9 @@ fn get_status(state: State<AppState>) -> Vec<ServerStatus> {
 /// ответы уходят через send_bot_reply.
 #[tauri::command]
 fn start_bot(state: State<AppState>, app: AppHandle) -> Result<String, String> {
+    if !state.policy.allow(Action::TelegramBot) {
+        return Err(servers::offline_error());
+    }
     let cfg = state.cfg.lock().unwrap().clone();
     let token = cfg.notifications.telegram.bot_token.trim().to_string();
     let chat = cfg.notifications.telegram.chat_id.trim().to_string();
@@ -236,7 +291,7 @@ fn stop_bot(state: State<AppState>) {
     halt_bot(&state);
 }
 
-fn halt_bot(state: &State<AppState>) {
+fn halt_bot(state: &AppState) {
     if let Some(h) = state.bot_handle.lock().unwrap().take() {
         h.stop();
     }
@@ -797,7 +852,10 @@ fn apply_color_ramp(cfg: &ColorCfg) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn test_discord(webhook: String) -> Result<String, String> {
+async fn test_discord(state: State<'_, AppState>, webhook: String) -> Result<String, String> {
+    if !state.policy.allow(Action::Notifications) {
+        return Err(format!("{}: тест Discord остановлен.", state.policy.reason(Action::Notifications)));
+    }
     let wh = webhook.trim().to_string();
     if wh.is_empty() {
         return Err("Сначала вставьте Discord Webhook URL".into());
@@ -814,7 +872,14 @@ async fn test_discord(webhook: String) -> Result<String, String> {
 }
 
 #[tauri::command]
-async fn test_telegram(bot_token: String, chat_id: String) -> Result<String, String> {
+async fn test_telegram(
+    state: State<'_, AppState>,
+    bot_token: String,
+    chat_id: String,
+) -> Result<String, String> {
+    if !state.policy.allow(Action::Notifications) {
+        return Err(format!("{}: тест Telegram остановлен.", state.policy.reason(Action::Notifications)));
+    }
     let token = bot_token.trim();
     let chat = chat_id.trim();
     if token.is_empty() || chat.is_empty() {
@@ -828,7 +893,13 @@ async fn test_telegram(bot_token: String, chat_id: String) -> Result<String, Str
 
 /// Детект игрового сервера: по имени через BattleMetrics или из процессов/логов Rust.
 #[tauri::command]
-async fn detect_game_server(query: String) -> Result<serde_json::Value, String> {
+async fn detect_game_server(
+    state: State<'_, AppState>,
+    query: String,
+) -> Result<serde_json::Value, String> {
+    if !state.policy.allow(Action::ServerLookup) {
+        return Err(servers::offline_error());
+    }
     let q = query.trim().to_string();
     let is_ip = !q.is_empty()
         && q.split('.').count() == 4
@@ -1178,7 +1249,10 @@ fn track_player(state: State<AppState>, app: AppHandle, input: String) -> Result
         }
     }
     // Сразу опросить статус, чтобы не ждать минуту.
-    state.runtime.spawn(poll_watchers_once(app));
+    // Safe Mode keeps this manual poll; Offline Mode skips the network call.
+    if state.policy.allow(Action::TrackerManual) {
+        state.runtime.spawn(poll_watchers_once(app));
+    }
     Ok(id)
 }
 
@@ -1198,9 +1272,13 @@ fn untrack_player(state: State<AppState>, id: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn refresh_enemies(state: State<AppState>, app: AppHandle) {
+fn refresh_enemies(state: State<AppState>, app: AppHandle) -> Result<(), String> {
     // Немедленный опрос статусов (кнопка «Обновить статус»).
+    if !state.policy.allow(Action::TrackerManual) {
+        return Err(servers::offline_error());
+    }
     state.runtime.spawn(poll_watchers_once(app));
+    Ok(())
 }
 
 #[tauri::command]
@@ -1444,8 +1522,13 @@ fn spawn_background(app: AppHandle) {
         let mut tick = tokio::time::interval(std::time::Duration::from_secs(60));
         loop {
             tick.tick().await;
-            let safe_mode = { enemy_app.state::<AppState>().cfg.lock().unwrap().safe_mode };
-            if safe_mode {
+            let allowed = {
+                enemy_app
+                    .state::<AppState>()
+                    .policy
+                    .allow(Action::TrackerBackground)
+            };
+            if !allowed {
                 continue;
             }
             poll_watchers_once(enemy_app.clone()).await;
@@ -1884,6 +1967,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_config,
             save_config,
+            set_network_mode,
+            get_network_mode,
             set_safe_mode,
             get_safe_mode,
             connect_server,
