@@ -1865,8 +1865,8 @@ fn install_webview2() -> bool {
     find_system_webview2().is_some()
 }
 
-/// Offline Mode forbids the WebView2 download, the same as every other
-/// outgoing action. Safe and Normal Mode keep the one-click install.
+/// Safe and Offline modes forbid automatic WebView2 downloads at startup.
+/// Install the runtime manually before launching in either restricted mode.
 pub(crate) fn webview_download_allowed(mode: NetworkMode) -> bool {
     NetPolicy::new(mode).allow(Action::WebViewInstall)
 }
@@ -1902,7 +1902,7 @@ fn warn_no_webview2(found_local: bool, bad_env: Option<String>, allow_download: 
     // Offline Mode: no download and no other network action at start-up.
     if !allow_download {
         let text = format!(
-            "Не найден Microsoft Edge WebView2 Runtime (нужен для интерфейса программы).\n\nСейчас включён Offline Mode: автоматическая загрузка запрещена.\n\n1) Установите WebView2 при подключении к интернету:\nhttps://developer.microsoft.com/microsoft-edge/webview2\n2) Либо положите папку WebView2Runtime рядом с программой (встроенная папка: {}).\n3) Либо задайте network_mode = \"normal\" в config.toml и запустите программу снова.",
+            "Не найден Microsoft Edge WebView2 Runtime (нужен для интерфейса программы).\n\nСейчас включён ограниченный сетевой режим (Safe/Offline): автоматическая загрузка запрещена.\n\n1) Установите WebView2 при подключении к интернету:\nhttps://developer.microsoft.com/microsoft-edge/webview2\n2) Либо положите папку WebView2Runtime рядом с программой (встроенная папка: {}).\n3) Либо задайте network_mode = \"normal\" в config.toml и запустите программу снова.",
             if found_local { "найдена" } else { "не найдена" }
         );
         let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
@@ -2109,7 +2109,7 @@ mod startup_tests {
     #[test]
     fn offline_mode_never_allows_the_webview_download() {
         assert!(!webview_download_allowed(NetworkMode::Offline));
-        assert!(webview_download_allowed(NetworkMode::Safe));
+        assert!(!webview_download_allowed(NetworkMode::Safe));
         assert!(webview_download_allowed(NetworkMode::Normal));
     }
 
