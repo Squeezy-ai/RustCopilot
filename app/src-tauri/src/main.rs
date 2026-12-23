@@ -14,6 +14,7 @@ mod genetics;
 mod gene_scan;
 mod items;
 mod knowledge;
+mod net_policy;
 mod power;
 mod recycler;
 mod servers;
@@ -22,14 +23,17 @@ mod tracker;
 mod tweaks;
 
 use config::Config;
+use net_policy::{Action, NetPolicy, NetworkMode};
 use servers::ServerManager;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::sync::mpsc::UnboundedSender;
 
 pub struct AppState {
     pub runtime: tokio::runtime::Runtime,
     pub cfg: Mutex<Config>,
+    /// One gate for every outgoing connection (Rust+, Telegram, Discord, Steam).
+    pub policy: Arc<NetPolicy>,
     pub manager: Mutex<ServerManager>,
     pub alerts: Mutex<Option<alerts::AlertBus>>,
     pub bot_handle: Mutex<Option<bot::BotHandle>>,
@@ -78,17 +82,23 @@ impl AppState {
             .build()
             .expect("tokio runtime");
         let handle = runtime.handle().clone();
-        // Safe Mode forbids auto-connect and every request at launch.
+        // Safe and Offline Mode forbid auto-connect and every request at launch.
+        let policy = NetPolicy::new(cfg.network_mode());
         let manager = ServerManager::new_with_options(
             handle,
             &cfg.servers,
             cfg.auto_connect,
-            cfg.safe_mode,
+            policy.clone(),
         );
-        let alerts = alerts::AlertBus::new(cfg.notifications.clone(), runtime.handle().clone());
+        let alerts = alerts::AlertBus::new(
+            cfg.notifications.clone(),
+            runtime.handle().clone(),
+            policy.clone(),
+        );
         Self {
             runtime,
             cfg: Mutex::new(cfg),
+            policy,
             manager: Mutex::new(manager),
             alerts: Mutex::new(Some(alerts)),
             bot_handle: Mutex::new(None),
@@ -119,35 +129,103 @@ fn apply_notifications(state: &AppState, cfg: &config::NotificationsCfg) {
     }
 }
 
+/// Saves settings from the UI and applies the live network mode.
+/// The live mode wins, so the saved settings never revert a mode change, and
+/// the mode step writes nothing: no old copy can land on top of new settings.
 #[tauri::command]
 fn save_config(state: State<AppState>, cfg: Config) -> Result<(), String> {
+    let mode = state.policy.mode();
+    let cfg = merge_saved_config(cfg, mode);
     cfg.save().map_err(|e| e.to_string())?;
     apply_notifications(&state, &cfg.notifications);
     *state.cfg.lock().unwrap() = cfg;
+    apply_network_mode(&state, mode);
     Ok(())
 }
 
-/// Safe Mode: сохраняет настройку и сразу применяет её.
-/// Включение закрывает все подключения (нет фонового опроса и переподключения).
-/// Выключение возвращает обычное поведение: если автоподключение включено,
-/// сохранённые серверы подключаются снова.
+/// Puts the live network mode into settings that come from the UI.
+fn merge_saved_config(mut cfg: Config, live_mode: NetworkMode) -> Config {
+    cfg.set_network_mode(live_mode);
+    cfg
+}
+
+/// Applies a network mode to the live app without writing the config file.
+/// The caller stores the mode in the config and saves it once, so settings and
+/// the mode cannot overwrite each other.
+fn apply_network_mode(state: &AppState, mode: NetworkMode) {
+    state.policy.set_mode(mode);
+    if mode != NetworkMode::Normal {
+        // Safe and Offline Mode stop the Telegram long poll at once.
+        halt_bot(state);
+    }
+    state.manager.lock().unwrap().apply_mode(mode);
+}
+
+/// Writes the new mode with one save. `cfg` is updated only after the write
+/// succeeds, so a failed save keeps the previous mode in memory and on disk.
+fn persist_mode(
+    cfg: &mut Config,
+    mode: NetworkMode,
+    save: impl FnOnce(&Config) -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    let next = merge_saved_config(cfg.clone(), mode);
+    save(&next)?;
+    *cfg = next;
+    Ok(())
+}
+
+/// Stores the mode in the config once and applies it. A failed save leaves the
+/// previous mode in memory, on disk and in the network policy, so the UI can go
+/// back to the mode that is in use.
+fn set_mode_and_save(state: &AppState, mode: NetworkMode) -> Result<(), String> {
+    {
+        let mut cfg = state.cfg.lock().unwrap();
+        persist_mode(&mut cfg, mode, |next| next.save()).map_err(|e| e.to_string())?;
+    }
+    apply_network_mode(state, mode);
+    Ok(())
+}
+
+/// Sets the network mode (normal, safe or offline).
+#[tauri::command]
+fn set_network_mode(state: State<AppState>, mode: String) -> Result<(), String> {
+    let mode = NetworkMode::parse(&mode)
+        .ok_or_else(|| format!("неизвестный сетевой режим: {mode}"))?;
+    set_mode_and_save(&state, mode)
+}
+
+/// Mode plus the list of allowed and stopped network actions for the UI.
+#[tauri::command]
+fn get_network_mode(state: State<AppState>) -> serde_json::Value {
+    let mode = state.policy.mode();
+    let actions: Vec<serde_json::Value> = state
+        .policy
+        .describe()
+        .into_iter()
+        .map(|(label, allowed, reason)| {
+            serde_json::json!({ "label": label, "allowed": allowed, "reason": reason })
+        })
+        .collect();
+    serde_json::json!({
+        "mode": mode.as_str(),
+        "label": mode.label(),
+        "description": mode.description(),
+        "actions": actions,
+    })
+}
+
+/// Safe Mode wrapper kept for the first version of the setting.
+/// Turning it off never connects anything by itself.
 #[tauri::command]
 fn set_safe_mode(state: State<AppState>, enabled: bool) -> Result<(), String> {
-    let (profiles, auto_connect, mut cfg) = {
-        let mut cfg = state.cfg.lock().unwrap();
-        cfg.safe_mode = enabled;
-        (cfg.servers.clone(), cfg.auto_connect, cfg.clone())
-    };
-    cfg.save().map_err(|e| e.to_string())?;
-    {
-        let mut manager = state.manager.lock().unwrap();
-        manager.set_safe_mode(enabled);
-        if !enabled && auto_connect {
-            manager.restart(&profiles);
-        }
-    }
-    *state.cfg.lock().unwrap() = cfg;
-    Ok(())
+    set_mode_and_save(
+        &state,
+        if enabled {
+            NetworkMode::Safe
+        } else {
+            NetworkMode::Normal
+        },
+    )
 }
 
 /// Состояние режима для интерфейса: включён ли Safe Mode.
@@ -156,15 +234,25 @@ fn get_safe_mode(state: State<AppState>) -> bool {
     state.manager.lock().unwrap().safe_mode()
 }
 
+/// Reject manual Rust+ requests when Offline Mode is active.
+fn ensure_manual_rustplus_allowed(policy: &NetPolicy) -> Result<(), String> {
+    if policy.allow(Action::ManualRequest) {
+        Ok(())
+    } else {
+        Err(servers::offline_error())
+    }
+}
+
 /// Сохраняет конфиг и перезапускает подключения к серверам.
 #[tauri::command]
 fn connect_server(state: State<AppState>, cfg: Config) -> Result<(), String> {
+    // Offline Mode forbids the manual connection too: no socket at all.
+    ensure_manual_rustplus_allowed(&state.policy)?;
     cfg.save().map_err(|e| e.to_string())?;
     let profiles = cfg.servers.clone();
     apply_notifications(&state, &cfg.notifications);
     *state.cfg.lock().unwrap() = cfg;
-    state.manager.lock().unwrap().restart(&profiles);
-    Ok(())
+    state.manager.lock().unwrap().restart(&profiles)
 }
 
 #[derive(serde::Serialize, Clone)]
@@ -209,6 +297,9 @@ fn get_status(state: State<AppState>) -> Vec<ServerStatus> {
 /// ответы уходят через send_bot_reply.
 #[tauri::command]
 fn start_bot(state: State<AppState>, app: AppHandle) -> Result<String, String> {
+    if !state.policy.allow(Action::TelegramBot) {
+        return Err(servers::offline_error());
+    }
     let cfg = state.cfg.lock().unwrap().clone();
     let token = cfg.notifications.telegram.bot_token.trim().to_string();
     let chat = cfg.notifications.telegram.chat_id.trim().to_string();
@@ -236,7 +327,7 @@ fn stop_bot(state: State<AppState>) {
     halt_bot(&state);
 }
 
-fn halt_bot(state: &State<AppState>) {
+fn halt_bot(state: &AppState) {
     if let Some(h) = state.bot_handle.lock().unwrap().take() {
         h.stop();
     }
@@ -254,6 +345,7 @@ fn send_bot_reply(state: State<AppState>, text: String) -> bool {
 
 #[tauri::command]
 fn server_command(state: State<AppState>, cmd: String) -> Result<(), String> {
+    ensure_manual_rustplus_allowed(&state.policy)?;
     use companion::client::Command as C;
     let manager = state.manager.lock().unwrap();
     let Some(h) = manager.servers.first() else {
@@ -797,7 +889,10 @@ fn apply_color_ramp(cfg: &ColorCfg) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn test_discord(webhook: String) -> Result<String, String> {
+async fn test_discord(state: State<'_, AppState>, webhook: String) -> Result<String, String> {
+    if !state.policy.allow(Action::Notifications) {
+        return Err(format!("{}: тест Discord остановлен.", state.policy.reason(Action::Notifications)));
+    }
     let wh = webhook.trim().to_string();
     if wh.is_empty() {
         return Err("Сначала вставьте Discord Webhook URL".into());
@@ -814,7 +909,14 @@ async fn test_discord(webhook: String) -> Result<String, String> {
 }
 
 #[tauri::command]
-async fn test_telegram(bot_token: String, chat_id: String) -> Result<String, String> {
+async fn test_telegram(
+    state: State<'_, AppState>,
+    bot_token: String,
+    chat_id: String,
+) -> Result<String, String> {
+    if !state.policy.allow(Action::Notifications) {
+        return Err(format!("{}: тест Telegram остановлен.", state.policy.reason(Action::Notifications)));
+    }
     let token = bot_token.trim();
     let chat = chat_id.trim();
     if token.is_empty() || chat.is_empty() {
@@ -828,7 +930,13 @@ async fn test_telegram(bot_token: String, chat_id: String) -> Result<String, Str
 
 /// Детект игрового сервера: по имени через BattleMetrics или из процессов/логов Rust.
 #[tauri::command]
-async fn detect_game_server(query: String) -> Result<serde_json::Value, String> {
+async fn detect_game_server(
+    state: State<'_, AppState>,
+    query: String,
+) -> Result<serde_json::Value, String> {
+    if !state.policy.allow(Action::ServerLookup) {
+        return Err(servers::offline_error());
+    }
     let q = query.trim().to_string();
     let is_ip = !q.is_empty()
         && q.split('.').count() == 4
@@ -1079,6 +1187,7 @@ fn get_chat(state: State<AppState>) -> serde_json::Value {
 
 #[tauri::command]
 fn send_chat(state: State<AppState>, text: String) -> Result<(), String> {
+    ensure_manual_rustplus_allowed(&state.policy)?;
     use companion::client::Command as C;
     let manager = state.manager.lock().unwrap();
     first_server(&manager)?.send(C::SendTeamMessage(text));
@@ -1124,6 +1233,7 @@ fn get_entities(state: State<AppState>) -> serde_json::Value {
 
 #[tauri::command]
 fn add_entity(state: State<AppState>, id: u32, name: String) -> Result<(), String> {
+    ensure_manual_rustplus_allowed(&state.policy)?;
     use companion::client::Command as C;
     let manager = state.manager.lock().unwrap();
     {
@@ -1145,6 +1255,7 @@ fn add_entity(state: State<AppState>, id: u32, name: String) -> Result<(), Strin
 
 #[tauri::command]
 fn remove_entity(state: State<AppState>, id: u32) -> Result<(), String> {
+    ensure_manual_rustplus_allowed(&state.policy)?;
     use companion::client::Command as C;
     let manager = state.manager.lock().unwrap();
     let h = first_server(&manager)?;
@@ -1160,6 +1271,7 @@ fn remove_entity(state: State<AppState>, id: u32) -> Result<(), String> {
 
 #[tauri::command]
 fn set_entity(state: State<AppState>, id: u32, value: bool) -> Result<(), String> {
+    ensure_manual_rustplus_allowed(&state.policy)?;
     use companion::client::Command as C;
     let manager = state.manager.lock().unwrap();
     first_server(&manager)?.send(C::SetEntityValue { entity_id: id, value });
@@ -1178,7 +1290,10 @@ fn track_player(state: State<AppState>, app: AppHandle, input: String) -> Result
         }
     }
     // Сразу опросить статус, чтобы не ждать минуту.
-    state.runtime.spawn(poll_watchers_once(app));
+    // Safe Mode keeps this manual poll; Offline Mode skips the network call.
+    if state.policy.allow(Action::TrackerManual) {
+        state.runtime.spawn(poll_watchers_once(app));
+    }
     Ok(id)
 }
 
@@ -1198,9 +1313,13 @@ fn untrack_player(state: State<AppState>, id: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn refresh_enemies(state: State<AppState>, app: AppHandle) {
+fn refresh_enemies(state: State<AppState>, app: AppHandle) -> Result<(), String> {
     // Немедленный опрос статусов (кнопка «Обновить статус»).
+    if !state.policy.allow(Action::TrackerManual) {
+        return Err(servers::offline_error());
+    }
     state.runtime.spawn(poll_watchers_once(app));
+    Ok(())
 }
 
 #[tauri::command]
@@ -1444,8 +1563,13 @@ fn spawn_background(app: AppHandle) {
         let mut tick = tokio::time::interval(std::time::Duration::from_secs(60));
         loop {
             tick.tick().await;
-            let safe_mode = { enemy_app.state::<AppState>().cfg.lock().unwrap().safe_mode };
-            if safe_mode {
+            let allowed = {
+                enemy_app
+                    .state::<AppState>()
+                    .policy
+                    .allow(Action::TrackerBackground)
+            };
+            if !allowed {
                 continue;
             }
             poll_watchers_once(enemy_app.clone()).await;
@@ -1753,9 +1877,16 @@ fn install_webview2() -> bool {
     find_system_webview2().is_some()
 }
 
+/// Safe and Offline modes forbid automatic WebView2 downloads at startup.
+/// Install the runtime manually before launching in either restricted mode.
+pub(crate) fn webview_download_allowed(mode: NetworkMode) -> bool {
+    NetPolicy::new(mode).allow(Action::WebViewInstall)
+}
+
 /// Ни встроенного, ни системного рантайма: предложить автоустановку в один
 /// клик, при отказе — инструкция для ручной установки.
-fn warn_no_webview2(found_local: bool, bad_env: Option<String>) -> ! {
+/// Restricted modes do not download: show manual installation instructions.
+fn warn_no_webview2(found_local: bool, bad_env: Option<String>, allow_download: bool) -> ! {
     use windows::core::{w, PCWSTR};
     use windows::Win32::UI::WindowsAndMessaging::{
         MessageBoxW, MB_ICONERROR, MB_ICONQUESTION, MB_OK, MB_SETFOREGROUND, MB_YESNO, IDYES,
@@ -1766,6 +1897,24 @@ fn warn_no_webview2(found_local: bool, bad_env: Option<String>) -> ! {
     if let Some(env) = bad_env {
         let text = format!(
             "Переменная среды WEBVIEW2_BROWSER_EXECUTABLE_FOLDER указывает на папку без msedgewebview2.exe:\n{env}\n\nУдалите эту переменную, либо укажите её на папку с WebView2 Runtime.\nВстроенная папка WebView2Runtime рядом с программой: {}.",
+            if found_local { "найдена" } else { "не найдена" }
+        );
+        let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+        unsafe {
+            MessageBoxW(
+                None,
+                PCWSTR(wide.as_ptr()),
+                w!("RustCopilotPro — WebView2 Runtime"),
+                MB_OK | MB_ICONERROR | MB_SETFOREGROUND,
+            );
+        }
+        std::process::exit(1);
+    }
+
+    // Offline Mode: no download and no other network action at start-up.
+    if !allow_download {
+        let text = format!(
+            "Не найден Microsoft Edge WebView2 Runtime (нужен для интерфейса программы).\n\nСейчас включён ограниченный сетевой режим (Safe/Offline): автоматическая загрузка запрещена.\n\n1) Установите WebView2 при подключении к интернету:\nhttps://developer.microsoft.com/microsoft-edge/webview2\n2) Либо положите папку WebView2Runtime рядом с программой (встроенная папка: {}).\n3) Либо задайте network_mode = \"normal\" в config.toml и запустите программу снова.",
             if found_local { "найдена" } else { "не найдена" }
         );
         let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
@@ -1835,6 +1984,10 @@ fn warn_no_webview2(found_local: bool, bad_env: Option<String>) -> ! {
 }
 
 fn main() {
+    // This check runs before any other set-up, so read the stored network mode
+    // first (a plain file read). Offline Mode must not download WebView2.
+    let allow_webview_download = webview_download_allowed(Config::stored_network_mode());
+
     // Встроенный WebView2 Runtime рядом с exe: для систем без установленного
     // рантайма (например LTSC). Папка WebView2Runtime лежит рядом с exe
     // в бандле или в src-tauri/ при запуске из target/release.
@@ -1858,7 +2011,7 @@ fn main() {
     });
     match local.or_else(find_system_webview2) {
         Some(dir) => std::env::set_var("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", dir),
-        None => warn_no_webview2(local_runtime, None),
+        None => warn_no_webview2(local_runtime, None, allow_webview_download),
     }
 
     // Очистка HTTP-кэша WebView2: без этого после обновления exe WebView2
@@ -1884,6 +2037,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_config,
             save_config,
+            set_network_mode,
+            get_network_mode,
             set_safe_mode,
             get_safe_mode,
             connect_server,
@@ -1949,4 +2104,200 @@ fn main() {
                 let _ = mag_apply_color(1.0, 1.0, 0.0);
             }
         });
+}
+
+#[cfg(test)]
+mod startup_tests {
+    use super::*;
+
+    fn temp_path(name: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+        let dir = std::env::temp_dir()
+            .join(format!("rustcopilotpro_{name}_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        (dir, path)
+    }
+
+    #[test]
+    fn manual_rustplus_requests_are_rejected_only_in_offline_mode() {
+        assert!(ensure_manual_rustplus_allowed(&NetPolicy::new(NetworkMode::Normal)).is_ok());
+        assert!(ensure_manual_rustplus_allowed(&NetPolicy::new(NetworkMode::Safe)).is_ok());
+        assert!(ensure_manual_rustplus_allowed(&NetPolicy::new(NetworkMode::Offline)).is_err());
+    }
+
+    #[test]
+    fn restricted_modes_never_allow_the_webview_download() {
+        assert!(!webview_download_allowed(NetworkMode::Offline));
+        assert!(!webview_download_allowed(NetworkMode::Safe));
+        assert!(webview_download_allowed(NetworkMode::Normal));
+    }
+
+    #[test]
+    fn offline_mode_blocks_every_startup_network_action() {
+        // Nothing that the start-up path can start is allowed in Offline.
+        let policy = NetPolicy::new(NetworkMode::Offline);
+        for action in [
+            Action::AutoConnect,
+            Action::BackgroundPoll,
+            Action::Broadcasts,
+            Action::TrackerBackground,
+            Action::TelegramBot,
+            Action::Notifications,
+            Action::WebViewInstall,
+        ] {
+            assert!(!policy.allow(action), "{:?} must be blocked in Offline", action);
+        }
+    }
+
+    #[test]
+    fn settings_save_and_mode_change_keep_each_other() {
+        let (dir, path) = temp_path("save_and_mode");
+        // 1. The UI saves settings while the live mode is Offline.
+        let mut incoming = Config::default();
+        incoming.auto_connect = false;
+        incoming.ui.theme = "Light".into();
+        incoming.notifications.discord_webhook = "https://example.invalid/new".into();
+        let saved = merge_saved_config(incoming, NetworkMode::Offline);
+        saved.save_to(&path).unwrap();
+
+        // 2. The user then changes the mode. Only the mode changes on disk.
+        let changed = merge_saved_config(saved, NetworkMode::Safe);
+        changed.save_to(&path).unwrap();
+
+        let loaded = Config::load_from(&path).unwrap();
+        assert_eq!(loaded.network_mode(), NetworkMode::Safe);
+        assert!(loaded.safe_mode, "legacy flag must follow the mode");
+        assert_eq!(loaded.ui.theme, "Light");
+        assert_eq!(
+            loaded.notifications.discord_webhook,
+            "https://example.invalid/new"
+        );
+        assert!(!loaded.auto_connect);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn saving_settings_does_not_revert_the_live_mode() {
+        let (dir, path) = temp_path("mode_wins");
+        // The mode is Offline, but the UI still holds an old config copy.
+        let mut stale = Config::default();
+        stale.network_mode = Some("normal".into());
+        stale.ui.font_scale = 1.25;
+        let saved = merge_saved_config(stale, NetworkMode::Offline);
+        saved.save_to(&path).unwrap();
+
+        let loaded = Config::load_from(&path).unwrap();
+        assert_eq!(loaded.network_mode(), NetworkMode::Offline);
+        assert_eq!(loaded.ui.font_scale, 1.25);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn old_config_still_migrates_after_the_save_path_changes() {
+        let (dir, path) = temp_path("old_config");
+        std::fs::write(&path, "servers = []\nsafe_mode = true\n[ui]\ntheme = \"Dark\"\n").unwrap();
+        let loaded = Config::load_from(&path).unwrap();
+        assert_eq!(loaded.network_mode(), NetworkMode::Safe);
+        assert_eq!(loaded.ui.theme, "PRO Dark");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod mode_save_tests {
+    use super::*;
+
+    fn temp_dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir()
+            .join(format!("rustcopilotpro_{name}_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn mode_save_success_writes_the_file_and_keeps_the_settings() {
+        let dir = temp_dir("mode_save_ok");
+        let path = dir.join("config.toml");
+        let mut cfg = Config::default();
+        cfg.auto_connect = false;
+        cfg.ui.theme = "Keep".into();
+        cfg.notifications.discord_webhook = "https://example.invalid/keep".into();
+
+        persist_mode(&mut cfg, NetworkMode::Offline, |next| next.save_to(&path))
+            .expect("save must work in a writable folder");
+        assert_eq!(cfg.network_mode(), NetworkMode::Offline);
+        assert!(cfg.safe_mode);
+
+        // Reload: the mode and every other setting are on disk.
+        let loaded = Config::load_from(&path).unwrap();
+        assert_eq!(loaded.network_mode(), NetworkMode::Offline);
+        assert!(loaded.safe_mode);
+        assert!(!loaded.auto_connect);
+        assert_eq!(loaded.ui.theme, "Keep");
+        assert_eq!(
+            loaded.notifications.discord_webhook,
+            "https://example.invalid/keep"
+        );
+
+        // Switch again: other settings stay as they are.
+        persist_mode(&mut cfg, NetworkMode::Safe, |next| next.save_to(&path)).unwrap();
+        let loaded = Config::load_from(&path).unwrap();
+        assert_eq!(loaded.network_mode(), NetworkMode::Safe);
+        assert_eq!(loaded.ui.theme, "Keep");
+        assert_eq!(
+            loaded.notifications.discord_webhook,
+            "https://example.invalid/keep"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn failed_mode_save_keeps_the_previous_mode_in_memory_and_on_disk() {
+        let dir = temp_dir("mode_save_err");
+        let path = dir.join("config.toml");
+        let mut cfg = Config::default();
+        cfg.set_network_mode(NetworkMode::Safe);
+        cfg.ui.theme = "Keep".into();
+        cfg.save_to(&path).unwrap();
+
+        // A folder in place of config.toml makes the write fail for real.
+        let blocked = dir.join("blocked.toml");
+        std::fs::create_dir_all(&blocked).unwrap();
+        let err = persist_mode(&mut cfg, NetworkMode::Offline, |next| next.save_to(&blocked));
+        assert!(err.is_err(), "save into a folder must fail");
+
+        // Memory keeps the old mode, so the UI can go back to it.
+        assert_eq!(cfg.network_mode(), NetworkMode::Safe);
+        assert!(cfg.safe_mode);
+
+        // The real file is untouched.
+        let loaded = Config::load_from(&path).unwrap();
+        assert_eq!(loaded.network_mode(), NetworkMode::Safe);
+        assert_eq!(loaded.ui.theme, "Keep");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mode_change_never_reverts_a_saved_setting() {
+        let dir = temp_dir("mode_keeps_settings");
+        let path = dir.join("config.toml");
+        // The UI saved new settings while the mode was Normal.
+        let mut saved = Config::default();
+        saved.ui.theme = "Light".into();
+        saved.save_to(&path).unwrap();
+
+        // The user then changes the mode only.
+        let mut cfg = Config::load_from(&path).unwrap();
+        persist_mode(&mut cfg, NetworkMode::Offline, |next| next.save_to(&path)).unwrap();
+
+        let loaded = Config::load_from(&path).unwrap();
+        assert_eq!(loaded.network_mode(), NetworkMode::Offline);
+        assert_eq!(loaded.ui.theme, "Light");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

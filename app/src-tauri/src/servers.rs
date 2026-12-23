@@ -2,8 +2,10 @@ use crate::companion::client::{run_connection, Command};
 use crate::companion::client_events::Event;
 use crate::companion::{proto, ServerState};
 use crate::config::ServerProfile;
+use crate::net_policy::{Action, NetPolicy, NetworkMode};
 use std::sync::{Arc, RwLock};
 use tokio::sync::mpsc;
+use tokio::task::AbortHandle;
 
 /// One live connection: profile + shared state + command sender.
 pub struct ServerHandle {
@@ -24,36 +26,42 @@ impl ServerHandle {
 
 /// Owns one tokio task per server profile. Connections run fully in parallel,
 /// so two servers are polled simultaneously ("session split into two").
+///
+/// Every task has an [`AbortHandle`], so a mode switch stops the socket at
+/// once, including a pending reconnect backoff sleep.
 pub struct ServerManager {
     pub servers: Vec<ServerHandle>,
     runtime: tokio::runtime::Handle,
     event_tx: mpsc::UnboundedSender<Event>,
     event_rx: mpsc::UnboundedReceiver<Event>,
-    /// Safe Mode: manual connections only, no background polling, no reconnect.
-    safe_mode: bool,
+    /// Shared network policy. Every connection task checks it before a request.
+    policy: Arc<NetPolicy>,
+    tasks: Vec<AbortHandle>,
 }
 
 impl ServerManager {
-    pub fn new(runtime: tokio::runtime::Handle, profiles: &[ServerProfile]) -> Self {
-        Self::new_with_options(runtime, profiles, true, false)
-    }
-
-    /// Starts saved profiles only when startup auto-connect is enabled.
+    /// Starts saved profiles only when startup auto-connect is enabled and the
+    /// network policy allows automatic connections.
     pub fn new_with_autoconnect(
         runtime: tokio::runtime::Handle,
         profiles: &[ServerProfile],
         auto_connect: bool,
     ) -> Self {
-        Self::new_with_options(runtime, profiles, auto_connect, false)
+        Self::new_with_options(
+            runtime,
+            profiles,
+            auto_connect,
+            NetPolicy::new(NetworkMode::Normal),
+        )
     }
 
-    /// Full variant: startup auto-connect and Safe Mode. In Safe Mode nothing
-    /// starts at launch, even when auto-connect is on.
+    /// Full variant: startup auto-connect and the shared network policy.
+    /// In Safe or Offline mode nothing starts at launch, even with auto-connect on.
     pub fn new_with_options(
         runtime: tokio::runtime::Handle,
         profiles: &[ServerProfile],
         auto_connect: bool,
-        safe_mode: bool,
+        policy: Arc<NetPolicy>,
     ) -> Self {
         let (event_tx, event_rx) = mpsc::unbounded_channel();
         let mut mgr = Self {
@@ -61,53 +69,82 @@ impl ServerManager {
             runtime,
             event_tx,
             event_rx,
-            safe_mode,
+            policy,
+            tasks: Vec::new(),
         };
-        mgr.start_profiles(profiles, should_start_on_launch(auto_connect, safe_mode));
+        if should_start_on_launch(auto_connect, mgr.policy.allow(Action::AutoConnect)) {
+            mgr.start_profiles(profiles);
+        }
         mgr
     }
 
-    /// (Re)start connections for the given profiles. Manual connect always works,
-    /// regardless of the startup auto-connect preference.
-    pub fn restart(&mut self, profiles: &[ServerProfile]) {
-        self.servers.clear();
-        self.start_profiles(profiles, true);
+    /// Manual (re)connect. Requires the policy to allow a manual request:
+    /// in Offline mode the call fails and nothing is sent.
+    pub fn restart(&mut self, profiles: &[ServerProfile]) -> Result<(), String> {
+        if !self.policy.allow(Action::ManualRequest) {
+            return Err(offline_error());
+        }
+        self.abort_all();
+        self.start_profiles(profiles);
+        Ok(())
     }
 
     pub fn safe_mode(&self) -> bool {
-        self.safe_mode
+        self.policy.mode() != NetworkMode::Normal
     }
 
-    /// Turning Safe Mode on drops every live connection: no background polling
-    /// and no reconnect remain. Turning it off connects nothing by itself;
-    /// the caller decides whether to restore the startup connections.
-    pub fn set_safe_mode(&mut self, enabled: bool) {
-        self.safe_mode = enabled;
-        if enabled {
-            self.servers.clear();
+    pub fn mode(&self) -> NetworkMode {
+        self.policy.mode()
+    }
+
+    /// Applies a new network mode at once. Any mode other than Normal aborts
+    /// every task (socket, reconnect backoff) and drops the connections.
+    /// Leaving Safe/Offline never connects anything by itself.
+    pub fn apply_mode(&mut self, mode: NetworkMode) {
+        self.policy.set_mode(mode);
+        if mode != NetworkMode::Normal {
+            self.abort_all();
         }
     }
 
-    fn start_profiles(&mut self, profiles: &[ServerProfile], auto_connect: bool) {
-        for p in profiles_to_start(profiles, auto_connect) {
+    /// Kept for compatibility with the first Safe Mode version.
+    pub fn set_safe_mode(&mut self, enabled: bool) {
+        self.apply_mode(if enabled {
+            NetworkMode::Safe
+        } else {
+            NetworkMode::Normal
+        });
+    }
+
+    fn abort_all(&mut self) {
+        for handle in self.tasks.drain(..) {
+            handle.abort();
+        }
+        self.servers.clear();
+    }
+
+    fn start_profiles(&mut self, profiles: &[ServerProfile]) {
+        for p in profiles_to_start(profiles) {
             let state = Arc::new(RwLock::new(ServerState::default()));
             let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
-            if p.demo {
+            let task = if p.demo {
+                // Demo profile: synthetic data, no network, works in every mode.
                 self.runtime.spawn(crate::companion::demo::run_demo_connection(
                     p.clone(),
                     state.clone(),
                     cmd_rx,
                     self.event_tx.clone(),
-                ));
+                ))
             } else {
                 self.runtime.spawn(run_connection(
                     p.clone(),
                     state.clone(),
                     cmd_rx,
                     self.event_tx.clone(),
-                    self.safe_mode,
-                ));
-            }
+                    self.policy.clone(),
+                ))
+            };
+            self.tasks.push(task.abort_handle());
             self.servers.push(ServerHandle {
                 profile: p.clone(),
                 state,
@@ -129,16 +166,18 @@ impl ServerManager {
     }
 }
 
-/// Profiles connect on launch only when auto-connect is on and Safe Mode is off.
-pub fn should_start_on_launch(auto_connect: bool, safe_mode: bool) -> bool {
-    auto_connect && !safe_mode
+pub fn offline_error() -> String {
+    "Offline Mode: сетевые запросы запрещены. Переключите сетевой режим на Safe или Normal.".into()
 }
 
-/// Return enabled profiles which should start now. Manual reconnect passes true.
-fn profiles_to_start(profiles: &[ServerProfile], auto_connect: bool) -> Vec<ServerProfile> {
-    if !auto_connect {
-        return Vec::new();
-    }
+/// Profiles connect on launch only when auto-connect is on and the policy
+/// allows automatic connections.
+pub fn should_start_on_launch(auto_connect: bool, policy_allows_auto_connect: bool) -> bool {
+    auto_connect && policy_allows_auto_connect
+}
+
+/// Enabled profiles to start now.
+fn profiles_to_start(profiles: &[ServerProfile]) -> Vec<ServerProfile> {
     profiles.iter().filter(|p| p.enabled).cloned().collect()
 }
 
@@ -160,48 +199,60 @@ mod tests {
         }
     }
 
+    fn demo_profiles() -> Vec<ServerProfile> {
+        let mut demo = profile("Demo", true);
+        demo.demo = true; // demo profile makes no network calls
+        vec![demo]
+    }
+
     #[test]
     fn startup_auto_connect_starts_enabled_profiles() {
         let profiles = vec![profile("Enabled", true), profile("Disabled", false)];
-        let started = profiles_to_start(&profiles, true);
+        let started = profiles_to_start(&profiles);
         assert_eq!(started.len(), 1);
         assert_eq!(started[0].name, "Enabled");
     }
 
     #[test]
     fn startup_auto_connect_off_starts_nothing() {
-        let profiles = vec![profile("Enabled", true)];
-        assert!(profiles_to_start(&profiles, false).is_empty());
+        assert!(!should_start_on_launch(false, true));
+        assert!(!should_start_on_launch(false, false));
     }
 
     #[test]
     fn safe_mode_skips_startup_even_with_autoconnect() {
-        assert!(!should_start_on_launch(true, true));
-        assert!(should_start_on_launch(true, false));
-        assert!(!should_start_on_launch(false, false));
+        assert!(!should_start_on_launch(true, false));
+        assert!(should_start_on_launch(true, true));
     }
 
     #[test]
     fn safe_mode_manager_starts_nothing_and_connects_manually() {
         let runtime = tokio::runtime::Runtime::new().unwrap();
-        let mut demo = profile("Demo", true);
-        demo.demo = true; // demo profile makes no network calls
-        let profiles = vec![demo];
-        let manager = ServerManager::new_with_options(runtime.handle().clone(), &profiles, true, true);
+        let profiles = demo_profiles();
+        let policy = NetPolicy::new(NetworkMode::Safe);
+        let manager = ServerManager::new_with_options(
+            runtime.handle().clone(),
+            &profiles,
+            true,
+            policy.clone(),
+        );
         assert!(manager.safe_mode());
         assert!(manager.is_empty(), "Safe Mode must not connect on launch");
+        assert_eq!(manager.mode(), NetworkMode::Safe);
     }
 
     #[test]
     fn manual_connect_and_disconnect_work_in_safe_mode() {
         let runtime = tokio::runtime::Runtime::new().unwrap();
-        let mut demo = profile("Demo", true);
-        demo.demo = true;
-        let profiles = vec![demo];
-        let mut manager =
-            ServerManager::new_with_options(runtime.handle().clone(), &profiles, true, true);
+        let profiles = demo_profiles();
+        let mut manager = ServerManager::new_with_options(
+            runtime.handle().clone(),
+            &profiles,
+            true,
+            NetPolicy::new(NetworkMode::Safe),
+        );
         // Manual connect button.
-        manager.restart(&profiles);
+        manager.restart(&profiles).expect("manual connect allowed in Safe");
         assert_eq!(manager.servers.len(), 1);
         // Manual disconnect keeps Safe Mode on and closes the connection.
         manager.set_safe_mode(true);
@@ -212,28 +263,63 @@ mod tests {
     #[test]
     fn leaving_safe_mode_does_not_connect_by_itself() {
         let runtime = tokio::runtime::Runtime::new().unwrap();
-        let mut demo = profile("Demo", true);
-        demo.demo = true;
-        let profiles = vec![demo];
-        let mut manager =
-            ServerManager::new_with_options(runtime.handle().clone(), &profiles, true, true);
-        manager.set_safe_mode(false);
+        let profiles = demo_profiles();
+        let mut manager = ServerManager::new_with_options(
+            runtime.handle().clone(),
+            &profiles,
+            true,
+            NetPolicy::new(NetworkMode::Safe),
+        );
+        manager.apply_mode(NetworkMode::Normal);
         assert!(!manager.safe_mode());
-        assert!(manager.is_empty());
-        manager.restart(&profiles);
+        assert!(manager.is_empty(), "leaving Safe Mode must not connect");
+        manager.restart(&profiles).expect("manual connect");
         assert_eq!(manager.servers.len(), 1);
+    }
+
+    #[test]
+    fn offline_mode_rejects_manual_connect() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        // A real (non-demo) profile: Offline must not spawn a socket task.
+        let profiles = vec![profile("Real", true)];
+        let mut manager = ServerManager::new_with_options(
+            runtime.handle().clone(),
+            &profiles,
+            true,
+            NetPolicy::new(NetworkMode::Offline),
+        );
+        assert!(manager.is_empty());
+        assert!(manager.restart(&profiles).is_err());
+        assert!(manager.is_empty(), "Offline must not start any task");
+    }
+
+    #[test]
+    fn switching_to_safe_aborts_running_connection() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let profiles = demo_profiles();
+        let mut manager = ServerManager::new_with_options(
+            runtime.handle().clone(),
+            &profiles,
+            true,
+            NetPolicy::new(NetworkMode::Normal),
+        );
+        assert_eq!(manager.servers.len(), 1);
+        manager.apply_mode(NetworkMode::Safe);
+        assert!(manager.is_empty(), "Safe Mode must drop live connections");
+        assert_eq!(manager.mode(), NetworkMode::Safe);
     }
 
     #[test]
     fn manual_restart_works_when_startup_auto_connect_is_off() {
         let runtime = tokio::runtime::Runtime::new().unwrap();
-        let mut demo = profile("Demo", true);
-        demo.demo = true;
-        let profiles = vec![demo];
-        let mut manager =
-            ServerManager::new_with_autoconnect(runtime.handle().clone(), &profiles, false);
+        let profiles = demo_profiles();
+        let mut manager = ServerManager::new_with_autoconnect(
+            runtime.handle().clone(),
+            &profiles,
+            false,
+        );
         assert!(manager.is_empty());
-        manager.restart(&profiles);
+        manager.restart(&profiles).expect("manual restart");
         assert_eq!(manager.servers.len(), 1);
     }
 }

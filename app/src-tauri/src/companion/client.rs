@@ -1,6 +1,7 @@
 use super::proto::{AppMessage, AppRequest, AppEmpty, AppSendMessage, AppSetEntityValue, AppFlag};
 use super::{client_events, EntityState, MapData, ServerState};
 use crate::config::ServerProfile;
+use crate::net_policy::{Action, NetPolicy};
 use futures_util::{SinkExt, StreamExt};
 use std::sync::Arc;
 use std::sync::RwLock;
@@ -41,17 +42,30 @@ pub fn background_polling_enabled(safe_mode: bool) -> bool {
     !safe_mode
 }
 
+/// Whether the loop may start another session after a lost connection.
+/// Safe and Offline Mode answer `false`: the backoff sleep is cancelled and
+/// the task ends.
+pub fn may_retry(policy: &NetPolicy) -> bool {
+    policy.allow(Action::AutoConnect)
+}
+
 pub async fn run_connection(
     profile: ServerProfile,
     state: Arc<RwLock<ServerState>>,
     mut rx: mpsc::UnboundedReceiver<Command>,
     event_tx: mpsc::UnboundedSender<client_events::Event>,
-    safe_mode: bool,
+    policy: Arc<NetPolicy>,
 ) {
     let mut backoff = Duration::from_secs(2);
     loop {
+        // Offline Mode: no socket at all. The manager aborts this task, this is
+        // the safety net for a task that was already running.
+        if !policy.allow(Action::ManualRequest) {
+            tracing::info!(server = %profile.name, "network policy: connection stop");
+            break;
+        }
         let session_started = std::time::Instant::now();
-        match session(&profile, &state, &mut rx, &event_tx, safe_mode).await {
+        match session(&profile, &state, &mut rx, &event_tx, &policy).await {
             Ok(()) => {
                 // graceful exit only when command channel closed
                 if rx.is_closed() {
@@ -71,15 +85,22 @@ pub async fn run_connection(
         if rx.is_closed() {
             break;
         }
-        if !should_reconnect(safe_mode) {
-            tracing::info!(server = %profile.name, "Safe Mode: no automatic reconnect");
+        // Safe Mode and Offline Mode never reconnect on their own.
+        if !may_retry(&policy) {
+            tracing::info!(server = %profile.name, "network policy: no automatic reconnect");
             break;
         }
         // A connection that worked for a while should reconnect fast again.
         if session_started.elapsed() >= Duration::from_secs(30) {
             backoff = Duration::from_secs(2);
         }
+        // The manager aborts this task on a mode switch, which also cancels
+        // this sleep. The check below covers a policy change without an abort.
         tokio::time::sleep(backoff).await;
+        if !may_retry(&policy) {
+            tracing::info!(server = %profile.name, "network policy: backoff cancelled");
+            break;
+        }
         backoff = (backoff * 2).min(Duration::from_secs(60));
     }
 }
@@ -89,7 +110,7 @@ async fn session(
     state: &Arc<RwLock<ServerState>>,
     rx: &mut mpsc::UnboundedReceiver<Command>,
     event_tx: &mpsc::UnboundedSender<client_events::Event>,
-    safe_mode: bool,
+    policy: &NetPolicy,
 ) -> anyhow::Result<()> {
     // Connection mode: direct to the game server (legacy) when ip is set,
     // otherwise through the Facepunch Rust+ relay (direct sockets were removed
@@ -167,14 +188,18 @@ async fn session(
     send_req!(get_map_markers, AppEmpty {}, "getMapMarkers");
     send_req!(get_team_info, AppEmpty {}, "getTeamInfo");
     send_req!(get_time, AppEmpty {}, "getTime");
-    send_req!(set_subscription, AppFlag { value: true }, "setSubscription");
+    // Safe Mode and Offline Mode do not want the server broadcast stream:
+    // send an explicit opt-out instead of an unconditional subscribe. The
+    // protocol is unchanged, only the flag value differs.
+    let subscribe = policy.allow(Action::Broadcasts);
+    send_req!(set_subscription, AppFlag { value: subscribe }, "setSubscription");
 
     let mut tick = tokio::time::interval(Duration::from_secs(15));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
     loop {
         tokio::select! {
-            _ = tick.tick(), if background_polling_enabled(safe_mode) => {
+            _ = tick.tick(), if policy.allow(Action::BackgroundPoll) => {
                 send_req!(get_map_markers, AppEmpty {}, "getMapMarkers");
                 send_req!(get_team_info, AppEmpty {}, "getTeamInfo");
                 send_req!(get_time, AppEmpty {}, "getTime");
@@ -194,6 +219,12 @@ async fn session(
                 }
             }
             cmd = rx.recv() => {
+                // Re-check the live policy immediately before any queued manual
+                // command is sent. A mode switch may race with the UI command.
+                if !policy.allow(Action::ManualRequest) {
+                    tracing::info!(server = %profile.name, "network policy: queued command discarded");
+                    break;
+                }
                 match cmd {
                     None => break,
                     Some(Command::RefreshMap) => send_req!(get_map, AppEmpty {}, "getMap"),
@@ -397,7 +428,8 @@ fn base64_url_encode(data: &[u8]) -> String {
 
 #[cfg(test)]
 mod safe_mode_tests {
-    use super::{background_polling_enabled, should_reconnect};
+    use super::{background_polling_enabled, may_retry, should_reconnect};
+    use crate::net_policy::{NetPolicy, NetworkMode};
 
     #[test]
     fn safe_mode_disables_background_polling() {
@@ -409,6 +441,22 @@ mod safe_mode_tests {
     fn safe_mode_disables_automatic_reconnect() {
         assert!(!should_reconnect(true));
         assert!(should_reconnect(false));
+    }
+
+    #[test]
+    fn reconnect_is_tried_only_in_normal_mode() {
+        assert!(may_retry(&NetPolicy::new(NetworkMode::Normal)));
+        assert!(!may_retry(&NetPolicy::new(NetworkMode::Safe)));
+        assert!(!may_retry(&NetPolicy::new(NetworkMode::Offline)));
+    }
+
+    #[test]
+    fn mode_switch_cancels_a_pending_reconnect() {
+        let policy = NetPolicy::new(NetworkMode::Normal);
+        assert!(may_retry(&policy), "reconnect allowed before the switch");
+        // Safe Mode is turned on while the task waits in backoff.
+        policy.set_mode(NetworkMode::Safe);
+        assert!(!may_retry(&policy), "pending reconnect must be cancelled");
     }
 }
 

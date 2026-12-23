@@ -4,7 +4,9 @@ on:
   push:
     branches: [master]
   pull_request:
-    branches: [master]
+    # Master plus the Safe Mode integration branch: work on top of PR #34 must
+    # also get the Windows checks and the NSIS build.
+    branches: [master, agent/desktop-safe-mode]
 
 permissions:
   contents: read

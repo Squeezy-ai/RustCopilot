@@ -122,8 +122,14 @@ pub struct Config {
     /// Safe Mode: no automatic Rust+ polling, no automatic reconnect and no
     /// network requests on start. Manual connect and manual refresh still work.
     /// Missing from older config.toml files means off (normal behavior).
+    /// Kept in sync with `network_mode` for older config files and builds.
     #[serde(default)]
     pub safe_mode: bool,
+    /// Network mode: "normal", "safe" or "offline". Stored as text so an
+    /// unknown value does not break the whole config file. When the field is
+    /// missing, `safe_mode` decides (old configs keep their behavior).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network_mode: Option<String>,
     #[serde(default)]
     pub servers: Vec<ServerProfile>,
     #[serde(default)]
@@ -144,6 +150,7 @@ impl Default for Config {
         Self {
             auto_connect: default_auto_connect(),
             safe_mode: false,
+            network_mode: None,
             servers: Vec::new(),
             notifications: NotificationsCfg::default(),
             ui: UiCfg::default(),
@@ -164,6 +171,25 @@ pub struct FcmCredentials {
 }
 
 impl Config {
+    /// Effective network mode. Old configs without `network_mode` keep the
+    /// Safe Mode behavior they had: `safe_mode = true` means Safe.
+    pub fn network_mode(&self) -> crate::net_policy::NetworkMode {
+        self.network_mode
+            .as_deref()
+            .and_then(crate::net_policy::NetworkMode::parse)
+            .unwrap_or(if self.safe_mode {
+                crate::net_policy::NetworkMode::Safe
+            } else {
+                crate::net_policy::NetworkMode::Normal
+            })
+    }
+
+    /// Stores the mode and keeps the legacy `safe_mode` flag in sync.
+    pub fn set_network_mode(&mut self, mode: crate::net_policy::NetworkMode) {
+        self.network_mode = Some(mode.as_str().to_string());
+        self.safe_mode = mode != crate::net_policy::NetworkMode::Normal;
+    }
+
     pub fn dir() -> PathBuf {
         let base = directories::ProjectDirs::from("app", "rustcopilotpro", "RustCopilotPro")
             .map(|d| d.config_dir().to_path_buf())
@@ -200,6 +226,41 @@ impl Config {
     pub fn save(&self) -> anyhow::Result<()> {
         save_to_path(self, &Self::path())
     }
+
+    /// Saves to `path` (tests). Same atomic write as [`Config::save`].
+    #[cfg(test)]
+    pub(crate) fn save_to(&self, path: &std::path::Path) -> anyhow::Result<()> {
+        save_to_path(self, path)
+    }
+
+    /// Loads from `path` with the same migration as [`Config::load`].
+    #[cfg(test)]
+    pub(crate) fn load_from(path: &std::path::Path) -> anyhow::Result<Self> {
+        let raw = std::fs::read_to_string(path)
+            .with_context(|| format!("read {}", path.display()))?;
+        let mut cfg = parse_config(&raw).with_context(|| format!("parse {}", path.display()))?;
+        if cfg.ui.theme == "Dark" {
+            cfg.ui.theme = "PRO Dark".into();
+        }
+        Ok(cfg)
+    }
+
+    /// Reads the stored network mode without writing anything. The start-up
+    /// path uses it before the first network-capable step (WebView2), so
+    /// Offline Mode can block a download even before the config is loaded.
+    pub fn stored_network_mode() -> crate::net_policy::NetworkMode {
+        read_network_mode(&Self::path())
+    }
+}
+
+/// Mode from a config file path. A missing or broken file means Normal, the
+/// same fallback as [`Config::load`] with defaults.
+fn read_network_mode(path: &std::path::Path) -> crate::net_policy::NetworkMode {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|raw| parse_config(&raw).ok())
+        .map(|cfg| cfg.network_mode())
+        .unwrap_or_default()
 }
 
 fn parse_config(raw: &str) -> anyhow::Result<Config> {
@@ -309,6 +370,68 @@ theme = "PRO Dark"
         assert!(loaded.safe_mode);
         // Автоподключение — отдельная настройка, она не сбрасывается.
         assert_eq!(loaded.auto_connect, cfg.auto_connect);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn network_mode_reads_new_field_and_migrates_old_safe_mode() {
+        use crate::net_policy::NetworkMode;
+
+        // Old config with only safe_mode = true → Safe.
+        let old_safe = parse_config("servers = []\nsafe_mode = true\n").unwrap();
+        assert_eq!(old_safe.network_mode(), NetworkMode::Safe);
+
+        // Old config without both fields → Normal (previous behavior).
+        let old_normal = parse_config("servers = []\n").unwrap();
+        assert_eq!(old_normal.network_mode(), NetworkMode::Normal);
+
+        // New field wins over the legacy flag.
+        let new_field = parse_config("servers = []\nsafe_mode = true\nnetwork_mode = \"offline\"\n").unwrap();
+        assert_eq!(new_field.network_mode(), NetworkMode::Offline);
+
+        // Unknown text falls back to safe_mode instead of failing the parse.
+        let unknown = parse_config("servers = []\nsafe_mode = true\nnetwork_mode = \"bogus\"\n").unwrap();
+        assert_eq!(unknown.network_mode(), NetworkMode::Safe);
+    }
+
+    #[test]
+    fn network_mode_roundtrips_and_syncs_legacy_flag() {
+        use crate::net_policy::NetworkMode;
+
+        let dir = std::env::temp_dir().join("rustcopilotpro_config_network_mode");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        let mut cfg = Config::default();
+        cfg.set_network_mode(NetworkMode::Offline);
+        assert!(cfg.safe_mode, "legacy flag must follow the mode");
+        save_to_path(&cfg, &path).unwrap();
+        let loaded = parse_config(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(loaded.network_mode(), NetworkMode::Offline);
+        assert!(loaded.safe_mode);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stored_mode_is_read_from_new_and_old_config_files() {
+        use crate::net_policy::NetworkMode;
+
+        let dir = std::env::temp_dir()
+            .join(format!("rustcopilotpro_stored_mode_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let new_field = dir.join("new.toml");
+        std::fs::write(&new_field, "servers = []\nnetwork_mode = \"offline\"\n").unwrap();
+        assert_eq!(read_network_mode(&new_field), NetworkMode::Offline);
+
+        // Old config with the legacy flag only.
+        let old_field = dir.join("old.toml");
+        std::fs::write(&old_field, "servers = []\nsafe_mode = true\n").unwrap();
+        assert_eq!(read_network_mode(&old_field), NetworkMode::Safe);
+
+        // No config file yet: previous behavior.
+        assert_eq!(read_network_mode(&dir.join("missing.toml")), NetworkMode::Normal);
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 
