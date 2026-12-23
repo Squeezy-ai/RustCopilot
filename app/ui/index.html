@@ -380,13 +380,65 @@
   .about-dev .ad-role { font-size: 12px; color: var(--muted); margin-top: 5px; }
   .about-dev .ad-mail { font-size: 12px; color: var(--accent-light); margin-top: 7px; user-select: text; -webkit-user-select: text; }
 
+
+  /* ================= главная панель Dashboard ================= */
+  .dash-heading { display:flex; align-items:flex-start; justify-content:space-between; gap:18px; margin-bottom:18px; }
+  .dash-heading h2 { margin:5px 0 7px; padding:0; font-size:27px; }
+  .dash-heading h2::after { display:none; }
+  .dash-heading p,.dash-section-head p { color:var(--muted); font-size:12px; }
+  .dash-kicker,.dash-eyebrow { color:var(--accent-light); font-size:10px; font-weight:800; letter-spacing:1.6px; }
+  .dash-live { display:flex; align-items:center; gap:8px; padding:9px 12px; border:1px solid var(--border); border-radius:30px; color:var(--muted); font-size:9px; font-weight:800; letter-spacing:1px; white-space:nowrap; }
+  .dash-live-dot { width:7px; height:7px; border-radius:50%; background:var(--teal); box-shadow:0 0 10px var(--teal); }
+  .dash-hero { min-height:210px; display:flex; align-items:center; justify-content:space-between; overflow:hidden; padding:26px 30px; background:linear-gradient(115deg,var(--card),rgba(22,27,38,.48)),radial-gradient(circle at 85% 50%,var(--accent-soft),transparent 40%); }
+  .dash-hero-copy { max-width:620px; position:relative; z-index:1; }
+  .dash-hero h1 { font-size:25px; line-height:1.2; margin:9px 0; letter-spacing:-.5px; }
+  .dash-hero p { max-width:520px; color:var(--muted); font-size:13px; line-height:1.6; }
+  .dash-hero-actions { display:flex; flex-wrap:wrap; gap:9px; margin-top:18px; }
+  .dash-orbit { width:180px; height:150px; flex:none; position:relative; display:grid; place-items:center; margin-right:28px; }
+  .dash-orbit-ring { position:absolute; width:138px; height:138px; border:1px solid var(--nav-border); border-radius:50%; box-shadow:0 0 42px var(--accent-glow-soft),inset 0 0 28px var(--accent-glow-soft); }
+  .dash-orbit-ring::before,.dash-orbit-ring::after { content:''; position:absolute; inset:13px; border:1px dashed var(--nav-border); border-radius:50%; }
+  .dash-orbit-ring::after { inset:29px; border-style:solid; opacity:.5; }
+  .dash-orbit-core { width:62px; height:62px; display:grid; place-items:center; border-radius:19px; background:linear-gradient(145deg,var(--accent),var(--accent-2)); color:white; font-size:20px; font-weight:900; box-shadow:0 0 32px var(--accent-glow); transform:rotate(-8deg); }
+  .dash-orbit-node { position:absolute; width:9px; height:9px; border-radius:50%; background:var(--accent-light); box-shadow:0 0 12px var(--accent); }
+  .dash-orbit-node.n1 { top:9px; left:82px; }.dash-orbit-node.n2 { right:13px; bottom:35px; }.dash-orbit-node.n3 { left:18px; bottom:30px; }
+  .dash-stats { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:13px; margin:14px 0 25px; }
+  .dash-stat { padding:15px 17px; margin:0; min-width:0; }
+  .dash-stat-top { display:flex; justify-content:space-between; align-items:center; color:var(--muted); font-size:9px; font-weight:800; letter-spacing:1px; }
+  .dash-stat-icon { color:var(--accent); font-size:17px; }
+  .dash-stat strong { display:block; font-size:25px; line-height:1.3; margin-top:9px; letter-spacing:-.4px; }
+  .dash-stat small { display:block; color:var(--muted); font-size:10px; margin-top:3px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .dash-section-head { display:flex; align-items:center; justify-content:space-between; gap:12px; margin:20px 2px 11px; }
+  .dash-section-head h3 { font-size:15px; margin-bottom:4px; }
+  .dash-server-list { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:11px; }
+  .dash-server-card { padding:15px 17px; margin:0; min-width:0; }
+  .dash-server-title { display:flex; justify-content:space-between; gap:12px; align-items:center; }
+  .dash-server-name { font-size:13px; font-weight:750; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .dash-server-state { flex:none; font-size:9px; font-weight:800; letter-spacing:.6px; color:var(--muted); }
+  .dash-server-state.online { color:var(--teal); }
+  .dash-server-meta { display:flex; gap:15px; flex-wrap:wrap; margin-top:12px; color:var(--muted); font-size:11px; }
+  .dash-server-error { margin-top:10px; color:#ff8a80; font-size:10px; line-height:1.45; overflow-wrap:anywhere; }
+  .dash-server-note { margin-top:10px; color:var(--muted); font-size:10px; line-height:1.45; overflow-wrap:anywhere; }
+  .dash-empty { color:var(--muted); text-align:center; font-size:12px; padding:20px; margin:0; }
+  .dash-empty-error { color:#ff8a80; border-color:rgba(255, 138, 128, .3); overflow-wrap:anywhere; }
+  .dash-shortcuts { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; }
+  .dash-shortcut { color:var(--text); text-align:left; margin:0; cursor:pointer; padding:16px; transition:transform .18s,border-color .18s,background .18s; }
+  .dash-shortcut:hover { transform:translateY(-3px); border-color:var(--hover-border); background:var(--accent-soft); }
+  .dash-shortcut>span { display:block; font-size:21px; margin-bottom:12px; }
+  .dash-shortcut b { display:block; font-size:12px; }
+  .dash-shortcut small { display:block; color:var(--muted); font-size:10px; margin-top:5px; }
+  .dash-shortcut i { display:block; color:var(--accent-light); font-size:10px; font-style:normal; font-weight:700; margin-top:14px; }
+  @media (max-width:1100px) { .dash-stats,.dash-shortcuts { grid-template-columns:repeat(2,minmax(0,1fr)); } .dash-orbit { margin-right:0; transform:scale(.85); } }
+  @media (max-width:760px) { .dash-heading { flex-direction:column; }.dash-hero { padding:21px; }.dash-orbit { display:none; }.dash-stats { grid-template-columns:repeat(2,minmax(0,1fr)); }.dash-shortcuts { grid-template-columns:repeat(2,minmax(0,1fr)); }.dash-section-head { align-items:flex-start; flex-direction:column; } }
+  @media (max-width:460px) { .dash-stats,.dash-shortcuts,.dash-server-list { grid-template-columns:1fr; }.dash-live { align-self:flex-start; white-space:normal; }.dash-stat strong { font-size:22px; } }
+
 </style>
 </head>
 <body>
 
 <div class="sidebar">
   <div class="logo"><span class="logo-mark"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><circle cx="16" cy="16" r="10"/><line x1="16" y1="1.5" x2="16" y2="7.5"/><line x1="16" y1="24.5" x2="16" y2="30.5"/><line x1="1.5" y1="16" x2="7.5" y2="16"/><line x1="24.5" y1="16" x2="30.5" y2="16"/><circle cx="16" cy="16" r="3.2" fill="currentColor" stroke="none"/></svg></span> RUST<span>COPILOT</span></div>
-  <button class="nav-btn active" onclick="openTab('connect', this)">🔌 Подключение и Бот</button>
+  <button class="nav-btn active" onclick="openTab('dashboard', this)">⌂ Главная панель</button>
+  <button class="nav-btn" onclick="openTab('connect', this)">🔌 Подключение и Бот</button>
   <button class="nav-btn" onclick="openTab('map', this)">🗺️ Интерактивная карта</button>
   <button class="nav-btn" onclick="openTab('electric', this)">⚡ Умная электрика</button>
   <button class="nav-btn" onclick="openTab('chat', this)">💬 Командный чат</button>
@@ -406,7 +458,36 @@
 </div>
 
 <div class="main">
-  <div id="connect" class="tab active">
+
+  <div id="dashboard" class="tab active">
+    <div class="dash-heading">
+      <div><div class="dash-kicker">RUSTCOPILOT COMMAND CENTER</div><h2>Главная панель</h2><p>Всё важное о твоём сервере — в одном месте.</p></div>
+      <div class="dash-live"><span class="dash-live-dot"></span><span id="dash-updated">ОБНОВЛЕНИЕ ДАННЫХ</span></div>
+    </div>
+    <section class="dash-hero card">
+      <div class="dash-hero-copy"><span class="dash-eyebrow">ТВОЙ СЕРВЕР · ТВОИ ПРАВИЛА</span><h1 id="dash-hero-title">RustCopilot готов к работе</h1><p id="dash-hero-subtitle">Подключи Rust+ и следи за происходящим на сервере в реальном времени.</p>
+        <div class="dash-hero-actions"><button class="primary" onclick="dashboardOpen('connect')">＋ Настроить подключение</button><button class="secondary" onclick="refreshDashboard()">↻ Обновить данные</button></div>
+      </div>
+      <div class="dash-orbit" aria-hidden="true"><div class="dash-orbit-ring"></div><div class="dash-orbit-core">RC</div><span class="dash-orbit-node n1"></span><span class="dash-orbit-node n2"></span><span class="dash-orbit-node n3"></span></div>
+    </section>
+    <div class="dash-stats">
+      <article class="dash-stat card"><div class="dash-stat-top"><span>СОСТОЯНИЕ</span><span class="dash-stat-icon">◉</span></div><strong id="dash-connection">Оффлайн</strong><small id="dash-connection-hint">Ожидает подключения</small></article>
+      <article class="dash-stat card"><div class="dash-stat-top"><span>ИГРОКИ ОНЛАЙН</span><span class="dash-stat-icon">♙</span></div><strong id="dash-players">—</strong><small id="dash-players-hint">Нет данных сервера</small></article>
+      <article class="dash-stat card"><div class="dash-stat-top"><span>ОЧЕРЕДЬ</span><span class="dash-stat-icon">☷</span></div><strong id="dash-queue">—</strong><small id="dash-queue-hint">Нет данных очереди</small></article>
+      <article class="dash-stat card"><div class="dash-stat-top"><span>ПРОФИЛИ СЕРВЕРОВ</span><span class="dash-stat-icon">▤</span></div><strong id="dash-server-count">0</strong><small id="dash-server-count-hint">Сохранено в приложении</small></article>
+    </div>
+    <div class="dash-section-head"><div><h3>Мои серверы</h3><p>Текущий статус Rust+ подключений</p></div><button class="secondary" onclick="dashboardOpen('connect')">Управление серверами →</button></div>
+    <div id="dash-server-list" class="dash-server-list"><div class="dash-empty card">Пока нет сохранённых серверов. Добавь профиль в разделе подключения.</div></div>
+    <div class="dash-section-head"><div><h3>Быстрый доступ</h3><p>Переход к инструментам RustCopilot</p></div></div>
+    <div class="dash-shortcuts">
+      <button class="dash-shortcut card" onclick="dashboardOpen('map')"><span>🗺️</span><b>Карта сервера</b><small>Игроки, события и метки</small><i>Открыть →</i></button>
+      <button class="dash-shortcut card" onclick="dashboardOpen('tracker')"><span>🕵️</span><b>Трекер игроков</b><small>История и наблюдение</small><i>Открыть →</i></button>
+      <button class="dash-shortcut card" onclick="dashboardOpen('chat')"><span>💬</span><b>Командный чат</b><small>Сообщения Rust+</small><i>Открыть →</i></button>
+      <button class="dash-shortcut card" onclick="dashboardOpen('electric')"><span>⚡</span><b>Умная электрика</b><small>Управление устройствами</small><i>Открыть →</i></button>
+    </div>
+  </div>
+
+  <div id="connect" class="tab">
     <h2>Подключение к серверу (Rust+, Discord и Telegram-бот)</h2>
     <div class="grid-2">
       <div class="card">
