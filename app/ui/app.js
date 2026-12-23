@@ -101,6 +101,8 @@ function fillConfig(cfg) {
   $('discord_webhook').value = cfg.notifications.discord_webhook || '';
   $('tg_token').value = cfg.notifications.telegram.bot_token || '';
   $('tg_chat').value = cfg.notifications.telegram.chat_id || '';
+  // Older config files did not have this option; preserve the historical default.
+  $('auto_connect').checked = cfg.auto_connect !== false;
 }
 
 function collectConfig() {
@@ -126,6 +128,7 @@ function collectConfig() {
     // Keep fields we do not edit here (for example fcm) so saving settings
     // never drops user data.
     ...cfg,
+    auto_connect: $('auto_connect') ? $('auto_connect').checked : cfg.auto_connect !== false,
     servers: [server, ...((CFG && CFG.servers) || []).slice(1)],
     notifications: {
       ...((cfg && cfg.notifications) || {}),
@@ -137,6 +140,22 @@ function collectConfig() {
     },
     ui: (cfg && cfg.ui) || { theme: 'PRO Dark', font_scale: 1.0 },
   };
+}
+
+// Save the startup preference immediately; it takes effect on the next launch.
+async function autoConnectChanged() {
+  const log = $('connect-log');
+  const on = $('auto_connect').checked;
+  try {
+    const cfg = collectConfig();
+    CFG = cfg;
+    await invoke('save_config', { cfg });
+    log.textContent = on
+      ? 'Автоподключение включено: сохранённые серверы подключатся при следующем запуске RustCopilot.'
+      : 'Автоподключение выключено: при запуске подключения не будет. Ручное подключение работает.';
+  } catch (e) {
+    log.textContent = 'Ошибка сохранения настройки: ' + String(e);
+  }
 }
 
 async function connectRust() {

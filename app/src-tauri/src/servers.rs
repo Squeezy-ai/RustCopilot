@@ -33,6 +33,15 @@ pub struct ServerManager {
 
 impl ServerManager {
     pub fn new(runtime: tokio::runtime::Handle, profiles: &[ServerProfile]) -> Self {
+        Self::new_with_autoconnect(runtime, profiles, true)
+    }
+
+    /// Starts saved profiles only when startup auto-connect is enabled.
+    pub fn new_with_autoconnect(
+        runtime: tokio::runtime::Handle,
+        profiles: &[ServerProfile],
+        auto_connect: bool,
+    ) -> Self {
         let (event_tx, event_rx) = mpsc::unbounded_channel();
         let mut mgr = Self {
             servers: Vec::new(),
@@ -40,19 +49,19 @@ impl ServerManager {
             event_tx,
             event_rx,
         };
-        mgr.start_profiles(profiles);
+        mgr.start_profiles(profiles, auto_connect);
         mgr
     }
 
-    /// (Re)start connections for the given profiles. Existing tasks are dropped
-    /// (their command channels close, the tasks exit).
+    /// (Re)start connections for the given profiles. Manual connect always works,
+    /// regardless of the startup auto-connect preference.
     pub fn restart(&mut self, profiles: &[ServerProfile]) {
         self.servers.clear();
-        self.start_profiles(profiles);
+        self.start_profiles(profiles, true);
     }
 
-    fn start_profiles(&mut self, profiles: &[ServerProfile]) {
-        for p in profiles.iter().filter(|p| p.enabled) {
+    fn start_profiles(&mut self, profiles: &[ServerProfile], auto_connect: bool) {
+        for p in profiles_to_start(profiles, auto_connect) {
             let state = Arc::new(RwLock::new(ServerState::default()));
             let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
             if p.demo {
@@ -88,6 +97,60 @@ impl ServerManager {
             out.push(ev);
         }
         out
+    }
+}
+
+/// Return enabled profiles which should start now. Manual reconnect passes true.
+fn profiles_to_start(profiles: &[ServerProfile], auto_connect: bool) -> Vec<ServerProfile> {
+    if !auto_connect {
+        return Vec::new();
+    }
+    profiles.iter().filter(|p| p.enabled).cloned().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn profile(name: &str, enabled: bool) -> ServerProfile {
+        ServerProfile {
+            id: name.to_string(),
+            name: name.to_string(),
+            server_id: "1".into(),
+            player_token: 1,
+            steam_id: 76561198000000000,
+            ip: None,
+            port: None,
+            demo: false,
+            enabled,
+        }
+    }
+
+    #[test]
+    fn startup_auto_connect_starts_enabled_profiles() {
+        let profiles = vec![profile("Enabled", true), profile("Disabled", false)];
+        let started = profiles_to_start(&profiles, true);
+        assert_eq!(started.len(), 1);
+        assert_eq!(started[0].name, "Enabled");
+    }
+
+    #[test]
+    fn startup_auto_connect_off_starts_nothing() {
+        let profiles = vec![profile("Enabled", true)];
+        assert!(profiles_to_start(&profiles, false).is_empty());
+    }
+
+    #[test]
+    fn manual_restart_works_when_startup_auto_connect_is_off() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let mut demo = profile("Demo", true);
+        demo.demo = true;
+        let profiles = vec![demo];
+        let mut manager =
+            ServerManager::new_with_autoconnect(runtime.handle().clone(), &profiles, false);
+        assert!(manager.is_empty());
+        manager.restart(&profiles);
+        assert_eq!(manager.servers.len(), 1);
     }
 }
 
