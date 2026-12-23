@@ -77,6 +77,8 @@ jobs:
         with:
           name: RustCopilotPro ${{ github.ref_name }}
           generate_release_notes: true
+          prerelease: ${{ github.ref_name == 'v0.9.0' }}
+          make_latest: ${{ github.ref_name != 'v0.9.0' }}
           files: |
             app/src-tauri/target/release/bundle/nsis/*.exe
             RustCopilotPro-Portable.zip
