@@ -5,7 +5,10 @@ use super::proto::{AppMarker, AppTeamMessage};
 pub enum Event {
     Connected(String),
     Disconnected(String),
-    MarkersUpdated(Vec<AppMarker>),
+    MarkersUpdated {
+        server: String,
+        markers: Vec<AppMarker>,
+    },
     TeamMessage {
         server: String,
         message: AppTeamMessage,

@@ -45,6 +45,10 @@ pub struct AppState {
     pub dossiers: Mutex<std::collections::HashMap<String, String>>,
     /// Последнее известное состояние: (онлайн, сервер) — для diff-событий.
     pub enemy_states: Mutex<std::collections::HashMap<u64, (bool, Option<String>)>>,
+    /// Уже оповещённые метки взрывов: (сервер, marker id).
+    pub seen_explosions: Mutex<std::collections::HashSet<(String, u32)>>,
+    /// Последнее состояние сигнализаций: (сервер, entity id).
+    pub alarm_states: Mutex<std::collections::HashMap<(String, u32), bool>>,
 }
 
 fn data_file(name: &str) -> std::path::PathBuf {
@@ -88,6 +92,8 @@ impl AppState {
             enemy_statuses: Mutex::new(Vec::new()),
             dossiers: Mutex::new(load_json::<std::collections::HashMap<String, String>>("dossier.json")),
             enemy_states: Mutex::new(std::collections::HashMap::new()),
+            seen_explosions: Mutex::new(std::collections::HashSet::new()),
+            alarm_states: Mutex::new(std::collections::HashMap::new()),
         }
     }
 }
@@ -99,9 +105,18 @@ fn get_config(state: State<AppState>) -> Config {
     state.cfg.lock().unwrap().clone()
 }
 
+/// Applies notification settings to the live alert bus so saved changes take
+/// effect without restarting the app.
+fn apply_notifications(state: &AppState, cfg: &config::NotificationsCfg) {
+    if let Some(bus) = state.alerts.lock().unwrap().as_mut() {
+        bus.set_cfg(cfg.clone());
+    }
+}
+
 #[tauri::command]
 fn save_config(state: State<AppState>, cfg: Config) -> Result<(), String> {
     cfg.save().map_err(|e| e.to_string())?;
+    apply_notifications(&state, &cfg.notifications);
     *state.cfg.lock().unwrap() = cfg;
     Ok(())
 }
@@ -111,6 +126,7 @@ fn save_config(state: State<AppState>, cfg: Config) -> Result<(), String> {
 fn connect_server(state: State<AppState>, cfg: Config) -> Result<(), String> {
     cfg.save().map_err(|e| e.to_string())?;
     let profiles = cfg.servers.clone();
+    apply_notifications(&state, &cfg.notifications);
     *state.cfg.lock().unwrap() = cfg;
     state.manager.lock().unwrap().restart(&profiles);
     Ok(())
@@ -222,9 +238,99 @@ fn server_command(state: State<AppState>, cmd: String) -> Result<(), String> {
 
 // ---------- живые данные: карта, чат, электрика, трекер ----------
 
+fn emit_alert(st: &AppState, title: &str, text: &str) {
+    let alerts = st.alerts.lock().unwrap();
+    if let Some(a) = &*alerts {
+        a.alert(&format!("RustCopilotPro: {title}"), text);
+    }
+}
+
+/// Возвращает новые метки взрывов (не виденные ранее на этом сервере).
+fn alarm_transition(
+    states: &mut std::collections::HashMap<(String, u32), bool>,
+    server: &str,
+    entity_id: u32,
+    triggered: bool,
+) -> bool {
+    let key = (server.to_string(), entity_id);
+    let was_on = states.get(&key).copied().unwrap_or(false);
+    if triggered {
+        states.insert(key, true);
+    } else {
+        states.remove(&key);
+    }
+    triggered && !was_on
+}
+
+fn new_explosion_ids(
+    seen: &mut std::collections::HashSet<(String, u32)>,
+    server: &str,
+    markers: &[(u32, i32)],
+) -> Vec<u32> {
+    let explosion_type = companion::proto::AppMarkerType::Explosion as i32;
+    let current: Vec<u32> = markers
+        .iter()
+        .filter(|(_, t)| *t == explosion_type)
+        .map(|(id, _)| *id)
+        .collect();
+    // Удаляем исчезнувшие метки, чтобы множество не росло бесконечно.
+    seen.retain(|(s, id)| s != server || current.contains(id));
+    let mut fresh = Vec::new();
+    for id in current {
+        if seen.insert((server.to_string(), id)) {
+            fresh.push(id);
+        }
+    }
+    fresh
+}
+
+#[cfg(test)]
+mod alert_tests {
+    use super::{alarm_transition, new_explosion_ids};
+    use std::collections::{HashMap, HashSet};
+
+    #[test]
+    fn alarm_states_are_isolated_per_server() {
+        let mut states = HashMap::new();
+        assert!(alarm_transition(&mut states, "A", 42, true));
+        assert!(alarm_transition(&mut states, "B", 42, true));
+        assert!(!alarm_transition(&mut states, "A", 42, true));
+        assert!(!alarm_transition(&mut states, "B", 42, true));
+        assert!(!alarm_transition(&mut states, "A", 42, false));
+        // Resetting server A must not re-arm or clear server B.
+        assert!(!alarm_transition(&mut states, "B", 42, true));
+        assert!(alarm_transition(&mut states, "A", 42, true));
+    }
+
+    #[test]
+    fn explosion_markers_alert_once_per_server_and_rearm() {
+        let mut seen = HashSet::new();
+        let explosion = crate::companion::proto::AppMarkerType::Explosion as i32;
+        let cargo = crate::companion::proto::AppMarkerType::CargoShip as i32;
+        assert_eq!(
+            new_explosion_ids(&mut seen, "A", &[(1, explosion), (2, cargo)]),
+            vec![1]
+        );
+        // Повторный снимок меток не шлёт алерт снова.
+        assert!(new_explosion_ids(&mut seen, "A", &[(1, explosion)]).is_empty());
+        // Второй сервер нумерует метки независимо.
+        assert_eq!(
+            new_explosion_ids(&mut seen, "B", &[(1, explosion)]),
+            vec![1]
+        );
+        // Метка исчезла и появилась снова — опять алерт.
+        assert!(new_explosion_ids(&mut seen, "A", &[]).is_empty());
+        assert_eq!(
+            new_explosion_ids(&mut seen, "A", &[(1, explosion)]),
+            vec![1]
+        );
+    }
+}
+
 /// Один опрос трекера: обновляет статусы, шлёт алерты и сигнал UI.
 async fn poll_watchers_once(app: AppHandle) {
     let st = app.state::<AppState>();
+    let tracker_alerts = st.cfg.lock().unwrap().notifications.on_tracker;
     let ids = st.tracked.lock().unwrap().clone();
     for id in ids {
         let Ok(status) = enemies::resolve(id).await else {
@@ -253,6 +359,9 @@ async fn poll_watchers_once(app: AppHandle) {
             }
         }
         if let Some(ev) = event {
+            if !tracker_alerts {
+                continue;
+            }
             let (title, text) = match &ev {
                 enemies::EnemyEvent::CameOnline { steam_id, nickname } => {
                     ("враг в сети", format!("Враг {nickname} ({steam_id}) зашёл в сеть"))
@@ -264,10 +373,7 @@ async fn poll_watchers_once(app: AppHandle) {
                     ("враг оффлайн", format!("Враг {nickname} ({steam_id}) ушёл в оффлайн"))
                 }
             };
-            let alerts = st.alerts.lock().unwrap();
-            if let Some(a) = &*alerts {
-                a.alert(&format!("RustCopilotPro: {title}"), &text);
-            }
+            emit_alert(&st, title, &text);
         }
     }
     let _ = app.emit("enemy-status", ());
@@ -525,32 +631,14 @@ fn gamma_ramp_identity_value(i: u32) -> u16 {
     ((i.min(255) as f32 / 255.0) * 65535.0).round() as u16
 }
 
-#[cfg(test)]
-mod gamma_ramp_tests {
-    use super::gamma_ramp_identity_value;
-
-    #[test]
-    fn identity_ramp_uses_full_windows_range() {
-        assert_eq!(gamma_ramp_identity_value(0), 0);
-        assert_eq!(gamma_ramp_identity_value(128), 32896);
-        assert_eq!(gamma_ramp_identity_value(255), 65535);
-    }
-}
-
-/// Применяет гамма-рамп глобально: цвета меняются во всей системе.
-fn apply_color_ramp(cfg: &ColorCfg) -> Result<(), String> {
-    use windows::Win32::Graphics::Gdi::{CreateDCW, DeleteDC};
-    use windows::Win32::UI::ColorSystem::SetDeviceGammaRamp;
-    use windows::core::PCWSTR;
-
-    // Идентичный рамп = вернуть всё как было.
+fn build_gamma_ramp(cfg: &ColorCfg) -> [u16; 768] {
     let identity = gamma_ramp_identity_value;
     let mut ramp = [0u16; 768];
     for i in 0..256u32 {
         let v = if cfg.enabled && (cfg.gamma - 1.0).abs() > f32::EPSILON {
             // Гамма-рамп: только гамма. Яркость/контраст/насыщенность — через Magnification API.
             let x = i as f32 / 255.0;
-            let v = x.powf(1.0 / cfg.gamma.max(0.05));
+            let v = x.powf(1.0 / cfg.gamma.clamp(0.5, 3.0));
             (v.clamp(0.0, 1.0) * 65535.0) as u16
         } else {
             identity(i)
@@ -559,22 +647,116 @@ fn apply_color_ramp(cfg: &ColorCfg) -> Result<(), String> {
         ramp[256 + i as usize] = v;
         ramp[512 + i as usize] = v;
     }
+    ramp
+}
+
+/// Имена DC всех активных дисплеев (для нескольких мониторов).
+fn display_dc_names() -> Vec<String> {
+    use windows::Win32::Graphics::Gdi::{
+        EnumDisplayDevicesW, DISPLAY_DEVICEW, DISPLAY_DEVICE_ATTACHED_TO_DESKTOP,
+    };
+    use windows::core::PCWSTR;
+    let mut names = Vec::new();
     unsafe {
-        let display: Vec<u16> = "DISPLAY\0".encode_utf16().collect();
-        let hdc = CreateDCW(
-            PCWSTR::from_raw(display.as_ptr()),
-            PCWSTR::null(),
-            PCWSTR::null(),
-            None,
-        );
-        if hdc.is_invalid() {
-            return Err("не удалось получить контекст дисплея".into());
+        let mut i = 0u32;
+        loop {
+            let mut dd = DISPLAY_DEVICEW::default();
+            dd.cb = std::mem::size_of::<DISPLAY_DEVICEW>() as u32;
+            if !EnumDisplayDevicesW(PCWSTR::null(), i, &mut dd, 0).as_bool() {
+                break;
+            }
+            i += 1;
+            if dd.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP
+                == windows::Win32::Graphics::Gdi::DISPLAY_DEVICE_STATE_FLAGS(0)
+            {
+                continue;
+            }
+            let end = dd
+                .DeviceName
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(dd.DeviceName.len());
+            if end == 0 {
+                continue;
+            }
+            names.push(String::from_utf16_lossy(&dd.DeviceName[..end]));
         }
-        let ok = SetDeviceGammaRamp(hdc, ramp.as_ptr() as *const core::ffi::c_void);
-        let _ = DeleteDC(hdc);
-        if !ok.as_bool() {
-            return Err("драйвер отклонил гамма-рамп (слишком экстремальные значения?)".into());
+    }
+    names
+}
+
+#[cfg(test)]
+mod gamma_ramp_tests {
+    use super::{build_gamma_ramp, gamma_ramp_identity_value, ColorCfg};
+
+    #[test]
+    fn identity_ramp_uses_full_windows_range() {
+        assert_eq!(gamma_ramp_identity_value(0), 0);
+        assert_eq!(gamma_ramp_identity_value(128), 32896);
+        assert_eq!(gamma_ramp_identity_value(255), 65535);
+    }
+
+    #[test]
+    fn disabled_or_neutral_config_builds_identity_ramp() {
+        let mut cfg = ColorCfg::default();
+        cfg.gamma = 2.2;
+        let ramp = build_gamma_ramp(&cfg);
+        assert_eq!(ramp[128], gamma_ramp_identity_value(128));
+        cfg.enabled = true;
+        cfg.gamma = 1.0;
+        let ramp = build_gamma_ramp(&cfg);
+        assert_eq!(ramp[128], gamma_ramp_identity_value(128));
+    }
+
+    #[test]
+    fn night_gamma_brightens_midtones() {
+        let cfg = ColorCfg { enabled: true, gamma: 2.2, ..Default::default() };
+        let ramp = build_gamma_ramp(&cfg);
+        assert!(ramp[128] > gamma_ramp_identity_value(128));
+        assert_eq!(ramp[0], 0);
+        assert_eq!(ramp[255], 65535);
+    }
+}
+
+/// Применяет гамма-рамп ко всем активным мониторам.
+fn apply_color_ramp(cfg: &ColorCfg) -> Result<(), String> {
+    use windows::Win32::Graphics::Gdi::{CreateDCW, DeleteDC};
+    use windows::Win32::UI::ColorSystem::SetDeviceGammaRamp;
+    use windows::core::PCWSTR;
+
+    let ramp = build_gamma_ramp(cfg);
+    let mut names = display_dc_names();
+    if names.is_empty() {
+        names.push("DISPLAY".to_string());
+    }
+    let mut applied = 0usize;
+    let mut last_err: Option<String> = None;
+    for name in &names {
+        let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+        unsafe {
+            let hdc = CreateDCW(
+                PCWSTR::from_raw(wide.as_ptr()),
+                PCWSTR::null(),
+                PCWSTR::null(),
+                None,
+            );
+            if hdc.is_invalid() {
+                last_err = Some("не удалось получить контекст дисплея".into());
+                continue;
+            }
+            let ok = SetDeviceGammaRamp(hdc, ramp.as_ptr() as *const core::ffi::c_void);
+            let _ = DeleteDC(hdc);
+            if ok.as_bool() {
+                applied += 1;
+            } else {
+                last_err = Some(format!(
+                    "драйвер отклонил гамма-рамп для {name} (слишком экстремальные значения?)"
+                ));
+            }
         }
+    }
+    if applied == 0 {
+        return Err(last_err.unwrap_or_else(|| "не удалось применить гамма-рамп".into()));
     }
     Ok(())
 }
@@ -1255,18 +1437,77 @@ fn spawn_background(app: AppHandle) {
                         }
                         continue;
                     }
-                    _ => continue,
+                    companion::client_events::Event::MarkersUpdated { server, markers } => {
+                        // Взрывы (возможный рейд): оповещаем один раз на метку.
+                        let on_raid = st.cfg.lock().unwrap().notifications.on_raid;
+                        let pairs: Vec<(u32, i32)> = markers.iter().map(|m| (m.id, m.r#type)).collect();
+                        let fresh = {
+                            let mut seen = st.seen_explosions.lock().unwrap();
+                            new_explosion_ids(&mut seen, &server, &pairs)
+                        };
+                        if on_raid {
+                            for id in fresh {
+                                emit_alert(
+                                    &st,
+                                    "рейд",
+                                    &format!("Взрыв на сервере {server} (метка #{id})"),
+                                );
+                            }
+                        }
+                        continue;
+                    }
+                    companion::client_events::Event::EntityChanged {
+                        server,
+                        entity_id,
+                        value,
+                        ..
+                    } => {
+                        let on_alarm = st.cfg.lock().unwrap().notifications.on_alarm;
+                        let triggered = value == Some(true);
+                        let newly_triggered = {
+                            let mut states = st.alarm_states.lock().unwrap();
+                            alarm_transition(&mut states, &server, entity_id, triggered)
+                        };
+                        if on_alarm && newly_triggered {
+                            emit_alert(
+                                &st,
+                                "сигнализация",
+                                &format!("Устройство #{entity_id} сработало на сервере {server}"),
+                            );
+                        }
+                        continue;
+                    }
                 };
                 let _ = app.emit("server-event", text);
             }
             let statuses = read_status(&st.manager.lock().unwrap());
             let _ = app.emit("status", statuses);
+            // Всплывающие уведомления из AlertBus -> окно.
+            let toasts = {
+                let alerts = st.alerts.lock().unwrap();
+                alerts
+                    .as_ref()
+                    .map(|bus| bus.try_popups())
+                    .unwrap_or_default()
+            };
+            for toast in toasts {
+                let _ = app.emit(
+                    "toast",
+                    serde_json::json!({ "title": toast.title, "body": toast.body }),
+                );
+            }
         }
     });
 }
 
 fn load_cfg() -> Config {
-    Config::load().unwrap_or_default()
+    match Config::load() {
+        Ok(cfg) => cfg,
+        Err(e) => {
+            tracing::error!("failed to load config, using defaults: {e:#}");
+            Config::default()
+        }
+    }
 }
 
 /// Ответ игрового чат-бота на команду «!...» из тимчата.

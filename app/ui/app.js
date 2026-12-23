@@ -105,14 +105,16 @@ function fillConfig(cfg) {
 
 function collectConfig() {
   const cfg = CFG || { servers: [], notifications: {}, ui: { theme: 'PRO Dark', font_scale: 1.0 } };
+  const prevSrv = (CFG && CFG.servers && CFG.servers[0]) || {};
   const ip = $('srv_ip').value.trim();
   const port = parseInt($('srv_port').value) || 28082;
   const steamId = BigInt($('steam_id').value.trim() || '0').toString();
   const token = parseInt($('player_token').value) || 0;
   const server = {
-    id: (CFG && CFG.servers && CFG.servers[0] && CFG.servers[0].id) || crypto.randomUUID(),
-    name: 'Сервер 1',
-    server_id: (CFG && CFG.servers && CFG.servers[0] && CFG.servers[0].server_id) || '',
+    ...prevSrv,
+    id: prevSrv.id || crypto.randomUUID(),
+    name: prevSrv.name || 'Сервер 1',
+    server_id: prevSrv.server_id || '',
     player_token: token,
     steam_id: steamId,
     ip: ip || null,
@@ -121,6 +123,9 @@ function collectConfig() {
     enabled: true,
   };
   return {
+    // Keep fields we do not edit here (for example fcm) so saving settings
+    // never drops user data.
+    ...cfg,
     servers: [server, ...((CFG && CFG.servers) || []).slice(1)],
     notifications: {
       ...((cfg && cfg.notifications) || {}),
@@ -404,16 +409,35 @@ function calcRaid() {
 // ---------- статус сервера ----------
 listen('status', (ev) => {
   const list = ev.payload || [];
-  const s = list[0];
   const dot = $('status-dot');
   const text = $('status-text');
-  if (s && s.connected) {
+  if (list.some((s) => s.connected)) {
     dot.classList.add('online');
-    text.textContent = `Подключено: ${s.name} (${s.players}/${s.max_players})`;
+    text.textContent = list
+      .map((s) => (s.connected ? `${s.name} (${s.players}/${s.max_players})` : `${s.name}: отключено`))
+      .join(' · ');
   } else {
     dot.classList.remove('online');
     text.textContent = 'Отключено от Rust+';
   }
+});
+
+// Всплывающие уведомления (AlertBus -> событие toast).
+listen('toast', (ev) => {
+  const p = ev.payload || {};
+  const stack = $('toast-stack');
+  if (!stack) return;
+  const el = document.createElement('div');
+  el.className = 'toast';
+  const title = document.createElement('div');
+  title.className = 'toast-title';
+  title.textContent = p.title || 'Уведомление';
+  const body = document.createElement('div');
+  body.textContent = p.body || '';
+  el.appendChild(title);
+  el.appendChild(body);
+  stack.appendChild(el);
+  setTimeout(() => el.remove(), 8000);
 });
 
 listen('server-event', (ev) => {
@@ -691,6 +715,11 @@ async function scanGenesScreenshot() {
 }
 
 // ---------- справочник ----------
+let PLACES = [];
+function filterItems() {
+  renderKnowledge();
+}
+
 function renderKnowledge() {
   if (!KNOWLEDGE) return;
   const q = ($('item_search').value || '').toLowerCase();
@@ -1237,6 +1266,11 @@ async function refreshEnemiesNow() {
   refreshTracked();
 }
 
+// Фоновый опрос трекера присылает событие enemy-status — обновляем список.
+listen('enemy-status', () => {
+  if ($('tracker') && $('tracker').classList.contains('active')) refreshTracked();
+});
+
 // Досье игрока: автоинформация из Steam + личная заметка (dossier.json).
 async function toggleDossier(p, panel) {
   const id = String(p.steam_id);
@@ -1383,16 +1417,23 @@ async function pushColor() {
     });
     const st = $('col-status');
     if (st) st.textContent = '';
+    return true;
   } catch (e) {
     const st = $('col-status');
     if (st) st.textContent = '⚠ Драйвер отклонил коррекцию: ' + e;
+    return false;
   }
 }
 
 async function toggleColor() {
+  const prev = colEnabled;
   colEnabled = !colEnabled;
   $('col_btn').textContent = colEnabled ? '✖ Выключить' : '🎨 Включить';
-  await pushColor();
+  const ok = await pushColor();
+  if (!ok) {
+    colEnabled = prev;
+    $('col_btn').textContent = colEnabled ? '✖ Выключить' : '🎨 Включить';
+  }
 }
 
 async function resetColor() {

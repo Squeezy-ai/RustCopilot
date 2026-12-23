@@ -134,7 +134,10 @@ pub async fn run_demo_connection(
                     });
                     s.last_update = Some(now);
                 }
-                let _ = event_tx.send(Event::MarkersUpdated(markers));
+                let _ = event_tx.send(Event::MarkersUpdated {
+                    server: profile.name.clone(),
+                    markers,
+                });
 
                 // occasional team chat line
                 if rand_step().rem_euclid(13) == 0 {
