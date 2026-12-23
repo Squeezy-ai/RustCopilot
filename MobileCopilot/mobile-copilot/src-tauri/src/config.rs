@@ -163,56 +163,41 @@ pub struct FcmCredentials {
 }
 
 impl Config {
-    pub fn dir() -> PathBuf {
-        let base = directories::ProjectDirs::from("app", "rustcopilotpro", "RustCopilotPro")
-            .map(|d| d.config_dir().to_path_buf())
-            .unwrap_or_else(|| PathBuf::from("."));
-        base
-    }
-
-    pub fn path() -> PathBuf {
-        Self::dir().join("config.toml")
-    }
-
-    pub fn data_dir() -> PathBuf {
-        directories::ProjectDirs::from("app", "rustcopilotpro", "RustCopilotPro")
-            .map(|d| d.data_dir().to_path_buf())
-            .unwrap_or_else(|| PathBuf::from("."))
-    }
-
-    pub fn load() -> anyhow::Result<Self> {
-        let path = Self::path();
+    /// Load config from an app-owned path supplied by Tauri's platform path resolver.
+    /// On Android this keeps the file inside the app's private writable sandbox.
+    pub fn load_from(path: &Path) -> anyhow::Result<Self> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
         if !path.exists() {
             let cfg = Config::default();
-            cfg.save()?;
+            cfg.save_to(path)?;
             return Ok(cfg);
         }
-        let raw = std::fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
+        let raw = std::fs::read_to_string(path)
+            .with_context(|| format!("read {}", path.display()))?;
         let mut cfg: Config = match toml::from_str(&raw) {
             Ok(cfg) => cfg,
             Err(e) => {
                 // Keep the broken file for manual recovery; the next save must not
                 // silently destroy Rust+ pairing data stored in it.
                 let backup = path.with_extension("toml.bak");
-                if let Err(copy_err) = std::fs::copy(&path, &backup) {
+                if let Err(copy_err) = std::fs::copy(path, &backup) {
                     tracing::warn!(error = %copy_err, "cannot back up broken config");
                 }
                 tracing::error!(path = %path.display(), error = %e, "cannot parse config");
                 return Err(e).with_context(|| format!("parse {}", path.display()));
             }
         };
-        // Миграция старого дефолта: тема по умолчанию теперь PRO Dark (как в старой версии).
         if cfg.ui.theme == "Dark" {
             cfg.ui.theme = "PRO Dark".into();
         }
         Ok(cfg)
     }
 
-    pub fn save(&self) -> anyhow::Result<()> {
-        let dir = Self::dir();
-        std::fs::create_dir_all(&dir)?;
+    pub fn save_to(&self, path: &Path) -> anyhow::Result<()> {
         let raw = toml::to_string_pretty(self)?;
-        write_atomic(&Self::path(), &raw)?;
+        write_atomic(path, &raw)?;
         Ok(())
     }
 }
@@ -293,6 +278,21 @@ on_raid = true
         .unwrap();
         assert_eq!(as_string.steam_id, as_int.steam_id);
         assert!(as_string.enabled);
+    }
+
+    #[test]
+    fn config_load_save_uses_explicit_app_data_path() {
+        let dir = std::env::temp_dir()
+            .join(format!("mobilecopilot-app-data-{}", uuid::Uuid::new_v4()));
+        let path = dir.join("config.toml");
+
+        let cfg = Config::load_from(&path).unwrap();
+        assert!(path.exists());
+        cfg.save_to(&path).unwrap();
+        let loaded = Config::load_from(&path).unwrap();
+        assert_eq!(loaded.ui.theme, "PRO Dark");
+
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
