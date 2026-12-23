@@ -530,25 +530,38 @@ fn apply_color_cfg_now(cfg: &ColorCfg) -> Result<(), String> {
 fn apply_color_params(p: &ColorParams) -> Result<(), String> {
     // Сначала гамма: если драйвер/API отклонил — не сохраняем настройки.
     apply_color_ramp_params(p)?;
-    apply_color_matrix(p)
+    apply_color_matrix(p)?;
+    if let Ok(mut applied) = APPLIED_COLOR.lock() {
+        *applied = *p;
+    }
+    Ok(())
 }
 
+/// Параметры, которые сейчас на экране. Переход начинается с них.
+fn applied_color() -> ColorParams {
+    APPLIED_COLOR.lock().map(|g| *g).unwrap_or(NEUTRAL_PARAMS)
+}
 /// Smooth on/off and slider changes: about 250 ms from the current state to
 /// the new one, so the screen does not jump.
 #[tauri::command]
 async fn fade_color_cfg(cfg: ColorCfg) -> Result<(), String> {
-    let from = resolve_params(&load_json::<ColorCfg>("color.json"));
+    // Переход начинается с того, что сейчас на экране, а не из файла:
+    // после неудачного сохранения картинка иначе прыгает.
+    let from = applied_color();
     let to = resolve_params(&cfg);
     const STEPS: u32 = 12;
     for step in 1..=STEPS {
         let t = step as f32 / STEPS as f32;
-        apply_color_params(&lerp_params(from, to, t))?;
+        if let Err(e) = apply_color_params(&lerp_params(from, to, t)) {
+            // Не оставлять экран на середине перехода.
+            let _ = apply_color_params(&from);
+            return Err(e);
+        }
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
     save_json("color.json", &cfg);
     Ok(())
 }
-
 /// Night Mode presets: intensity, warmth, brightness, contrast and a label.
 const NIGHT_PRESETS: &[(&str, f32, f32, f32, f32, &str)] = &[
     ("mild",     0.45, 0.20, 0.02, 1.03, "🌙 Mild — лёгкий эффект"),
@@ -731,6 +744,9 @@ pub fn resolve_params(cfg: &ColorCfg) -> ColorParams {
     lerp_params(NEUTRAL_PARAMS, target, cfg.intensity.clamp(0.0, 1.0))
 }
 
+/// Last parameters that reached the screen. A fade starts from here.
+static APPLIED_COLOR: std::sync::Mutex<ColorParams> = std::sync::Mutex::new(NEUTRAL_PARAMS);
+
 /// Windows Magnification colour matrix (5×5, row by row).
 /// It holds saturation, contrast, brightness and the channel gains (warmth).
 pub fn build_color_matrix(p: &ColorParams) -> [f32; 25] {
@@ -851,6 +867,22 @@ mod gamma_ramp_tests {
             intensity: 0.7,
             warmth: 0.45,
         }
+    }
+
+    #[test]
+    fn color_json_keeps_night_values() {
+        let cfg = night_cfg();
+        let text = serde_json::to_string(&cfg).expect("serialize");
+        let back: ColorCfg = serde_json::from_str(&text).expect("deserialize");
+        assert_eq!(back.intensity, cfg.intensity);
+        assert_eq!(back.warmth, cfg.warmth);
+        assert_eq!(back.vision_preset, cfg.vision_preset);
+        // Старый color.json без intensity и warmth читается с нейтральными значениями.
+        let old = r#"{"enabled":true,"brightness":0.16,"contrast":1.15,"gamma":2.2,"saturation":1.2,"vision_preset":"night"}"#;
+        let old: ColorCfg = serde_json::from_str(old).expect("deserialize old");
+        assert_eq!(old.intensity, 1.0);
+        assert_eq!(old.warmth, 0.0);
+        assert_eq!(resolve_params(&old).gain_r, 1.0);
     }
 
     #[test]
