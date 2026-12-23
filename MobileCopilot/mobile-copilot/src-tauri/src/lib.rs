@@ -29,13 +29,14 @@ struct TrackedPlayer {
 
 struct AppState {
     runtime: tokio::runtime::Runtime,
+    data_dir: PathBuf,
     config: Mutex<Config>,
     server: Mutex<Option<ServerHandle>>,
     tracked: Mutex<Vec<TrackedPlayer>>,
 }
 
-fn tracked_path() -> PathBuf {
-    Config::data_dir().join("tracked.json")
+fn tracked_path(data_dir: &Path) -> PathBuf {
+    data_dir.join("tracked.json")
 }
 
 fn load_tracked_from(path: &Path) -> Vec<TrackedPlayer> {
@@ -69,8 +70,8 @@ fn save_tracked_to(path: &Path, players: &[TrackedPlayer]) -> std::io::Result<()
     std::fs::rename(&tmp, path)
 }
 
-fn save_tracked(players: &[TrackedPlayer]) -> Result<(), String> {
-    save_tracked_to(&tracked_path(), players)
+fn save_tracked(data_dir: &Path, players: &[TrackedPlayer]) -> Result<(), String> {
+    save_tracked_to(&tracked_path(data_dir), players)
         .map_err(|e| format!("Не удалось сохранить список игроков: {e}"))
 }
 
@@ -83,22 +84,48 @@ fn upsert_tracked(players: &mut Vec<TrackedPlayer>, player: TrackedPlayer) {
 }
 
 impl AppState {
-    fn new() -> Self {
+    fn new(app: &tauri::AppHandle) -> anyhow::Result<Self> {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
             .build()
             .expect("Tokio runtime");
-        let config = Config::load().unwrap_or_else(|e| {
+
+        // Use Tauri's native resolver instead of directories::ProjectDirs.
+        // On Android this resolves to the app's private writable sandbox;
+        // falling back to "." can point into the read-only packaged APK.
+        let data_dir = app.path().app_data_dir()?;
+        std::fs::create_dir_all(&data_dir)
+            .with_context(|| format!("create app data directory {}", data_dir.display()))?;
+        let config_path = data_dir.join("config.toml");
+
+        // Preserve the previous desktop config location when upgrading desktop builds.
+        #[cfg(not(target_os = "android"))]
+        if !config_path.exists() {
+            if let Some(legacy) = directories::ProjectDirs::from(
+                "app", "rustcopilotpro", "RustCopilotPro"
+            ).map(|d| d.config_dir().join("config.toml")) {
+                if legacy.exists() {
+                    if let Err(e) = std::fs::copy(&legacy, &config_path) {
+                        tracing::warn!(error = %e, "could not migrate legacy config");
+                    }
+                }
+            }
+        }
+
+        let config = Config::load_from(&config_path).unwrap_or_else(|e| {
             tracing::warn!(error = %e, "cannot load config; using defaults");
             Config::default()
         });
-        Self {
+        let tracked = load_tracked_from(&tracked_path(&data_dir));
+
+        Ok(Self {
             runtime,
+            data_dir,
             config: Mutex::new(config),
             server: Mutex::new(None),
-            tracked: Mutex::new(load_tracked_from(&tracked_path())),
-        }
+            tracked: Mutex::new(tracked),
+        })
     }
 }
 
@@ -264,17 +291,19 @@ async fn track_player(state: State<'_, AppState>, input: String) -> Result<Strin
     let normalized = normalize_player_input(&input)?;
     let player = resolve_player(&normalized).await?;
     let message = format!("Игрок добавлен: {}", player.nickname);
+    let data_dir = state.data_dir.clone();
     let mut list = state.tracked.lock().unwrap();
     upsert_tracked(&mut list, player);
-    save_tracked(&list)?;
+    save_tracked(&data_dir, &list)?;
     Ok(message)
 }
 
 #[tauri::command]
 fn untrack_player(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let data_dir = state.data_dir.clone();
     let mut list = state.tracked.lock().unwrap();
     list.retain(|p| p.steam_id != id);
-    save_tracked(&list)
+    save_tracked(&data_dir, &list)
 }
 
 fn normalize_player_input(input: &str) -> Result<String, String> {
@@ -410,7 +439,7 @@ async fn run_demo(
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
-            app.manage(AppState::new());
+            app.manage(AppState::new(app.handle())?);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
