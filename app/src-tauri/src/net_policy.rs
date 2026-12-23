@@ -124,7 +124,6 @@ impl Action {
                     | Action::TrackerManual
                     | Action::TelegramBot
                     | Action::ServerLookup
-                    | Action::WebViewInstall
             ),
         }
     }
@@ -237,6 +236,7 @@ mod tests {
             Action::Broadcasts,
             Action::TrackerBackground,
             Action::Notifications,
+            Action::WebViewInstall,
         ] {
             assert!(!policy.allow(blocked), "{:?} must be blocked in Safe", blocked);
         }
@@ -245,7 +245,6 @@ mod tests {
             Action::TrackerManual,
             Action::TelegramBot,
             Action::ServerLookup,
-            Action::WebViewInstall,
         ] {
             assert!(policy.allow(allowed), "{:?} must work in Safe", allowed);
         }
