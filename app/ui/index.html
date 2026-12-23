@@ -420,6 +420,11 @@
         <label>Порт приложения (app.port)</label><input id="srv_port" placeholder="28082" value="28082">
         <label>Ваш SteamID64</label><input id="steam_id" placeholder="76561198000000000">
         <label>Player Token (из Rust+)</label><input id="player_token" placeholder="-123456789">
+        <label class="switch-item" for="auto_connect" style="margin:12px 0;">
+          <input type="checkbox" id="auto_connect" checked onchange="autoConnectChanged()">
+          <span class="sw"></span>
+          <span class="sw-label"><span class="sw-title">Автоподключение при запуске RustCopilot</span><span class="sw-hint">Подключаться к сохранённым серверам сразу после старта. Ручное подключение работает всегда.</span></span>
+        </label>
         <button class="secondary" onclick="detectServer()" style="margin-bottom:10px;">🔍 Найти сервер из игры</button>
         <button class="primary" onclick="connectRust()">Подключиться и сохранить</button>
         <div id="connect-log" class="result-box" style="margin-top:14px;">Введите данные и нажмите «Подключиться и сохранить».</div>

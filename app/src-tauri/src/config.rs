@@ -113,8 +113,12 @@ impl Default for UiCfg {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {
+    /// Автоподключение к сохранённым серверам при запуске приложения.
+    /// В старых config.toml поля нет — считаем, что оно включено (прежнее поведение).
+    #[serde(default = "default_auto_connect")]
+    pub auto_connect: bool,
     #[serde(default)]
     pub servers: Vec<ServerProfile>,
     #[serde(default)]
@@ -124,6 +128,22 @@ pub struct Config {
     /// Rust+ спаривание через FCM (из /credentials add в Rust Companion).
     #[serde(default)]
     pub fcm: Option<FcmCredentials>,
+}
+
+fn default_auto_connect() -> bool {
+    true
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            auto_connect: default_auto_connect(),
+            servers: Vec::new(),
+            notifications: NotificationsCfg::default(),
+            ui: UiCfg::default(),
+            fcm: None,
+        }
+    }
 }
 
 /// Учетные данные FCM-спаривания: по ним Rust+ присылает server_id и
@@ -232,6 +252,41 @@ theme = "PRO Dark"
         assert_eq!(cfg.notifications.telegram.chat_id, "");
         assert!(!cfg.notifications.on_tracker);
         assert_eq!(cfg.ui.font_scale, 1.0);
+        assert!(cfg.auto_connect);
+    }
+
+    #[test]
+    fn old_config_without_auto_connect_keeps_it_enabled() {
+        // Старые config.toml писались без поля auto_connect: раньше приложение
+        // подключалось при старте, значит поведение должно остаться прежним.
+        let raw = r#"
+servers = []
+
+[notifications]
+discord_webhook = ""
+
+[ui]
+theme = "PRO Dark"
+"#;
+        let cfg = parse_config(&raw).unwrap();
+        assert!(cfg.auto_connect);
+        assert!(Config::default().auto_connect);
+    }
+
+    #[test]
+    fn auto_connect_off_is_saved_and_loaded() {
+        let dir = std::env::temp_dir().join("rustcopilotpro_config_autoconnect");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        let mut cfg = Config::default();
+        cfg.auto_connect = false;
+        save_to_path(&cfg, &path).unwrap();
+        let loaded = parse_config(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert!(!loaded.auto_connect);
+        // Остальные поля не потерялись.
+        assert_eq!(loaded.ui.theme, cfg.ui.theme);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
