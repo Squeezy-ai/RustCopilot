@@ -965,7 +965,7 @@ async function setVisionPreset(preset) {
   try {
     st.textContent = await invoke('set_vision_preset', { preset });
     // Слайдеры показывают значения активного пресета (яркость, контраст, насыщенность, гамма).
-    const vals = { normal: [0, 1, 1, 1], vvision: [0.02, 1.12, 1.55, 1], night: [0.16, 1.15, 1.2, 2.2], antiglare: [-0.06, 1.16, 1.25, 0.85] }[preset];
+    const vals = { normal: [0, 1, 1, 1], vvision: [0.02, 1.12, 1.55, 1], night: [0.04, 1.05, 1.0, 1.3], antiglare: [-0.06, 1.16, 1.25, 0.85] }[preset];
     if (vals) {
       $('col_bright').value = vals[0]; $('col_contr').value = vals[1];
       $('col_sat').value = vals[2]; $('col_gamma').value = vals[3];
@@ -973,6 +973,8 @@ async function setVisionPreset(preset) {
     }
     colEnabled = preset !== 'normal';
     $('col_btn').textContent = colEnabled ? '✖ Выключить' : '🎨 Включить';
+    // Ночная карточка и общие слайдеры показывают одно и то же состояние.
+    nmFillFromCfg(await invoke('get_color_cfg'));
   } catch (e) {
     st.textContent = '❌ ' + e;
   }
@@ -1447,6 +1449,151 @@ async function resetColor() {
   await pushColor();
 }
 
+// ---------- ночной режим (Night Mode) ----------
+// Один источник правды: оба блока (ночной режим и глобальная коррекция)
+// пишут в один color.json, поэтому слайдеры ниже всегда повторяют значения.
+let nmEnabled = false;
+let nmTimer = null;
+const NIGHT_GAMMA = 1.3; // мягкое высветление теней
+
+function nmValues() {
+  return {
+    intensity: parseFloat($('nm_int').value),
+    warmth: parseFloat($('nm_warm').value),
+    brightness: parseFloat($('nm_bri').value),
+    contrast: parseFloat($('nm_con').value),
+  };
+}
+
+// Гамма, яркость, контраст и тепло после Intensity — как в resolve_params на бэкенде.
+function nmResolved() {
+  const v = nmValues();
+  const k = Math.min(1, Math.max(0, v.intensity));
+  const warmth = Math.min(1, Math.max(-1, v.warmth));
+  return {
+    k,
+    warmth,
+    gamma: 1 + (NIGHT_GAMMA - 1) * k,
+    brightness: v.brightness * k,
+    contrast: 1 + (v.contrast - 1) * k,
+  };
+}
+
+function nmPreview() {
+  const r = nmResolved();
+  const box = $('nm-preview-box');
+  if (!box) return;
+  const tint = r.warmth >= 0
+    ? `rgba(255,180,90,${(r.warmth * 0.20 * r.k).toFixed(3)})`
+    : `rgba(120,170,255,${(-r.warmth * 0.20 * r.k).toFixed(3)})`;
+  box.style.filter = `brightness(${(1 + r.brightness).toFixed(3)}) contrast(${r.contrast.toFixed(3)})`;
+  box.style.boxShadow = `inset 0 0 0 9999px ${tint}`;
+  $('nm-preview-text').innerHTML = `гамма ${r.gamma.toFixed(2)}<br>яркость +${r.brightness.toFixed(2)}<br>контраст ${r.contrast.toFixed(2)}<br>тепло ${Math.round(r.warmth * 100)}%`;
+}
+
+// Держим нижнюю карточку цветокоррекции в согласии с ночным режимом.
+function nmSyncColorSliders(v, enabled) {
+  colEnabled = enabled;
+  $('col_bright').value = v.brightness; $('col_contr').value = v.contrast;
+  $('col_sat').value = 1; $('col_gamma').value = NIGHT_GAMMA;
+  $('col_bright_v').textContent = Number(v.brightness).toFixed(2);
+  $('col_contr_v').textContent = Number(v.contrast).toFixed(2);
+  $('col_sat_v').textContent = '1.00';
+  $('col_gamma_v').textContent = NIGHT_GAMMA.toFixed(2);
+  $('col_btn').textContent = enabled ? '✖ Выключить' : '🎨 Включить';
+}
+
+function nightChanged() {
+  $('nm_int_v').textContent = Number($('nm_int').value).toFixed(2);
+  $('nm_warm_v').textContent = Number($('nm_warm').value).toFixed(2);
+  $('nm_bri_v').textContent = Number($('nm_bri').value).toFixed(2);
+  $('nm_con_v').textContent = Number($('nm_con').value).toFixed(2);
+  nmPreview();
+  clearTimeout(nmTimer);
+  if (nmEnabled) nmTimer = setTimeout(pushNight, 250);
+}
+
+async function pushNight() {
+  const v = nmValues();
+  try {
+    await invoke('fade_color_cfg', {
+      cfg: {
+        enabled: nmEnabled,
+        brightness: v.brightness,
+        contrast: v.contrast,
+        gamma: NIGHT_GAMMA,
+        saturation: 1.0,
+        vision_preset: nmEnabled ? 'night_custom' : 'normal',
+        intensity: v.intensity,
+        warmth: v.warmth,
+      },
+    });
+    nmSyncColorSliders(v, nmEnabled);
+    $('vision-status').textContent = nmEnabled
+      ? 'Активен режим: 🌙 Ночной режим (своя настройка)'
+      : 'Активен режим: Оригинал';
+    $('nm-status').textContent = nmEnabled ? '🌙 Ночной режим включён' : '';
+    return true;
+  } catch (e) {
+    $('nm-status').textContent = '⚠ Драйвер отклонил фильтр: ' + e;
+    return false;
+  }
+}
+
+async function toggleNightMode() {
+  const prev = nmEnabled;
+  nmEnabled = !nmEnabled;
+  $('nm_btn').textContent = nmEnabled ? '✖ Выключить ночной режим' : '🌙 Включить ночной режим';
+  const ok = await pushNight();
+  if (!ok) {
+    nmEnabled = prev;
+    $('nm_btn').textContent = nmEnabled ? '✖ Выключить ночной режим' : '🌙 Включить ночной режим';
+  }
+}
+
+async function quickNightOff() {
+  nmEnabled = false;
+  $('nm_btn').textContent = '🌙 Включить ночной режим';
+  await pushNight();
+}
+
+const NIGHT_PRESETS = {
+  mild:     { intensity: 0.45, warmth: 0.20, brightness: 0.02, contrast: 1.03 },
+  balanced: { intensity: 0.70, warmth: 0.45, brightness: 0.04, contrast: 1.05 },
+  warm:     { intensity: 0.75, warmth: 0.85, brightness: 0.04, contrast: 1.04 },
+};
+
+async function setNightPreset(preset) {
+  $('nm-status').textContent = 'Применяю...';
+  try {
+    const msg = await invoke('set_night_preset', { preset });
+    const cfg = await invoke('get_color_cfg');
+    $('nm_int').value = cfg.intensity ?? 1;
+    $('nm_warm').value = cfg.warmth ?? 0;
+    $('nm_bri').value = cfg.brightness;
+    $('nm_con').value = cfg.contrast;
+    nmEnabled = !!cfg.enabled;
+    $('nm_btn').textContent = nmEnabled ? '✖ Выключить ночной режим' : '🌙 Включить ночной режим';
+    nmSyncColorSliders({ brightness: cfg.brightness, contrast: cfg.contrast }, nmEnabled);
+    nightChanged();
+    $('nm-status').textContent = msg;
+    $('vision-status').textContent = 'Активен режим: ' + msg;
+  } catch (e) {
+    $('nm-status').textContent = '⚠ ' + e;
+  }
+}
+
+function nmFillFromCfg(cfg) {
+  $('nm_int').value = cfg.intensity ?? 1;
+  $('nm_warm').value = cfg.warmth ?? 0;
+  $('nm_bri').value = cfg.brightness;
+  $('nm_con').value = cfg.contrast;
+  const preset = cfg.vision_preset || 'normal';
+  nmEnabled = !!cfg.enabled && preset.startsWith('night');
+  $('nm_btn').textContent = nmEnabled ? '✖ Выключить ночной режим' : '🌙 Включить ночной режим';
+  nightChanged();
+}
+
 async function loadColor() {
   try {
     const cfg = await invoke('get_color_cfg');
@@ -1468,6 +1615,7 @@ async function loadColor() {
     }
     // Восстановить сохранённую коррекцию (например после перезапуска).
     if (colEnabled) await pushColor();
+    nmFillFromCfg(cfg);
   } catch (e) { /* по умолчанию */ }
 }
 
