@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="theme-color" content="#111318">
+  <title>RustCopilot Mobile</title>
+  <link rel="stylesheet" href="/src/styles.css">
+</head>
+<body>
+  <div class="app-container">
+    <header id="header">
+      <div class="brand-mark">RC</div>
+      <div><strong>RustCopilot</strong><small>Мобильный компаньон</small></div>
+      <span class="header-status" id="header-status">OFFLINE</span>
+    </header>
+    <main id="content">
+      <section id="tab-chat" class="tab active">
+        <div class="section-heading"><div><span class="eyebrow">TEAM COMMUNICATION</span><h1>Командный чат</h1></div></div>
+        <div id="chat-messages" class="surface chat-messages"><div class="empty-state">Подключитесь к серверу, чтобы увидеть сообщения команды.</div></div>
+        <div class="input-area">
+          <input type="text" id="chat-input" placeholder="Написать в тимчат..." autocomplete="off">
+          <button id="send-button" type="button" aria-label="Отправить сообщение">➤</button>
+        </div>
+      </section>
+      <section id="tab-tracker" class="tab">
+        <div class="section-heading"><div><span class="eyebrow">PLAYER INTELLIGENCE</span><h1>Трекер игроков</h1></div></div>
+        <button class="action-button" id="add-track" type="button">＋ Добавить игрока</button>
+        <div id="tracker-list" class="surface tracker-list"><div class="empty-state">Список пока пуст</div></div>
+      </section>
+      <section id="tab-server" class="tab">
+        <div class="section-heading"><div><span class="eyebrow">RUST+ CONNECTION</span><h1>Сервер</h1></div></div>
+        <div class="surface server-form">
+          <label>Название сервера<input type="text" id="srv-name" placeholder="Мой сервер"></label>
+          <label>Rust+ Server ID<input type="text" id="srv-serverid" placeholder="ID из привязки Rust+"></label>
+          <p class="field-help">Используется официальный Rust+ relay. Server ID, SteamID64 и Player Token берутся из данных привязки Rust+.</p>
+          <label>SteamID64<input type="text" id="srv-steam" placeholder="76561198000000000" inputmode="numeric"></label>
+          <label>Player Token<input type="text" id="srv-token" placeholder="Числовой токен Rust+" inputmode="numeric"></label>
+          <details>
+            <summary>Дополнительные параметры</summary>
+            <label>IP сервера (необязательно)<input type="text" id="srv-ip" placeholder="Не требуется для Rust+ relay"></label>
+            <label>Порт (необязательно)<input type="number" id="srv-port" placeholder="28082" inputmode="numeric"></label>
+          </details>
+          <label class="checkbox"><input type="checkbox" id="srv-demo"> Демо-режим</label>
+          <button class="action-button primary" id="connect-server" type="button">Подключиться</button>
+          <button class="action-button secondary" id="disconnect-server" type="button">Отключиться</button>
+          <div id="server-status" class="server-status">Нет подключения</div>
+        </div>
+      </section>
+    </main>
+    <nav id="bottom-nav">
+      <button data-tab="chat" class="active" type="button"><span>◉</span>Чат</button>
+      <button data-tab="tracker" type="button"><span>◎</span>Трекер</button>
+      <button data-tab="server" type="button"><span>⌘</span>Сервер</button>
+    </nav>
+  </div>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
