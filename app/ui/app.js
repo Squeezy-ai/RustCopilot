@@ -1586,13 +1586,13 @@ async function resetColor() {
 }
 
 async function toggleNightMode() {
-  const prev = nmEnabled;
+  const prev = nmEnabled, prevCol = colEnabled;
   nmEnabled = !nmEnabled;
-  if (nmEnabled && !nmPreset) nmPreset = 'night_custom';
+  if (nmEnabled) { if (!nmPreset) nmPreset = 'night_custom'; } else colEnabled = false;
   updateColorButtons();
   const ok = await pushNight();
   if (!ok) {
-    nmEnabled = prev;
+    nmEnabled = prev; colEnabled = prevCol;
     updateColorButtons();
   }
 }
