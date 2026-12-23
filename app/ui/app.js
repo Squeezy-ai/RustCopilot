@@ -90,7 +90,8 @@ function renderDashboard(statuses) {
     ? online.map((server) => server.name || 'Сервер').join(', ')
     : (configured ? 'Нет активного подключения' : 'Сначала добавь сервер');
   $('dash-players').textContent = online.length ? players.toLocaleString('ru-RU') : '—';
-  $('dash-players-hint').textContent = online.length ? (capacity ? 'Из ' + capacity.toLocaleString('ru-RU') + ' мест' : 'На подключённых серверах') : 'Нет данных сервера';
+  const capacityLabel = pluralRu(capacity, 'места', 'мест', 'мест');
+  $('dash-players-hint').textContent = online.length ? (capacity ? 'Из ' + capacity.toLocaleString('ru-RU') + ' ' + capacityLabel : 'На подключённых серверах') : 'Нет данных сервера';
   $('dash-queue').textContent = online.length ? queue.toLocaleString('ru-RU') : '—';
   const queueHint = $('dash-queue-hint');
   if (queueHint) {
@@ -154,6 +155,15 @@ function renderDashboard(statuses) {
   host.replaceChildren(fragment);
 }
 
+// Tauri возвращает и строки, и объекты ошибок. Показываем только текст,
+// без служебного префикса вида "Error: ".
+function dashboardErrorMessage(error) {
+  if (error && typeof error === 'object' && typeof error.message === 'string' && error.message.trim()) {
+    return error.message.trim();
+  }
+  return String(error ?? '').trim() || 'неизвестная ошибка';
+}
+
 function renderDashboardError(error) {
   $('dash-connection').textContent = 'Недоступно';
   $('dash-connection-hint').textContent = 'Не удалось получить статус';
@@ -165,7 +175,7 @@ function renderDashboardError(error) {
   $('dash-hero-title').textContent = 'Нет связи с приложением';
   $('dash-hero-subtitle').textContent = 'Не удалось получить статус серверов. Нажми «Обновить данные» или перезапусти RustCopilot.';
   $('dash-updated').textContent = 'ОШИБКА ОБНОВЛЕНИЯ';
-  renderDashboardEmpty($('dash-server-list'), 'Не удалось получить статус серверов: ' + String(error || 'неизвестная ошибка'), true);
+  renderDashboardEmpty($('dash-server-list'), 'Не удалось получить статус серверов: ' + dashboardErrorMessage(error), true);
   console.warn('Dashboard status:', error);
 }
 
@@ -565,6 +575,9 @@ listen('status', (ev) => {
 // События приходят каждые 2 секунды, поэтому на скрытой вкладке ничего не запрашиваем.
 listen('status', (ev) => {
   if (!dashboardIsActive()) return;
+  // Конфиг ещё не загружен: без него счётчик профилей равен нулю,
+  // и панель на миг показала бы «Сначала добавь сервер».
+  if (!CFG) return;
   if (Array.isArray(ev && ev.payload)) renderDashboard(ev.payload);
   else refreshDashboard();
 });

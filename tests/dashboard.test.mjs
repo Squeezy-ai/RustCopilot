@@ -549,3 +549,45 @@ test('dashboardOpen: быстрые переходы находят кнопку
   assert.ok(el('connect').classList.contains('active'));
   assert.ok(navConnect.classList.contains('active'));
 });
+
+test('renderDashboard: подпись мест согласована с числом', async () => {
+  const { context, el, setCfg } = await setup();
+  setCfg({ servers: [{ name: 'Alpha' }] });
+  context.renderDashboard([{ name: 'Alpha', connected: true, players: 1, max_players: 1, queue: 0 }]);
+  assert.equal(el('dash-players-hint').textContent, 'Из 1 места');
+
+  context.renderDashboard([{ name: 'Alpha', connected: true, players: 2, max_players: 2, queue: 0 }]);
+  assert.equal(el('dash-players-hint').textContent, 'Из 2 мест');
+
+  context.renderDashboard([{ name: 'Alpha', connected: true, players: 21, max_players: 21, queue: 0 }]);
+  assert.equal(el('dash-players-hint').textContent, 'Из 21 места');
+});
+
+test('renderDashboardError: текст ошибки выводится без префикса Error:', async () => {
+  const { context, el } = await setup();
+  context.renderDashboardError(new Error('IPC недоступен'));
+  const text = el('dash-server-list').textContent;
+  assert.equal(text, 'Не удалось получить статус серверов: IPC недоступен');
+  assert.ok(!text.includes('Error:'));
+
+  context.renderDashboardError('строковая ошибка');
+  assert.equal(el('dash-server-list').textContent, 'Не удалось получить статус серверов: строковая ошибка');
+});
+
+test('событие status не перерисовывает панель до загрузки конфига', async () => {
+  const { context, el, statusListeners } = await setup();
+  const before = {
+    count: el('dash-server-count').textContent,
+    hint: el('dash-connection-hint').textContent,
+    state: el('dash-connection').textContent,
+  };
+  vm.runInContext('CFG = null', context);
+  const payload = [{ name: 'Alpha', connected: true, players: 4, max_players: 20, queue: 0 }];
+
+  for (const listener of statusListeners) listener({ payload });
+
+  assert.equal(el('dash-server-count').textContent, before.count);
+  assert.equal(el('dash-connection-hint').textContent, before.hint);
+  assert.equal(el('dash-connection').textContent, before.state);
+  assert.notEqual(el('dash-connection').textContent, 'Онлайн');
+});
