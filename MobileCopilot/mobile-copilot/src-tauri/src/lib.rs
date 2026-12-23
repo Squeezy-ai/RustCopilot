@@ -3,6 +3,7 @@
 mod companion;
 mod config;
 
+use anyhow::Context;
 use companion::client::{self, Command};
 use companion::ServerState;
 use config::{Config, ServerProfile};
