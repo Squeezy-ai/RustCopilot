@@ -219,6 +219,12 @@ async fn session(
                 }
             }
             cmd = rx.recv() => {
+                // Re-check the live policy immediately before any queued manual
+                // command is sent. A mode switch may race with the UI command.
+                if !policy.allow(Action::ManualRequest) {
+                    tracing::info!(server = %profile.name, "network policy: queued command discarded");
+                    break;
+                }
                 match cmd {
                     None => break,
                     Some(Command::RefreshMap) => send_req!(get_map, AppEmpty {}, "getMap"),
