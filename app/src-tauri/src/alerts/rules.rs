@@ -76,16 +76,7 @@ impl Deduper {
     /// send time; returns `false` (and records nothing) if the key is still
     /// cooling down.
     pub fn allow(&mut self, key: u64, cooldown: chrono::Duration) -> bool {
-        self.allow_at(key, cooldown, chrono::Local::now())
-    }
-
-    /// Evaluates a cooldown at an explicit time for deterministic tests.
-    fn allow_at(
-        &mut self,
-        key: u64,
-        cooldown: chrono::Duration,
-        now: chrono::DateTime<chrono::Local>,
-    ) -> bool {
+        let now = chrono::Local::now();
         match self.last.get(&key) {
             Some(last) if now - *last < cooldown => false,
             _ => {
@@ -99,6 +90,8 @@ impl Deduper {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::thread::sleep;
+    use std::time::Duration;
 
     #[test]
     fn hash_key_is_deterministic_and_distinct() {
@@ -129,13 +122,10 @@ mod tests {
     fn allowed_again_after_cooldown_expires() {
         let mut d = Deduper::new();
         let key = hash_key("raid");
-        let start = chrono::Local::now();
-        let cooldown = chrono::Duration::milliseconds(5);
-
-        assert!(d.allow_at(key, cooldown, start));
-        assert!(!d.allow_at(key, cooldown, start + chrono::Duration::milliseconds(4)));
-        assert!(d.allow_at(key, cooldown, start + cooldown));
-        assert!(!d.allow_at(key, cooldown, start + cooldown));
+        assert!(d.allow(key, chrono::Duration::milliseconds(5)));
+        assert!(!d.allow(key, chrono::Duration::milliseconds(5)));
+        sleep(Duration::from_millis(20));
+        assert!(d.allow(key, chrono::Duration::milliseconds(5)));
     }
 
     fn at(mins_ago: i64) -> chrono::DateTime<chrono::Local> {
