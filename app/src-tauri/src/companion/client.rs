@@ -29,16 +29,29 @@ struct Pending {
     entity_id: Option<u32>,
 }
 
+/// Safe Mode does not reconnect after a lost connection: the user must
+/// press the connect button again.
+pub fn should_reconnect(safe_mode: bool) -> bool {
+    !safe_mode
+}
+
+/// Background polling of Rust+ (markers, team, time, entities) runs only
+/// when Safe Mode is off. Manual refresh works in both modes.
+pub fn background_polling_enabled(safe_mode: bool) -> bool {
+    !safe_mode
+}
+
 pub async fn run_connection(
     profile: ServerProfile,
     state: Arc<RwLock<ServerState>>,
     mut rx: mpsc::UnboundedReceiver<Command>,
     event_tx: mpsc::UnboundedSender<client_events::Event>,
+    safe_mode: bool,
 ) {
     let mut backoff = Duration::from_secs(2);
     loop {
         let session_started = std::time::Instant::now();
-        match session(&profile, &state, &mut rx, &event_tx).await {
+        match session(&profile, &state, &mut rx, &event_tx, safe_mode).await {
             Ok(()) => {
                 // graceful exit only when command channel closed
                 if rx.is_closed() {
@@ -58,6 +71,10 @@ pub async fn run_connection(
         if rx.is_closed() {
             break;
         }
+        if !should_reconnect(safe_mode) {
+            tracing::info!(server = %profile.name, "Safe Mode: no automatic reconnect");
+            break;
+        }
         // A connection that worked for a while should reconnect fast again.
         if session_started.elapsed() >= Duration::from_secs(30) {
             backoff = Duration::from_secs(2);
@@ -72,6 +89,7 @@ async fn session(
     state: &Arc<RwLock<ServerState>>,
     rx: &mut mpsc::UnboundedReceiver<Command>,
     event_tx: &mpsc::UnboundedSender<client_events::Event>,
+    safe_mode: bool,
 ) -> anyhow::Result<()> {
     // Connection mode: direct to the game server (legacy) when ip is set,
     // otherwise through the Facepunch Rust+ relay (direct sockets were removed
@@ -156,7 +174,7 @@ async fn session(
 
     loop {
         tokio::select! {
-            _ = tick.tick() => {
+            _ = tick.tick(), if background_polling_enabled(safe_mode) => {
                 send_req!(get_map_markers, AppEmpty {}, "getMapMarkers");
                 send_req!(get_team_info, AppEmpty {}, "getTeamInfo");
                 send_req!(get_time, AppEmpty {}, "getTime");
@@ -375,5 +393,22 @@ fn base64_url_encode(data: &[u8]) -> String {
         if chunk.len() > 2 { let _ = write!(out, "{}", TBL[n as usize & 63] as char); }
     }
     out
+}
+
+#[cfg(test)]
+mod safe_mode_tests {
+    use super::{background_polling_enabled, should_reconnect};
+
+    #[test]
+    fn safe_mode_disables_background_polling() {
+        assert!(!background_polling_enabled(true));
+        assert!(background_polling_enabled(false));
+    }
+
+    #[test]
+    fn safe_mode_disables_automatic_reconnect() {
+        assert!(!should_reconnect(true));
+        assert!(should_reconnect(false));
+    }
 }
 

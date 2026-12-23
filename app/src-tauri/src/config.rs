@@ -119,6 +119,11 @@ pub struct Config {
     /// Missing from older config.toml files means the previous behavior (enabled).
     #[serde(default = "default_auto_connect")]
     pub auto_connect: bool,
+    /// Safe Mode: no automatic Rust+ polling, no automatic reconnect and no
+    /// network requests on start. Manual connect and manual refresh still work.
+    /// Missing from older config.toml files means off (normal behavior).
+    #[serde(default)]
+    pub safe_mode: bool,
     #[serde(default)]
     pub servers: Vec<ServerProfile>,
     #[serde(default)]
@@ -138,6 +143,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             auto_connect: default_auto_connect(),
+            safe_mode: false,
             servers: Vec::new(),
             notifications: NotificationsCfg::default(),
             ui: UiCfg::default(),
@@ -282,6 +288,27 @@ theme = "PRO Dark"
         save_to_path(&cfg, &path).unwrap();
         let loaded = parse_config(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert!(!loaded.auto_connect);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn safe_mode_defaults_to_off_and_roundtrips_when_on() {
+        // Старые config.toml без поля safe_mode: обычное поведение.
+        let cfg = parse_config("servers = []\n").unwrap();
+        assert!(!cfg.safe_mode);
+        assert!(!Config::default().safe_mode);
+
+        let dir = std::env::temp_dir().join("rustcopilotpro_config_safe_mode");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        let mut cfg = Config::default();
+        cfg.safe_mode = true;
+        save_to_path(&cfg, &path).unwrap();
+        let loaded = parse_config(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert!(loaded.safe_mode);
+        // Автоподключение — отдельная настройка, она не сбрасывается.
+        assert_eq!(loaded.auto_connect, cfg.auto_connect);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
