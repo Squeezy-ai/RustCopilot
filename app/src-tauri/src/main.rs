@@ -234,13 +234,20 @@ fn get_safe_mode(state: State<AppState>) -> bool {
     state.manager.lock().unwrap().safe_mode()
 }
 
+/// Reject manual Rust+ requests when Offline Mode is active.
+fn ensure_manual_rustplus_allowed(policy: &NetPolicy) -> Result<(), String> {
+    if policy.allow(Action::ManualRequest) {
+        Ok(())
+    } else {
+        Err(servers::offline_error())
+    }
+}
+
 /// Сохраняет конфиг и перезапускает подключения к серверам.
 #[tauri::command]
 fn connect_server(state: State<AppState>, cfg: Config) -> Result<(), String> {
     // Offline Mode forbids the manual connection too: no socket at all.
-    if !state.policy.allow(Action::ManualRequest) {
-        return Err(servers::offline_error());
-    }
+    ensure_manual_rustplus_allowed(&state.policy)?;
     cfg.save().map_err(|e| e.to_string())?;
     let profiles = cfg.servers.clone();
     apply_notifications(&state, &cfg.notifications);
@@ -338,6 +345,7 @@ fn send_bot_reply(state: State<AppState>, text: String) -> bool {
 
 #[tauri::command]
 fn server_command(state: State<AppState>, cmd: String) -> Result<(), String> {
+    ensure_manual_rustplus_allowed(&state.policy)?;
     use companion::client::Command as C;
     let manager = state.manager.lock().unwrap();
     let Some(h) = manager.servers.first() else {
@@ -1179,6 +1187,7 @@ fn get_chat(state: State<AppState>) -> serde_json::Value {
 
 #[tauri::command]
 fn send_chat(state: State<AppState>, text: String) -> Result<(), String> {
+    ensure_manual_rustplus_allowed(&state.policy)?;
     use companion::client::Command as C;
     let manager = state.manager.lock().unwrap();
     first_server(&manager)?.send(C::SendTeamMessage(text));
@@ -1224,6 +1233,7 @@ fn get_entities(state: State<AppState>) -> serde_json::Value {
 
 #[tauri::command]
 fn add_entity(state: State<AppState>, id: u32, name: String) -> Result<(), String> {
+    ensure_manual_rustplus_allowed(&state.policy)?;
     use companion::client::Command as C;
     let manager = state.manager.lock().unwrap();
     {
@@ -1245,6 +1255,7 @@ fn add_entity(state: State<AppState>, id: u32, name: String) -> Result<(), Strin
 
 #[tauri::command]
 fn remove_entity(state: State<AppState>, id: u32) -> Result<(), String> {
+    ensure_manual_rustplus_allowed(&state.policy)?;
     use companion::client::Command as C;
     let manager = state.manager.lock().unwrap();
     let h = first_server(&manager)?;
@@ -1260,6 +1271,7 @@ fn remove_entity(state: State<AppState>, id: u32) -> Result<(), String> {
 
 #[tauri::command]
 fn set_entity(state: State<AppState>, id: u32, value: bool) -> Result<(), String> {
+    ensure_manual_rustplus_allowed(&state.policy)?;
     use companion::client::Command as C;
     let manager = state.manager.lock().unwrap();
     first_server(&manager)?.send(C::SetEntityValue { entity_id: id, value });
@@ -2104,6 +2116,13 @@ mod startup_tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("config.toml");
         (dir, path)
+    }
+
+    #[test]
+    fn manual_rustplus_requests_are_rejected_only_in_offline_mode() {
+        assert!(ensure_manual_rustplus_allowed(&NetPolicy::new(NetworkMode::Normal)).is_ok());
+        assert!(ensure_manual_rustplus_allowed(&NetPolicy::new(NetworkMode::Safe)).is_ok());
+        assert!(ensure_manual_rustplus_allowed(&NetPolicy::new(NetworkMode::Offline)).is_err());
     }
 
     #[test]
