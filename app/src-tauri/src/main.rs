@@ -78,10 +78,12 @@ impl AppState {
             .build()
             .expect("tokio runtime");
         let handle = runtime.handle().clone();
-        let manager = ServerManager::new_with_autoconnect(
+        // Safe Mode forbids auto-connect and every request at launch.
+        let manager = ServerManager::new_with_options(
             handle,
             &cfg.servers,
             cfg.auto_connect,
+            cfg.safe_mode,
         );
         let alerts = alerts::AlertBus::new(cfg.notifications.clone(), runtime.handle().clone());
         Self {
@@ -123,6 +125,35 @@ fn save_config(state: State<AppState>, cfg: Config) -> Result<(), String> {
     apply_notifications(&state, &cfg.notifications);
     *state.cfg.lock().unwrap() = cfg;
     Ok(())
+}
+
+/// Safe Mode: сохраняет настройку и сразу применяет её.
+/// Включение закрывает все подключения (нет фонового опроса и переподключения).
+/// Выключение возвращает обычное поведение: если автоподключение включено,
+/// сохранённые серверы подключаются снова.
+#[tauri::command]
+fn set_safe_mode(state: State<AppState>, enabled: bool) -> Result<(), String> {
+    let (profiles, auto_connect, mut cfg) = {
+        let mut cfg = state.cfg.lock().unwrap();
+        cfg.safe_mode = enabled;
+        (cfg.servers.clone(), cfg.auto_connect, cfg.clone())
+    };
+    cfg.save().map_err(|e| e.to_string())?;
+    {
+        let mut manager = state.manager.lock().unwrap();
+        manager.set_safe_mode(enabled);
+        if !enabled && auto_connect {
+            manager.restart(&profiles);
+        }
+    }
+    *state.cfg.lock().unwrap() = cfg;
+    Ok(())
+}
+
+/// Состояние режима для интерфейса: включён ли Safe Mode.
+#[tauri::command]
+fn get_safe_mode(state: State<AppState>) -> bool {
+    state.manager.lock().unwrap().safe_mode()
 }
 
 /// Сохраняет конфиг и перезапускает подключения к серверам.
@@ -1407,11 +1438,16 @@ fn spawn_background(app: AppHandle) {
     drop(st);
 
     // Опрос статусов отслеживаемых игроков (раз в минуту).
+    // В Safe Mode фоновый опрос не выполняется; кнопка «Обновить статус» работает.
     let enemy_app = app.clone();
     runtime.spawn(async move {
         let mut tick = tokio::time::interval(std::time::Duration::from_secs(60));
         loop {
             tick.tick().await;
+            let safe_mode = { enemy_app.state::<AppState>().cfg.lock().unwrap().safe_mode };
+            if safe_mode {
+                continue;
+            }
             poll_watchers_once(enemy_app.clone()).await;
         }
     });
@@ -1848,6 +1884,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_config,
             save_config,
+            set_safe_mode,
+            get_safe_mode,
             connect_server,
             get_status,
             start_bot,

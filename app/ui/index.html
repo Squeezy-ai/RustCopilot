@@ -420,13 +420,20 @@
         <label>Порт приложения (app.port)</label><input id="srv_port" placeholder="28082" value="28082">
         <label>Ваш SteamID64</label><input id="steam_id" placeholder="76561198000000000">
         <label>Player Token (из Rust+)</label><input id="player_token" placeholder="-123456789">
+        <label class="switch-item" for="safe_mode" style="margin:12px 0;">
+          <input type="checkbox" id="safe_mode" onchange="safeModeChanged()">
+          <span class="sw"></span>
+          <span class="sw-label"><span class="sw-title">Safe Mode (ограниченная сетевая активность)</span><span class="sw-hint">Без фонового опроса Rust+, без автопереподключения и без запросов при запуске. Подключение и обновление данных — только вручную.</span></span>
+        </label>
+        <div id="safe-status" class="result-box" style="margin-bottom:12px;">Safe Mode выключен.</div>
         <label class="switch-item" for="auto_connect" style="margin:12px 0;">
           <input type="checkbox" id="auto_connect" checked onchange="autoConnectChanged()">
           <span class="sw"></span>
-          <span class="sw-label"><span class="sw-title">Автоподключение при запуске RustCopilot</span><span class="sw-hint">Подключать сохранённые серверы после старта. Ручное подключение работает всегда.</span></span>
+          <span class="sw-label"><span class="sw-title">Автоподключение при запуске RustCopilot</span><span class="sw-hint">Подключать сохранённые серверы после старта. Ручное подключение работает всегда. При включённом Safe Mode не применяется.</span></span>
         </label>
         <button class="secondary" onclick="detectServer()" style="margin-bottom:10px;">🔍 Найти сервер из игры</button>
         <button class="primary" onclick="connectRust()">Подключиться и сохранить</button>
+        <button class="secondary" onclick="refreshServerData()" style="margin-left:8px;">🔄 Обновить данные вручную</button>
         <div id="connect-log" class="result-box" style="margin-top:14px;">Введите данные и нажмите «Подключиться и сохранить».</div>
       </div>
       <div class="card">

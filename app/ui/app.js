@@ -103,6 +103,9 @@ function fillConfig(cfg) {
   $('tg_chat').value = cfg.notifications.telegram.chat_id || '';
   // Older config files did not have this option; preserve the historical default.
   $('auto_connect').checked = cfg.auto_connect !== false;
+  // Safe Mode is off by default for older config files (normal behavior).
+  $('safe_mode').checked = cfg.safe_mode === true;
+  updateSafeStatus();
 }
 
 function collectConfig() {
@@ -129,6 +132,7 @@ function collectConfig() {
     // never drops user data.
     ...cfg,
     auto_connect: $('auto_connect') ? $('auto_connect').checked : cfg.auto_connect !== false,
+    safe_mode: $('safe_mode') ? $('safe_mode').checked : cfg.safe_mode === true,
     servers: [server, ...((CFG && CFG.servers) || []).slice(1)],
     notifications: {
       ...((cfg && cfg.notifications) || {}),
@@ -158,13 +162,51 @@ async function autoConnectChanged() {
   }
 }
 
+// Safe Mode: shows the current mode and applies it at once (saved in config.toml).
+function updateSafeStatus() {
+  const el = $('safe-status');
+  if (!el) return;
+  const on = $('safe_mode').checked;
+  el.textContent = on
+    ? '🛡 Safe Mode включён: фоновый опрос Rust+, автопереподключение и запросы при запуске отключены. Соединение отключено — подключайтесь вручную.'
+    : 'Safe Mode выключен: обычное поведение приложения (опрос и переподключение по настройкам).';
+}
+
+async function safeModeChanged() {
+  const log = $('connect-log');
+  const on = $('safe_mode').checked;
+  updateSafeStatus();
+  try {
+    const cfg = collectConfig();
+    CFG = cfg;
+    await invoke('set_safe_mode', { enabled: on });
+    log.textContent = on
+      ? 'Safe Mode включён: сетевые запросы остановлены, соединения закрыты. Ручное подключение работает.'
+      : 'Safe Mode выключен: обычное поведение восстановлено.';
+  } catch (e) {
+    log.textContent = 'Ошибка сохранения Safe Mode: ' + String(e);
+  }
+}
+
+// Ручное обновление данных Rust+: работает и в Safe Mode.
+async function refreshServerData() {
+  const log = $('connect-log');
+  try {
+    await invoke('server_command', { cmd: 'refresh' });
+    log.textContent = 'Запрошено обновление данных (метки и команда).';
+  } catch (e) {
+    log.textContent = 'Ошибка обновления: ' + String(e);
+  }
+}
+
 async function connectRust() {
   const log = $('connect-log');
   try {
     const cfg = collectConfig();
     CFG = cfg;
+    log.textContent = 'Подключение выполняется...';
+    $('status-text').textContent = 'Подключение...';
     await invoke('connect_server', { cfg });
-    log.textContent = 'Настройки сохранены, идёт подключение к Rust+...';
   } catch (e) {
     log.textContent = 'Ошибка: ' + e;
   }
@@ -437,7 +479,8 @@ listen('status', (ev) => {
       .join(' · ');
   } else {
     dot.classList.remove('online');
-    text.textContent = 'Отключено от Rust+';
+    const safe = $('safe_mode') && $('safe_mode').checked;
+    text.textContent = safe ? 'Safe Mode: соединение отключено' : 'Отключено от Rust+';
   }
 });
 
