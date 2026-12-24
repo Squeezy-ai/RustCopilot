@@ -49,6 +49,18 @@ pub fn may_retry(policy: &NetPolicy) -> bool {
     policy.allow(Action::AutoConnect)
 }
 
+/// Authentication and profile errors cannot be fixed by retrying the same request.
+fn should_retry_connection_error(message: &str) -> bool {
+    ![
+        "Steam Rust+ Auth Token",
+        "Server ID",
+        "HTTP 403",
+        "HTTP 404",
+    ]
+    .iter()
+    .any(|permanent| message.contains(permanent))
+}
+
 const MAX_AUTOMATIC_RECONNECT_ATTEMPTS: u8 = 5;
 
 /// Exponential reconnect backoff with a finite retry budget for short outages.
@@ -102,6 +114,7 @@ pub async fn run_connection(
         }
         let session_started = std::time::Instant::now();
         let mut connection_was_established = false;
+        let mut retryable_error = true;
         match session(&profile, &state, &mut rx, &event_tx, &policy).await {
             Ok(()) => {
                 // graceful exit only when command channel closed
@@ -110,19 +123,26 @@ pub async fn run_connection(
                 }
             }
             Err(e) => {
-                tracing::warn!(server = %profile.name, error = %e, "connection lost");
+                let message = e.to_string();
+                retryable_error = should_retry_connection_error(&message);
+                tracing::warn!(server = %profile.name, error = %message, "connection lost");
                 {
                     let mut s = state.write().unwrap();
                     // Only a session that reached the WebSocket connected state
                     // can reset the retry budget after a sufficiently long uptime.
                     connection_was_established = s.connected;
                     s.connected = false;
-                    s.last_error = Some(e.to_string());
+                    s.last_error = Some(message);
                 }
                 let _ = event_tx.send(client_events::Event::Disconnected(profile.name.clone()));
             }
         }
         if rx.is_closed() {
+            break;
+        }
+        // Permanent profile/authentication errors need user action, not another request.
+        if !retryable_error {
+            tracing::warn!(server = %profile.name, "automatic reconnect skipped for a permanent error");
             break;
         }
         // Safe Mode and Offline Mode never reconnect on their own.
@@ -603,8 +623,8 @@ mod companion_auth_tests {
 #[cfg(test)]
 mod safe_mode_tests {
     use super::{
-        background_polling_enabled, may_retry, should_reconnect, ReconnectBackoff,
-        MAX_AUTOMATIC_RECONNECT_ATTEMPTS,
+        background_polling_enabled, may_retry, should_reconnect, should_retry_connection_error,
+        ReconnectBackoff, MAX_AUTOMATIC_RECONNECT_ATTEMPTS,
     };
     use crate::net_policy::{NetPolicy, NetworkMode};
     use std::time::Duration;
@@ -652,6 +672,20 @@ mod safe_mode_tests {
     fn safe_mode_disables_automatic_reconnect() {
         assert!(!should_reconnect(true));
         assert!(should_reconnect(false));
+    }
+
+    #[test]
+    fn permanent_auth_and_profile_errors_skip_retries() {
+        assert!(!should_retry_connection_error("Steam Rust+ Auth Token истёк"));
+        assert!(!should_retry_connection_error("Server ID (GUID) некорректен"));
+        assert!(!should_retry_connection_error("Facepunch HTTP 403"));
+        assert!(!should_retry_connection_error("Facepunch HTTP 404"));
+    }
+
+    #[test]
+    fn transient_network_errors_are_retried() {
+        assert!(should_retry_connection_error("Истекло время ожидания подключения Rust+"));
+        assert!(should_retry_connection_error("connection reset by peer"));
     }
 
     #[test]
