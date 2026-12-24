@@ -2,6 +2,7 @@
 <html lang="ru">
 <head>
 <meta charset="UTF-8">
+<meta name="color-scheme" content="dark">
 <title>RustCopilotPro</title>
 <style>
   :root {
@@ -386,6 +387,7 @@
   .toast-title { font-weight: 700; margin-bottom: 2px; color: var(--accent-light); }
 
 </style>
+<link rel="stylesheet" href="glass.css">
 </head>
 <body>
 
@@ -411,6 +413,17 @@
 </div>
 
 <div class="main">
+<header class="topbar">
+  <div class="topbar-title">
+    <span class="topbar-eyebrow">RustCopilot</span>
+    <h1 id="topbar-title">Подключение и Бот</h1>
+  </div>
+  <div class="topbar-right">
+    <span class="topbar-chip"><span id="topbar-status-dot" class="dot"></span><span id="topbar-status-text">Отключено от Rust+</span></span>
+    <span class="topbar-chip version">v1.0.0</span>
+  </div>
+</header>
+
   <div id="connect" class="tab active">
     <h2>Подключение к серверу (Rust+, Discord и Telegram-бот)</h2>
     <div class="grid-2">
@@ -869,8 +882,8 @@
       <p class="muted" style="margin:6px 0 0;">Выбор применяется мгновенно и запоминается.</p>
       <div class="theme-grid">
         <button class="theme-tile" data-theme-tile="pro" onclick="applyTheme('pro')">
-          <span class="theme-dot" style="--tile-accent:#ff5a3c;"></span>
-          <span class="theme-name">Оранжевая PRO</span>
+          <span class="theme-dot" style="--tile-accent:#8b5cf6;"></span>
+          <span class="theme-name">Пурпурная PRO</span>
         </button>
         <button class="theme-tile" data-theme-tile="acid" onclick="applyTheme('acid')">
           <span class="theme-dot" style="--tile-accent:#2ee59d;"></span>
@@ -954,5 +967,6 @@
 
 <div id="toast-stack" class="toast-stack"></div>
 <script src="app.js"></script>
+<script src="glass.js"></script>
 </body>
 </html>
