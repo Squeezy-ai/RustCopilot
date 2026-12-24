@@ -422,8 +422,13 @@
         <label>Порт Rust+ (app.port) — для прямого подключения</label>
         <input id="srv_port" type="number" min="10000" max="65535" placeholder="Например, 35067" value="28082">
         <p class="muted" style="margin:-6px 0 12px;font-size:12px;">Точный порт задаёт сервер. По умолчанию он равен max(server.port, rcon.port) + 67. Команда app.info показывает фактическое значение.</p>
+        <label>Server ID (GUID из Rust+ pairing notification)</label>
+        <input id="srv_server_id" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" autocomplete="off">
         <label>Ваш SteamID64</label><input id="steam_id" placeholder="76561198000000000">
-        <label>Player Token (из Rust+)</label><input id="player_token" placeholder="-123456789">
+        <label>Player Token (из Rust+ pairing notification)</label><input id="player_token" placeholder="-123456789">
+        <label>Steam Rust+ Auth Token (отдельно от Player Token)</label>
+        <input id="companion_auth_token" type="password" placeholder="Вставьте Steam Rust+ auth token" autocomplete="off" spellcheck="false">
+        <p class="muted" style="margin:-6px 0 12px;font-size:12px;">Нужен для Facepunch Companion Socket. Это токен Steam-входа, не Player Token и не FCM-токен; действует около 14 дней. Он сохраняется в локальном config.toml — никому не отправляйте этот файл.</p>
         <label>Сетевой режим</label>
         <div class="mode-picker" style="display:flex;gap:8px;margin:8px 0 10px;">
           <button type="button" id="mode-btn-normal" class="secondary" onclick="setNetworkMode('normal')">🌐 Normal</button>
