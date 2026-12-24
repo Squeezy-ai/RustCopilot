@@ -103,7 +103,7 @@ function fillConfig(cfg) {
   if (detectionInfo && s && s.ip) {
     detectionInfo.textContent =
       'Сохранён прямой Rust+ endpoint: ' + s.ip + ':' + (s.port || 28082) +
-      '. Убедитесь, что это именно app.publicip/app.port из настроек сервера, а не адрес из игровой строки Connecting. Для спаренного профиля без прямого адреса можно очистить IP и использовать Facepunch relay.';
+      '. Убедитесь, что это именно app.publicip/app.port из app.info, а не адрес из игровой строки Connecting. Без прямого адреса Facepunch Companion Socket требует Server ID и отдельный действующий Steam Rust+ Auth Token.';
   }
   $('srv_server_id').value = (s && s.server_id) || '';
   $('steam_id').value = (s && s.steam_id) || '';
