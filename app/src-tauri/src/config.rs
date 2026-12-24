@@ -1,6 +1,195 @@
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
+
+/// DPAPI-backed serde adapter for the Steam Rust+ Auth Token.
+///
+/// The in-memory value stays plaintext because the websocket client needs it.
+/// Every serialized representation (TOML on disk and Tauri JSON IPC) contains
+/// only a CurrentUser DPAPI blob. Plaintext values from older releases remain
+/// readable and are encrypted the next time the config is saved.
+mod companion_auth_token {
+    use base64::Engine as _;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub const PREFIX: &str = "dpapi:v1:";
+    const ENTROPY: &[u8] = b"RustCopilotPro-CompanionAuth-v1";
+
+    pub fn serialize<S>(value: &Option<String>, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        let stored = value
+            .as_deref()
+            .map(protect)
+            .transpose()
+            .map_err(serde::ser::Error::custom)?;
+        stored.serialize(serializer)
+    }
+
+    pub fn deserialize<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let Some(stored) = Option::<String>::deserialize(deserializer)? else {
+            return Ok(None);
+        };
+
+        match unprotect(&stored) {
+            Ok(token) if !token.trim().is_empty() => Ok(Some(token)),
+            Ok(_) => Ok(None),
+            Err(_) => {
+                // A DPAPI blob may have been copied to another Windows user or
+                // machine. Keep the rest of the profile instead of rejecting the
+                // entire config; the user can re-authenticate through Steam.
+                tracing::warn!("Could not decrypt a saved Steam Rust+ token; Steam re-authentication is required");
+                Ok(None)
+            }
+        }
+    }
+
+    fn protect(token: &str) -> Result<String, String> {
+        #[cfg(windows)]
+        {
+            use base64::engine::general_purpose::STANDARD;
+            use std::ffi::c_void;
+            use std::ptr;
+            use windows::core::PCWSTR;
+            use windows::Win32::Foundation::{HLOCAL, LocalFree};
+            use windows::Win32::Security::Cryptography::{
+                CryptProtectData, CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN,
+            };
+
+            struct Output(CRYPT_INTEGER_BLOB);
+            impl Drop for Output {
+                fn drop(&mut self) {
+                    if !self.0.pbData.is_null() {
+                        unsafe {
+                            let _ = LocalFree(Some(HLOCAL(self.0.pbData.cast::<c_void>())));
+                        }
+                    }
+                }
+            }
+
+            let bytes = token.as_bytes();
+            let input = CRYPT_INTEGER_BLOB {
+                cbData: u32::try_from(bytes.len()).map_err(|_| "Steam token is too large")?,
+                pbData: bytes.as_ptr() as *mut u8,
+            };
+            let entropy = CRYPT_INTEGER_BLOB {
+                cbData: ENTROPY.len() as u32,
+                pbData: ENTROPY.as_ptr() as *mut u8,
+            };
+            let mut output = CRYPT_INTEGER_BLOB {
+                cbData: 0,
+                pbData: ptr::null_mut(),
+            };
+
+            unsafe {
+                CryptProtectData(
+                    &input,
+                    PCWSTR::null(),
+                    Some(&entropy),
+                    None,
+                    None,
+                    CRYPTPROTECT_UI_FORBIDDEN,
+                    &mut output,
+                )
+            }
+            .map_err(|_| "Windows DPAPI could not protect the Steam Rust+ token")?;
+
+            let output = Output(output);
+            if output.0.pbData.is_null() || output.0.cbData == 0 {
+                return Err("Windows DPAPI returned an empty protected token".into());
+            }
+            let encrypted = unsafe {
+                std::slice::from_raw_parts(output.0.pbData, output.0.cbData as usize)
+            };
+            Ok(format!("{PREFIX}{}", STANDARD.encode(encrypted)))
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = token;
+            Err("Steam Rust+ token protection requires Windows DPAPI".into())
+        }
+    }
+
+    fn unprotect(stored: &str) -> Result<String, String> {
+        let Some(encoded) = stored.strip_prefix(PREFIX) else {
+            // Migration path for config.toml files created before DPAPI storage.
+            return Ok(stored.to_string());
+        };
+
+        #[cfg(windows)]
+        {
+            use base64::engine::general_purpose::STANDARD;
+            use std::ffi::c_void;
+            use std::ptr;
+            use windows::Win32::Foundation::{HLOCAL, LocalFree};
+            use windows::Win32::Security::Cryptography::{
+                CryptUnprotectData, CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN,
+            };
+
+            struct Output(CRYPT_INTEGER_BLOB);
+            impl Drop for Output {
+                fn drop(&mut self) {
+                    if !self.0.pbData.is_null() {
+                        unsafe {
+                            let _ = LocalFree(Some(HLOCAL(self.0.pbData.cast::<c_void>())));
+                        }
+                    }
+                }
+            }
+
+            let encrypted = STANDARD
+                .decode(encoded)
+                .map_err(|_| "Saved Steam Rust+ token has invalid DPAPI data")?;
+            if encrypted.is_empty() {
+                return Err("Saved Steam Rust+ token is empty".into());
+            }
+            let input = CRYPT_INTEGER_BLOB {
+                cbData: u32::try_from(encrypted.len()).map_err(|_| "Saved token is too large")?,
+                pbData: encrypted.as_ptr() as *mut u8,
+            };
+            let entropy = CRYPT_INTEGER_BLOB {
+                cbData: ENTROPY.len() as u32,
+                pbData: ENTROPY.as_ptr() as *mut u8,
+            };
+            let mut output = CRYPT_INTEGER_BLOB {
+                cbData: 0,
+                pbData: ptr::null_mut(),
+            };
+
+            unsafe {
+                CryptUnprotectData(
+                    &input,
+                    None,
+                    Some(&entropy),
+                    None,
+                    None,
+                    CRYPTPROTECT_UI_FORBIDDEN,
+                    &mut output,
+                )
+            }
+            .map_err(|_| "Windows DPAPI could not decrypt the saved Steam Rust+ token")?;
+
+            let output = Output(output);
+            if output.0.pbData.is_null() || output.0.cbData == 0 {
+                return Err("Windows DPAPI returned an empty decrypted token".into());
+            }
+            let plaintext = unsafe {
+                std::slice::from_raw_parts(output.0.pbData, output.0.cbData as usize)
+            };
+            String::from_utf8(plaintext.to_vec())
+                .map_err(|_| "Decrypted Steam Rust+ token is not valid UTF-8".into())
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = encoded;
+            Err("Steam Rust+ token can only be decrypted by the original Windows user".into())
+        }
+    }
+}
 mod u64_string {
     use serde::{Deserializer, Serializer};
     use serde::de::{self, Visitor};
@@ -69,7 +258,7 @@ pub struct ServerProfile {
     pub pairing_port: Option<u16>,
     /// Steam Rust+ companion auth token from Steam login (not player_token).
     /// Required for the current Facepunch companion socket; expires after 14 days.
-    #[serde(default)]
+    #[serde(default, with = "companion_auth_token")]
     pub companion_auth_token: Option<String>,
     /// Demo profile: no network at all, synthetic data for trying the app.
     #[serde(default)]
@@ -229,6 +418,14 @@ impl Config {
         // Миграция старого дефолта: тема по умолчанию теперь PRO Dark (как в старой версии).
         if cfg.ui.theme == "Dark" {
             cfg.ui.theme = "PRO Dark".into();
+        }
+        // Migrate legacy plaintext tokens once. Future saves and Tauri IPC
+        // serialization use the DPAPI-backed serde adapter above.
+        if cfg.servers.iter().any(|profile| profile.companion_auth_token.is_some())
+            && !raw.contains(companion_auth_token::PREFIX)
+        {
+            save_to_path(&cfg, &path)
+                .context("protect legacy Steam Rust+ token with Windows DPAPI")?;
         }
         Ok(cfg)
     }
@@ -518,4 +715,72 @@ theme = "PRO Dark"
         assert_eq!(loaded.fcm.unwrap().auth_token, "secret");
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+
+    #[cfg(windows)]
+    #[test]
+    fn companion_auth_token_is_dpapi_protected_in_toml_and_json() {
+        let token = "steam-rustplus-auth-token-test";
+        let mut cfg = Config::default();
+        cfg.servers.push(ServerProfile {
+            id: "secure".into(),
+            name: "Secure server".into(),
+            server_id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa".into(),
+            player_token: 123,
+            steam_id: 76561198000000000,
+            ip: None,
+            port: None,
+            pairing_ip: None,
+            pairing_port: None,
+            companion_auth_token: Some(token.into()),
+            demo: false,
+            enabled: true,
+        });
+
+        let toml = toml::to_string_pretty(&cfg).expect("config serializes");
+        assert!(!toml.contains(token), "plaintext token must never reach config.toml");
+        assert!(toml.contains(companion_auth_token::PREFIX));
+        let from_toml = parse_config(&toml).expect("DPAPI token decrypts for current user");
+        assert_eq!(
+            from_toml.servers[0].companion_auth_token.as_deref(),
+            Some(token)
+        );
+
+        let json = serde_json::to_string(&cfg).expect("Tauri IPC config serializes");
+        assert!(!json.contains(token), "plaintext token must never reach the WebView");
+        let from_json: Config = serde_json::from_str(&json).expect("IPC DPAPI token roundtrips");
+        assert_eq!(
+            from_json.servers[0].companion_auth_token.as_deref(),
+            Some(token)
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn legacy_plaintext_companion_token_is_readable_and_rewritten_encrypted() {
+        let raw = r#"
+[[servers]]
+id = "legacy"
+name = "Legacy server"
+server_id = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+player_token = 456
+steam_id = "76561198000000000"
+companion_auth_token = "legacy-plaintext-token"
+"#;
+        let cfg = parse_config(raw).expect("legacy plaintext config remains readable");
+        assert_eq!(
+            cfg.servers[0].companion_auth_token.as_deref(),
+            Some("legacy-plaintext-token")
+        );
+
+        let rewritten = toml::to_string_pretty(&cfg).expect("legacy token is re-encrypted");
+        assert!(!rewritten.contains("legacy-plaintext-token"));
+        assert!(rewritten.contains(companion_auth_token::PREFIX));
+        let loaded = parse_config(&rewritten).expect("encrypted migration output parses");
+        assert_eq!(
+            loaded.servers[0].companion_auth_token.as_deref(),
+            Some("legacy-plaintext-token")
+        );
+    }
+
 }
