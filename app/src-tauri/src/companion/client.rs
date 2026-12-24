@@ -112,27 +112,28 @@ async fn session(
     event_tx: &mpsc::UnboundedSender<client_events::Event>,
     policy: &NetPolicy,
 ) -> anyhow::Result<()> {
-    // Connection mode: direct to the game server (legacy) when ip is set,
-    // otherwise through the Facepunch Rust+ relay (direct sockets were removed
-    // in Nov 2026 for companion-pairing accounts).
-    let (url, direct) = match profile.ip.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        Some(ip) => {
-            let port = profile.port.unwrap_or(28082);
-            (format!("wss://{ip}:{port}"), true)
-        }
-        None => (
-            format!("wss://{RELAY_HOST}/socket/{}", profile.server_id),
-            false,
-        ),
-    };
+    // Direct app.port connections remain available for servers that still
+    // accept them. Current Facepunch companion sockets require a separate
+    // Steam Rust+ Auth Token; PlayerToken is not a substitute.
+    let (url, direct, relay_auth) =
+        match profile.ip.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            Some(ip) => {
+                let port = profile.port.unwrap_or(28082);
+                (format!("wss://{ip}:{port}"), true, None)
+            }
+            None => {
+                let (url, auth) = companion_socket_auth(profile).map_err(anyhow::Error::msg)?;
+                (url, false, Some(auth))
+            }
+        };
     let mut req = url.as_str().into_client_request()?;
     if !direct {
         req.headers_mut().insert(
             "Origin",
             HeaderValue::from_static("https://app.playrust.com"),
         );
-        // Auth travels as a second subprotocol: base64url-encoded companion token.
-        let auth = base64_url_encode(&profile.player_token.to_le_bytes());
+        // Facepunch expects the raw Steam login token as the second subprotocol.
+        let auth = relay_auth.as_deref().expect("relay auth was validated");
         req.headers_mut().insert(
             "Sec-WebSocket-Protocol",
             HeaderValue::from_str(&format!("rustplus.auth.v1, {auth}"))?,
@@ -410,20 +411,85 @@ fn apply_broadcast(
     s.last_update = Some(chrono::Local::now());
 }
 
-/// base64url without padding, as required by the relay auth subprotocol.
-fn base64_url_encode(data: &[u8]) -> String {
-    use std::fmt::Write;
-    const TBL: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-    let mut out = String::new();
-    for chunk in data.chunks(3) {
-        let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
-        let n = ((b[0] as u32) << 16) | ((b[1] as u32) << 8) | b[2] as u32;
-        let _ = write!(out, "{}", TBL[(n >> 18) as usize & 63] as char);
-        let _ = write!(out, "{}", TBL[(n >> 12) as usize & 63] as char);
-        if chunk.len() > 1 { let _ = write!(out, "{}", TBL[(n >> 6) as usize & 63] as char); }
-        if chunk.len() > 2 { let _ = write!(out, "{}", TBL[n as usize & 63] as char); }
+/// Build the current Facepunch companion socket target and validate its
+/// independent Steam login token. PlayerToken is sent in AppRequest messages,
+/// never as the websocket auth token.
+fn companion_socket_auth(profile: &ServerProfile) -> Result<(String, String), String> {
+    let server_id = profile.server_id.trim();
+    let valid_guid = server_id.len() == 36
+        && server_id.chars().enumerate().all(|(index, ch)| {
+            if [8, 13, 18, 23].contains(&index) {
+                ch == '-'
+            } else {
+                ch.is_ascii_hexdigit()
+            }
+        });
+    if !valid_guid {
+        return Err("Для Facepunch relay нужен Server ID (GUID) из Rust+ pairing notification.".into());
     }
-    out
+
+    let auth_token = profile
+        .companion_auth_token
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| {
+            "Для Facepunch relay нужен Steam Rust+ Auth Token. Он отличается от Player Token и истекает через 14 дней после входа в Steam.".to_string()
+        })?;
+
+    if auth_token.chars().any(|ch| ch.is_whitespace() || ch == ',') {
+        return Err("Steam Rust+ Auth Token имеет недопустимый формат. Вставьте токен целиком, без пробелов и запятых.".into());
+    }
+
+    Ok((
+        format!("wss://{RELAY_HOST}/socket/{server_id}"),
+        auth_token.to_string(),
+    ))
+}
+
+#[cfg(test)]
+mod companion_auth_tests {
+    use super::companion_socket_auth;
+    use crate::config::ServerProfile;
+
+    fn profile() -> ServerProfile {
+        ServerProfile {
+            id: "server".into(),
+            name: "test".into(),
+            server_id: "12345678-1234-1234-1234-123456789abc".into(),
+            player_token: 12345,
+            steam_id: 76561198000000000,
+            ip: None,
+            port: None,
+            companion_auth_token: None,
+            demo: false,
+            enabled: true,
+        }
+    }
+
+    #[test]
+    fn relay_requires_steam_auth_token_not_player_token() {
+        let p = profile();
+        let error = companion_socket_auth(&p).unwrap_err();
+        assert!(error.contains("Steam Rust+ Auth Token"));
+    }
+
+    #[test]
+    fn relay_uses_raw_steam_auth_token() {
+        let mut p = profile();
+        p.companion_auth_token = Some("eyJhbGciOi.test-token".into());
+        let (url, token) = companion_socket_auth(&p).unwrap();
+        assert_eq!(url, "wss://companion-rust.facepunch.com/socket/12345678-1234-1234-1234-123456789abc");
+        assert_eq!(token, "eyJhbGciOi.test-token");
+    }
+
+    #[test]
+    fn relay_rejects_malformed_server_id() {
+        let mut p = profile();
+        p.server_id = "server/../../other".into();
+        p.companion_auth_token = Some("valid.token".into());
+        assert!(companion_socket_auth(&p).is_err());
+    }
 }
 
 #[cfg(test)]
