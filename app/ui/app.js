@@ -99,6 +99,12 @@ function fillConfig(cfg) {
   const s = cfg.servers && cfg.servers[0];
   $('srv_ip').value = (s && s.ip) || '';
   $('srv_port').value = (s && s.port) || 28082;
+  const detectionInfo = $('detection-info');
+  if (detectionInfo && s && s.ip) {
+    detectionInfo.textContent =
+      'Сохранён прямой Rust+ endpoint: ' + s.ip + ':' + (s.port || 28082) +
+      '. Убедитесь, что это именно app.publicip/app.port из настроек сервера, а не адрес из игровой строки Connecting. Для спаренного профиля без прямого адреса можно очистить IP и использовать Facepunch relay.';
+  }
   $('steam_id').value = (s && s.steam_id) || '';
   $('player_token').value = (s && s.player_token) || '';
   $('discord_webhook').value = cfg.notifications.discord_webhook || '';
