@@ -620,20 +620,27 @@ listen('status', (ev) => {
   const list = ev.payload || [];
   const dot = $('status-dot');
   const text = $('status-text');
-  if (list.some((s) => s.connected)) {
+  const connected = list.filter((s) => s.connected);
+  const failed = list.find((s) => !s.connected && s.last_error);
+
+  if (connected.length) {
     dot.classList.add('online');
-    text.textContent = list
-      .map((s) => (s.connected ? `${s.name} (${s.players}/${s.max_players})` : `${s.name}: отключено`))
+    const summary = connected
+      .map((s) => `${s.name} (${s.players}/${s.max_players})`)
       .join(' · ');
+    text.textContent = failed ? `${summary} · ${failed.name}: ошибка` : summary;
   } else {
     dot.classList.remove('online');
-    text.textContent =
-      NETWORK.mode === 'offline'
+    text.textContent = failed
+      ? `${failed.name}: ${failed.last_error}`
+      : NETWORK.mode === 'offline'
         ? 'Offline Mode: сеть запрещена'
         : NETWORK.mode === 'safe'
           ? 'Safe Mode: соединение отключено'
           : 'Отключено от Rust+';
   }
+
+  text.title = failed ? `${failed.name}: ${failed.last_error}` : '';
 });
 
 // Всплывающие уведомления (AlertBus -> событие toast).
