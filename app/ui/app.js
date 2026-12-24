@@ -335,7 +335,8 @@ async function detectServer() {
   LAST_SERVER_DETECTION = null;
 
   try {
-    const r = await invoke('detect_game_server', { query: $('srv_ip').value.trim() });
+    const searchName = $('server_search') ? $('server_search').value.trim() : '';
+    const r = await invoke('detect_game_server', { query: searchName || $('srv_ip').value.trim() });
     log.textContent = r.message || (r.ok ? 'Сервер найден.' : 'Сервер не найден.');
     if (!r.ok) {
       if (info) info.textContent = r.message || 'Активный игровой сервер не найден. Сохранённые IP и порт не изменены.';
