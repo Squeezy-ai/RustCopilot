@@ -220,22 +220,31 @@ fn save_rustplus_pairing(app: &AppHandle, payload: &serde_json::Value) -> Result
     let state = app.state::<AppState>();
     let (profiles, saved_name) = {
         let mut cfg = state.cfg.lock().unwrap();
-        let profile = if let Some(profile) = cfg.servers.first_mut() {
-            profile
-        } else {
-            cfg.servers.push(config::ServerProfile::default());
-            cfg.servers.first_mut().expect("profile was just inserted")
-        };
 
-        // Reusing an existing FCM registration is safe only for the same Steam account.
-        if auth_token.is_none() && profile.steam_id != 0 && profile.steam_id != steam_id {
-            return Err("FCM уже зарегистрирован для другого Steam-аккаунта. Выполни полную настройку Rust+ заново.".into());
-        }
-        let final_auth_token = auth_token.or_else(|| profile.companion_auth_token.clone());
-        if final_auth_token.is_none() {
-            return Err("Нет Steam Rust+ Auth Token. Выполни полную настройку Rust+ через Steam.".into());
-        }
+        // Reuse a token from another profile on the same Steam account when loading
+        // older DPAPI registrations that did not persist the token themselves.
+        let existing_auth_token = cfg
+            .servers
+            .iter()
+            .find(|profile| profile.steam_id == steam_id)
+            .and_then(|profile| profile.companion_auth_token.clone());
+        let final_auth_token = auth_token.or(existing_auth_token).ok_or(
+            "Нет Steam Rust+ Auth Token. Выполни полную настройку Rust+ через Steam."
+        )?;
 
+        // Pairing a new server must not overwrite the user's current server profile.
+        // Re-pairing the same GUID updates that profile and moves it to the top of the list.
+        let existing_index = cfg
+            .servers
+            .iter()
+            .position(|profile| profile.server_id.eq_ignore_ascii_case(&server_id));
+        let mut profile = existing_index
+            .map(|index| cfg.servers.remove(index))
+            .unwrap_or_default();
+
+        if profile.id.trim().is_empty() {
+            profile.id = uuid::Uuid::new_v4().to_string();
+        }
         profile.name = name.clone();
         profile.server_id = server_id;
         profile.player_token = player_token;
@@ -246,10 +255,11 @@ fn save_rustplus_pairing(app: &AppHandle, payload: &serde_json::Value) -> Result
         profile.pairing_port = Some(port);
         profile.ip = None;
         profile.port = None;
-        profile.companion_auth_token = final_auth_token;
+        profile.companion_auth_token = Some(final_auth_token);
         profile.demo = false;
         profile.enabled = true;
 
+        cfg.servers.insert(0, profile);
         cfg.save().map_err(|e| format!("Не удалось сохранить Rust+ профиль: {e}"))?;
         (cfg.servers.clone(), name.clone())
     };
@@ -409,7 +419,7 @@ fn submit_rustplus_login_address(state: State<AppState>, address: String) -> Res
     let process = slot.as_mut().ok_or("Процесс настройки Rust+ уже завершился.")?;
     let stdin = process.stdin.as_mut().ok_or("Канал ввода Rust+ helper закрыт.")?;
     stdin.write_all(address.as_bytes()).map_err(|e| format!("Не удалось передать адрес авторизации: {e}"))?;
-    stdin.write_all(b"\\n").map_err(|e| format!("Не удалось завершить ввод адреса: {e}"))?;
+    stdin.write_all(b"\n").map_err(|e| format!("Не удалось завершить ввод адреса: {e}"))?;
     stdin.flush().map_err(|e| format!("Не удалось отправить адрес авторизации: {e}"))?;
     Ok(())
 }
