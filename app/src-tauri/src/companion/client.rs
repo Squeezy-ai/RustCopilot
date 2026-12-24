@@ -101,6 +101,7 @@ pub async fn run_connection(
             break;
         }
         let session_started = std::time::Instant::now();
+        let mut connection_was_established = false;
         match session(&profile, &state, &mut rx, &event_tx, &policy).await {
             Ok(()) => {
                 // graceful exit only when command channel closed
@@ -112,6 +113,9 @@ pub async fn run_connection(
                 tracing::warn!(server = %profile.name, error = %e, "connection lost");
                 {
                     let mut s = state.write().unwrap();
+                    // Only a session that reached the WebSocket connected state
+                    // can reset the retry budget after a sufficiently long uptime.
+                    connection_was_established = s.connected;
                     s.connected = false;
                     s.last_error = Some(e.to_string());
                 }
@@ -126,7 +130,12 @@ pub async fn run_connection(
             tracing::info!(server = %profile.name, "network policy: no automatic reconnect");
             break;
         }
-        let Some(delay) = reconnect.next_delay(session_started.elapsed()) else {
+        let connected_duration = if connection_was_established {
+            session_started.elapsed()
+        } else {
+            Duration::ZERO
+        };
+        let Some(delay) = reconnect.next_delay(connected_duration) else {
             let mut s = state.write().unwrap();
             let reason = s
                 .last_error
