@@ -53,7 +53,7 @@ pub struct ServerProfile {
     /// Rust+ pairing: player token (int32)
     pub player_token: i32,
     /// SteamID64 of the paired account
-    #[serde(with = "u64_string")]
+    #[serde(default, with = "u64_string")]
     pub steam_id: u64,
     /// Optional direct connection (legacy mode): server IP with Rust+ port (usually 28082).
     /// When set, the client connects straight to the game server instead of the Facepunch relay.
@@ -308,6 +308,26 @@ fn save_to_path(cfg: &Config, path: &std::path::Path) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn old_server_profile_without_new_fields_keeps_saved_values() {
+        let raw = r#"
+[[servers]]
+id = "legacy-id"
+name = "Legacy server"
+server_id = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+player_token = 12345
+"#;
+        let cfg = parse_config(raw).expect("legacy profile must still load");
+        let profile = &cfg.servers[0];
+        assert_eq!(profile.id, "legacy-id");
+        assert_eq!(profile.name, "Legacy server");
+        assert_eq!(profile.player_token, 12345);
+        assert_eq!(profile.steam_id, 0);
+        assert!(profile.enabled);
+        assert!(!profile.demo);
+        assert!(profile.companion_auth_token.is_none());
+    }
 
     #[test]
     fn partial_notifications_and_ui_keep_defaults() {
