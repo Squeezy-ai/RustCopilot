@@ -420,7 +420,7 @@
         <input id="srv_ip" placeholder="Пусто = Facepunch relay">
         <p class="muted" style="margin:-6px 0 12px;font-size:12px;">Это адрес Rust+ Companion, а не обязательно игровой IP из строки Connecting. Если сервер использует app.publicip, укажите значение из команды app.info.</p>
         <label>Порт Rust+ (app.port) — для прямого подключения</label>
-        <input id="srv_port" type="number" min="10000" max="65535" placeholder="Например, 35067" value="28082">
+        <input id="srv_port" type="number" min="1" max="65535" placeholder="Например, 35067" value="28082">
         <p class="muted" style="margin:-6px 0 12px;font-size:12px;">Точный порт задаёт сервер. По умолчанию он равен max(server.port, rcon.port) + 67. Команда app.info показывает фактическое значение.</p>
         <label>Ваш SteamID64</label><input id="steam_id" placeholder="76561198000000000">
         <label>Player Token (из Rust+)</label><input id="player_token" placeholder="-123456789">
