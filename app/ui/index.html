@@ -415,9 +415,13 @@
     <h2>Подключение к серверу (Rust+, Discord и Telegram-бот)</h2>
     <div class="grid-2">
       <div class="card">
-        <h3>Параметры сервера</h3><br>
-        <label>IP сервера</label><input id="srv_ip" placeholder="185.189.255.10">
-        <label>Порт приложения (app.port)</label><input id="srv_port" placeholder="28082" value="28082">
+        <h3>Параметры Rust+</h3><br>
+        <label>IP Rust+ (app.publicip) — для прямого подключения</label>
+        <input id="srv_ip" placeholder="Пусто = Facepunch relay">
+        <p class="muted" style="margin:-6px 0 12px;font-size:12px;">Это адрес Rust+ Companion, а не обязательно игровой IP из строки Connecting. Если сервер использует app.publicip, укажите значение из команды app.info.</p>
+        <label>Порт Rust+ (app.port) — для прямого подключения</label>
+        <input id="srv_port" type="number" min="10000" max="65535" placeholder="Например, 35067" value="28082">
+        <p class="muted" style="margin:-6px 0 12px;font-size:12px;">Точный порт задаёт сервер. По умолчанию он равен max(server.port, rcon.port) + 67. Команда app.info показывает фактическое значение.</p>
         <label>Ваш SteamID64</label><input id="steam_id" placeholder="76561198000000000">
         <label>Player Token (из Rust+)</label><input id="player_token" placeholder="-123456789">
         <label>Сетевой режим</label>
@@ -433,7 +437,12 @@
           <span class="sw"></span>
           <span class="sw-label"><span class="sw-title">Автоподключение при запуске RustCopilot</span><span class="sw-hint">Подключать сохранённые серверы после старта. Ручное подключение работает всегда. В режимах Safe и Offline не применяется.</span></span>
         </label>
-        <button class="secondary" onclick="detectServer()" style="margin-bottom:10px;">🔍 Найти сервер из игры</button>
+        <button class="secondary" onclick="detectServer()" style="margin-bottom:10px;">🔍 Найти игровой сервер из Rust</button>
+        <div id="detection-info" class="result-box" style="margin:0 0 10px;">Поиск читает самый свежий лог Rust. Найденный игровой IP не считается автоматически точным адресом Rust+.</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
+          <button type="button" class="secondary" id="use-detected-endpoint" onclick="useDetectedRustPlusEndpoint()" disabled>Подставить игровой IP + порт (оценка)</button>
+          <button type="button" class="secondary" onclick="clearRustPlusEndpoint()">Использовать Facepunch relay</button>
+        </div>
         <button class="primary" onclick="connectRust()">Подключиться и сохранить</button>
         <button class="secondary" onclick="refreshServerData()" style="margin-left:8px;">🔄 Обновить данные вручную</button>
         <div id="connect-log" class="result-box" style="margin-top:14px;">Введите данные и нажмите «Подключиться и сохранить».</div>
