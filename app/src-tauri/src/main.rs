@@ -37,6 +37,12 @@ struct RustPlusSetupProcess {
     child: Child,
     stdin: Option<ChildStdin>,
 }
+impl Drop for RustPlusSetupProcess {
+    fn drop(&mut self) {
+        // Do not leave an FCM listener running after the desktop app exits.
+        let _ = self.child.kill();
+    }
+}
 
 pub struct AppState {
     pub runtime: tokio::runtime::Runtime,
