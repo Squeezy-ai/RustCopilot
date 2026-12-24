@@ -33,6 +33,7 @@ function safeChatColor(value) {
 }
 
 let CFG = null;
+let LAST_SERVER_DETECTION = null;
 let RECYCLER_DB = [];
 let KNOWLEDGE = null;
 let botRunning = false;
@@ -326,17 +327,68 @@ async function testDiscord() {
 
 async function detectServer() {
   const log = $('connect-log');
-  log.textContent = 'Ищу сервер (игра должна быть запущена)...';
+  const info = $('detection-info');
+  const useButton = $('use-detected-endpoint');
+  log.textContent = 'Проверяю текущую сессию Rust и самые свежие игровые логи...';
+  if (info) info.textContent = 'Ищу активное событие подключения...';
+  if (useButton) useButton.disabled = true;
+  LAST_SERVER_DETECTION = null;
+
   try {
     const r = await invoke('detect_game_server', { query: $('srv_ip').value.trim() });
-    log.textContent = r.message;
-    if (r.ok) {
-      $('srv_ip').value = r.ip;
-      $('srv_port').value = r.port;
+    log.textContent = r.message || (r.ok ? 'Сервер найден.' : 'Сервер не найден.');
+    if (!r.ok) {
+      if (info) info.textContent = r.message || 'Активный игровой сервер не найден. Сохранённые IP и порт не изменены.';
+      return;
+    }
+
+    LAST_SERVER_DETECTION = r;
+    const lines = [];
+    if (r.game_ip) {
+      lines.push('Игровой сервер: ' + r.game_ip + (r.game_port ? ':' + r.game_port : ''));
+    }
+    if (r.source) lines.push('Источник: ' + r.source);
+    if (r.confidence) lines.push('Надёжность: ' + r.confidence);
+    if (r.exact_app_port) {
+      lines.push('Rust+ app.port из BattleMetrics: ' + r.exact_app_port);
+    } else if (r.estimated_app_port) {
+      lines.push('Стандартная оценка Rust+ порта: ' + r.estimated_app_port + ' (игровой порт + 67; RCON может изменить результат)');
+    }
+    lines.push('Важно: app.publicip и app.port могут быть заданы отдельно. Точные значения показывает команда app.info.');
+    if (info) info.textContent = lines.join('\n');
+    if (useButton) {
+      useButton.disabled = !(r.game_ip && (r.exact_app_port || r.estimated_app_port));
     }
   } catch (e) {
-    log.textContent = 'Ошибка: ' + e;
+    const message = 'Ошибка обнаружения: ' + String(e);
+    log.textContent = message;
+    if (info) info.textContent = message;
   }
+}
+
+function useDetectedRustPlusEndpoint() {
+  const found = LAST_SERVER_DETECTION;
+  if (!found || !found.game_ip) return;
+  const port = found.exact_app_port || found.estimated_app_port;
+  if (!port) {
+    $('detection-info').textContent = 'Для этого сервера не удалось вычислить даже стандартный порт. Введите app.publicip и app.port вручную из app.info.';
+    return;
+  }
+
+  $('srv_ip').value = found.game_ip;
+  $('srv_port').value = String(port);
+  $('detection-info').textContent =
+    'Подставлен предварительный прямой endpoint: ' + found.game_ip + ':' + port +
+    '. Это не гарантия совпадения с Rust+: app.publicip может отличаться, а app.port может быть настроен вручную. Сверьте с app.info; до этого подключение может не заработать.';
+  $('connect-log').textContent = 'Предварительные значения подставлены. Проверьте адрес и порт Rust+ перед подключением.';
+}
+
+function clearRustPlusEndpoint() {
+  $('srv_ip').value = '';
+  $('srv_port').value = '28082';
+  $('detection-info').textContent =
+    'Прямой IP очищен. При подключении приложение попробует Facepunch relay. Это работает, если профиль уже спарен и в нём есть server_id и player_token.';
+  $('connect-log').textContent = 'Выбран Facepunch relay. Нажмите «Подключиться и сохранить».';
 }
 
 // ---------- рейд-калькулятор ----------
