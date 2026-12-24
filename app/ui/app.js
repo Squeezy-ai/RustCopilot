@@ -108,7 +108,8 @@ function fillConfig(cfg) {
   $('srv_server_id').value = (s && s.server_id) || '';
   $('steam_id').value = (s && s.steam_id) || '';
   $('player_token').value = (s && s.player_token) || '';
-  $('companion_auth_token').value = (s && s.companion_auth_token) || '';
+  $('companion_auth_token').value =
+    (s && s.companion_auth_token) || (cfg.fcm && cfg.fcm.auth_token) || '';
   $('discord_webhook').value = cfg.notifications.discord_webhook || '';
   $('tg_token').value = cfg.notifications.telegram.bot_token || '';
   $('tg_chat').value = cfg.notifications.telegram.chat_id || '';
