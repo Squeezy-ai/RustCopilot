@@ -194,6 +194,7 @@ mod tests {
             steam_id: 76561198000000000,
             ip: None,
             port: None,
+            companion_auth_token: None,
             demo: false,
             enabled,
         }
