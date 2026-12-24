@@ -623,21 +623,23 @@ listen('status', (ev) => {
   const connected = list.filter((s) => s.connected);
   const failed = list.find((s) => !s.connected && s.last_error);
 
+  const summary = list.map((s) => {
+    if (s.connected) return `${s.name} (${s.players}/${s.max_players})`;
+    return s.last_error ? `${s.name}: ошибка` : `${s.name}: отключено`;
+  }).join(' · ');
+
   if (connected.length) {
     dot.classList.add('online');
-    const summary = connected
-      .map((s) => `${s.name} (${s.players}/${s.max_players})`)
-      .join(' · ');
-    text.textContent = failed ? `${summary} · ${failed.name}: ошибка` : summary;
+    text.textContent = summary;
   } else {
     dot.classList.remove('online');
     text.textContent = failed
       ? `${failed.name}: ${failed.last_error}`
-      : NETWORK.mode === 'offline'
+      : summary || (NETWORK.mode === 'offline'
         ? 'Offline Mode: сеть запрещена'
         : NETWORK.mode === 'safe'
           ? 'Safe Mode: соединение отключено'
-          : 'Отключено от Rust+';
+          : 'Отключено от Rust+');
   }
 
   text.title = failed ? `${failed.name}: ${failed.last_error}` : '';
