@@ -105,8 +105,10 @@ function fillConfig(cfg) {
       'Сохранён прямой Rust+ endpoint: ' + s.ip + ':' + (s.port || 28082) +
       '. Убедитесь, что это именно app.publicip/app.port из настроек сервера, а не адрес из игровой строки Connecting. Для спаренного профиля без прямого адреса можно очистить IP и использовать Facepunch relay.';
   }
+  $('srv_server_id').value = (s && s.server_id) || '';
   $('steam_id').value = (s && s.steam_id) || '';
   $('player_token').value = (s && s.player_token) || '';
+  $('companion_auth_token').value = (s && s.companion_auth_token) || '';
   $('discord_webhook').value = cfg.notifications.discord_webhook || '';
   $('tg_token').value = cfg.notifications.telegram.bot_token || '';
   $('tg_chat').value = cfg.notifications.telegram.chat_id || '';
@@ -129,12 +131,15 @@ function collectConfig() {
   const port = parseInt($('srv_port').value) || 28082;
   const steamId = BigInt($('steam_id').value.trim() || '0').toString();
   const token = parseInt($('player_token').value) || 0;
+  const serverId = $('srv_server_id').value.trim();
+  const companionAuthToken = $('companion_auth_token').value.trim();
   const server = {
     ...prevSrv,
     id: prevSrv.id || crypto.randomUUID(),
     name: prevSrv.name || 'Сервер 1',
-    server_id: prevSrv.server_id || '',
+    server_id: serverId,
     player_token: token,
+    companion_auth_token: companionAuthToken || null,
     steam_id: steamId,
     ip: ip || null,
     port,
@@ -280,6 +285,17 @@ async function connectRust() {
   }
   try {
     const cfg = collectConfig();
+    const profile = cfg.servers && cfg.servers[0];
+    const directIp = $('srv_ip').value.trim();
+    const directPort = parseInt($('srv_port').value, 10);
+    if (directIp && (!Number.isInteger(directPort) || directPort < 10000 || directPort > 65535)) {
+      log.textContent = 'Для прямого Rust+ подключения укажите фактический app.port от 10000 до 65535 (команда app.info на сервере).';
+      return;
+    }
+    if (!directIp && profile && (!profile.server_id || !profile.companion_auth_token)) {
+      log.textContent = 'Для Facepunch relay нужны Server ID (GUID) из pairing notification и отдельный Steam Rust+ Auth Token. Player Token не подходит.';
+      return;
+    }
     CFG = cfg;
     log.textContent = 'Подключение выполняется...';
     $('status-text').textContent = 'Подключение...';
@@ -364,7 +380,9 @@ async function detectServer() {
     lines.push('Важно: app.publicip и app.port могут быть заданы отдельно. Точные значения показывает команда app.info.');
     if (info) info.textContent = lines.join('\n');
     if (useButton) {
-      useButton.disabled = !!r.marker_only || !(r.game_ip && (r.exact_app_port || r.estimated_app_port));
+      // Do not combine a server-reported app.port with the game IP: app.publicip
+      // may be different. Only offer the explicitly labelled local estimate.
+      useButton.disabled = !!r.marker_only || !(r.game_ip && r.estimated_app_port);
     }
   } catch (e) {
     const message = 'Ошибка обнаружения: ' + String(e);
@@ -376,7 +394,7 @@ async function detectServer() {
 function useDetectedRustPlusEndpoint() {
   const found = LAST_SERVER_DETECTION;
   if (!found || !found.game_ip) return;
-  const port = found.exact_app_port || found.estimated_app_port;
+  const port = found.estimated_app_port;
   if (!port) {
     $('detection-info').textContent = 'Для этого сервера не удалось вычислить даже стандартный порт. Введите app.publicip и app.port вручную из app.info.';
     return;
@@ -394,7 +412,7 @@ function clearRustPlusEndpoint() {
   $('srv_ip').value = '';
   $('srv_port').value = '28082';
   $('detection-info').textContent =
-    'Прямой IP очищен. При подключении приложение попробует Facepunch relay. Это работает, если профиль уже спарен и в нём есть server_id и player_token.';
+    'Прямой IP очищен. Будет использован актуальный Facepunch Companion Socket. Для подключения обязательны Server ID (GUID) из pairing notification и отдельный Steam Rust+ Auth Token (не Player Token, срок около 14 дней).';
   $('connect-log').textContent = 'Выбран Facepunch relay. Нажмите «Подключиться и сохранить».';
 }
 
