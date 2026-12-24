@@ -72,7 +72,7 @@ fn parse_log_endpoint(text: &str, source: &str) -> Option<DetectedGameServer> {
     )
     .ok()?;
     let disconnect_re = Regex::new(
-        r#"(?i)\b(?:disconnecting|disconnected|connection\s+(?:closed|lost)|kicked\s+from\s+server)\b"#,
+        r#"(?i)\b(?:disconnect(?:ed|ing)?|on[\s_-]?disconnected|server[\s_-]?disconnected|connection[\s_-]?(?:closed|lost|failed|timed[\s_-]?out)|connection\s+attempt\s+failed|failed\s+to\s+connect|kicked\s+from\s+server)\b"#,
     )
     .ok()?;
 
@@ -345,8 +345,28 @@ mod tests {
 
     #[test]
     fn disconnect_after_connection_prevents_stale_detection() {
-        let log = "Connecting: 195.18.27.204:35000 (Raknet)\nDisconnected from server\n";
-        assert!(parse_log_endpoint(log, "client log").is_none());
+        for reason in [
+            "Disconnected from server",
+            "OnDisconnected",
+            "ConnectionTimedOut",
+            "Failed to connect to server",
+            "ServerDisconnected",
+        ] {
+            let log = format!("Connecting: 195.18.27.204:35000 (Raknet)\n{reason}\n");
+            assert!(parse_log_endpoint(&log, "client log").is_none(), "{reason}");
+        }
+    }
+
+    #[test]
+    fn a_new_connection_after_disconnect_is_detected() {
+        let log = concat!(
+            "Connecting: 195.18.27.204:35000 (Raknet)\n",
+            "Disconnected from server\n",
+            "Connecting: 203.0.113.20:28015 (Raknet)\n"
+        );
+        let found = parse_log_endpoint(log, "client log").unwrap();
+        assert_eq!(found.ip, "203.0.113.20");
+        assert_eq!(found.port, 28015);
     }
 
     #[test]
