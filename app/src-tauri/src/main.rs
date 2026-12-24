@@ -1335,11 +1335,11 @@ fn detect_rust_server_from_logs() -> Option<(String, String)> {
 
     // 2. Логи игры: legacy Player.log и новый Ferrite Rust\local\logs\client-*.log.
     let mut candidates: Vec<std::path::PathBuf> = vec![
-        dirs_local_low().join("Facepunch Studios LTD\Rust\Player.log"),
-        dirs_local_low().join("Facepunch Studios LTD\Rust\output_log.txt"),
+        dirs_local_low().join("Facepunch Studios LTD").join("Rust").join("Player.log"),
+        dirs_local_low().join("Facepunch Studios LTD").join("Rust").join("output_log.txt"),
     ];
     if let Ok(steam) = std::env::var("ProgramFiles(x86)") {
-        let rust_dir = std::path::PathBuf::from(&steam).join("Steam\steamapps\common\Rust");
+        let rust_dir = std::path::PathBuf::from(&steam).join("Steam").join("steamapps").join("common").join("Rust");
         candidates.push(rust_dir.join("Player.log"));
 
         // Ferrite writes connection details to rotating client-*.log files.
