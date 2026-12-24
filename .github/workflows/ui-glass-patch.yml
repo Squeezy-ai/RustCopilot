@@ -1,0 +1,66 @@
+name: UI glass patch
+
+# One-time, manual job. It links the new layer into index.html, checks the
+# JavaScript, renders the tabs in headless Chromium and commits the screenshots.
+# Remove this file after the redesign PR is merged.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feature/ui-redesign-1.0.0
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: JavaScript syntax
+        run: |
+          node --check app/ui/glass.js
+          node --check app/ui/app.js
+
+      - name: Patch index.html
+        run: python3 tools/apply_ui_patch.py
+
+      - name: Commit patch
+        run: |
+          git config user.name "RustCopilot CI"
+          git config user.email "ci@users.noreply.github.com"
+          git add app/ui/index.html
+          if git diff --cached --quiet; then echo "nothing to commit"; else git commit -m "feat(ui): link Dark Liquid Glass layer and add topbar" && git push; fi
+
+      - name: Install browser
+        run: |
+          npm init -y >/dev/null 2>&1 || true
+          npm i --no-audit --no-fund playwright@1.48.2
+          npx playwright install --with-deps chromium
+
+      - name: Serve and render
+        run: |
+          python3 -m http.server 8099 --directory app/ui >/dev/null 2>&1 &
+          sleep 2
+          node tools/ui_screenshots.js
+
+      - name: Commit screenshots
+        run: |
+          git config user.name "RustCopilot CI"
+          git config user.email "ci@users.noreply.github.com"
+          git add -f docs/screenshots
+          if git diff --cached --quiet; then echo "no screenshots"; else git commit -m "docs(ui): headless screenshots of the redesigned tabs" && git push; fi
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-screenshots
+          path: docs/screenshots
+          if-no-files-found: warn
