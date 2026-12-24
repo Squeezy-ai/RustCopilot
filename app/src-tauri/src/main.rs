@@ -1288,7 +1288,7 @@ async fn detect_game_server(
                         .or_else(|| value.as_str().and_then(|text| text.parse::<u64>().ok()))
                 })
                 .and_then(|value| u16::try_from(value).ok())
-                .filter(|port| *port >= 10000);
+                .filter(|port| *port > 0);
             let estimated_app_port = game_port.and_then(estimated_rustplus_port);
             let name = attr
                 .get("name")
@@ -1335,7 +1335,7 @@ fn estimated_rustplus_port(game_port: u16) -> Option<u16> {
     // The client log contains only server.port, so this is a lower-bound
     // estimate unless the RCON port is known. app.info is authoritative.
     let estimate = game_port.checked_add(67)?;
-    (estimate >= 10000).then_some(estimate)
+    (estimate > 0).then_some(estimate)
 }
 
 /// Первая подключённая страница сервера (для всех живых вкладок).
