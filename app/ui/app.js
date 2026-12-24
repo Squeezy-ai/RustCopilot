@@ -358,7 +358,7 @@ async function detectServer() {
     lines.push('Важно: app.publicip и app.port могут быть заданы отдельно. Точные значения показывает команда app.info.');
     if (info) info.textContent = lines.join('\n');
     if (useButton) {
-      useButton.disabled = !(r.game_ip && (r.exact_app_port || r.estimated_app_port));
+      useButton.disabled = !!r.marker_only || !(r.game_ip && (r.exact_app_port || r.estimated_app_port));
     }
   } catch (e) {
     const message = 'Ошибка обнаружения: ' + String(e);
