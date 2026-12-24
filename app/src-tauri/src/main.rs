@@ -546,7 +546,7 @@ fn cancel_rustplus_setup(state: State<AppState>) -> Result<(), String> {
     let process = slot.as_mut().ok_or("Сейчас настройка Rust+ не выполняется.")?;
     let stdin = process.stdin.as_mut().ok_or("Канал управления Rust+ helper закрыт.")?;
     stdin
-        .write_all(b"__RUSTCOPILOT_CANCEL_SETUP__\\n")
+        .write_all(b"__RUSTCOPILOT_CANCEL_SETUP__\n")
         .map_err(|e| format!("Не удалось отправить команду отмены Rust+: {e}"))?;
     stdin
         .flush()
