@@ -533,7 +533,7 @@ fn submit_rustplus_login_address(state: State<AppState>, address: String) -> Res
     let address = address.trim();
     if address.is_empty()
         || address.len() > 8192
-        || address.chars().any(|character| character == '\\r' || character == '\\n')
+        || address.chars().any(|character| character == '\r' || character == '\n')
         || !address.starts_with("rust-plus://rust-auth-session?")
     {
         return Err("Вставь одну строку полного адреса, начинающегося с rust-plus://rust-auth-session?".into());
