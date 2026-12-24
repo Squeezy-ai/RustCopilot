@@ -421,9 +421,13 @@ impl Config {
         }
         // Migrate legacy plaintext tokens once. Future saves and Tauri IPC
         // serialization use the DPAPI-backed serde adapter above.
-        if cfg.servers.iter().any(|profile| profile.companion_auth_token.is_some())
-            && !raw.contains(companion_auth_token::PREFIX)
-        {
+        let has_legacy_plaintext_token = cfg.servers.iter().any(|profile| {
+            profile
+                .companion_auth_token
+                .as_deref()
+                .is_some_and(|token| !token.starts_with(companion_auth_token::PREFIX))
+        });
+        if has_legacy_plaintext_token {
             save_to_path(&cfg, &path)
                 .context("protect legacy Steam Rust+ token with Windows DPAPI")?;
         }
