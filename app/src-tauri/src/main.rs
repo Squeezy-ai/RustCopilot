@@ -531,8 +531,12 @@ fn diagnose_rustplus_setup(app: AppHandle, state: State<AppState>) -> Result<Str
 #[tauri::command]
 fn submit_rustplus_login_address(state: State<AppState>, address: String) -> Result<(), String> {
     let address = address.trim();
-    if address.is_empty() || address.len() > 8192 || !address.starts_with("rust-plus://rust-auth-session?") {
-        return Err("Вставь полный адрес, начинающийся с rust-plus://rust-auth-session?".into());
+    if address.is_empty()
+        || address.len() > 8192
+        || address.chars().any(|character| character == '\\r' || character == '\\n')
+        || !address.starts_with("rust-plus://rust-auth-session?")
+    {
+        return Err("Вставь одну строку полного адреса, начинающегося с rust-plus://rust-auth-session?".into());
     }
     let mut slot = state.rustplus_setup.lock().unwrap();
     let process = slot.as_mut().ok_or("Процесс настройки Rust+ уже завершился.")?;
