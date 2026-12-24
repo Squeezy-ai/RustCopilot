@@ -53,7 +53,9 @@ pub struct ServerProfile {
     /// Rust+ pairing: player token (int32)
     pub player_token: i32,
     /// SteamID64 of the paired account
-    #[serde(with = "u64_string")]
+    // Old files have no steam_id. Only this field falls back to 0, so a
+    // damaged profile without id/name/server_id still fails loudly.
+    #[serde(default, with = "u64_string")]
     pub steam_id: u64,
     /// Optional direct connection (legacy mode): server IP with Rust+ port (usually 28082).
     /// When set, the client connects straight to the game server instead of the Facepunch relay.
@@ -324,6 +326,62 @@ theme = "PRO Dark"
         assert!(!cfg.notifications.on_tracker);
         assert_eq!(cfg.ui.font_scale, 1.0);
         assert!(cfg.auto_connect);
+    }
+
+    #[test]
+    fn old_server_profile_without_new_fields_keeps_saved_values() {
+        // Настройки старой версии: в профиле нет steam_id, companion_auth_token,
+        // demo и enabled. Файл должен читаться, а не сбрасываться в пустой.
+        let raw = r#"
+[[servers]]
+id = "old"
+name = "Old server"
+server_id = "12345"
+player_token = 6789
+"#;
+        let cfg = parse_config(raw).expect("old server profile must still parse");
+        assert_eq!(cfg.servers.len(), 1);
+        let server = &cfg.servers[0];
+        assert_eq!(server.name, "Old server");
+        assert_eq!(server.server_id, "12345");
+        assert_eq!(server.player_token, 6789);
+        assert_eq!(server.steam_id, 0);
+        assert!(server.companion_auth_token.is_none());
+        assert!(!server.demo);
+        assert!(server.enabled);
+
+        // Ни одно из прочитанных значений не теряется при пересохранении.
+        let saved = toml::to_string_pretty(&cfg).expect("config must serialize");
+        let reloaded = parse_config(&saved).expect("resaved config must parse");
+        let again = &reloaded.servers[0];
+        assert_eq!(again.id, "old");
+        assert_eq!(again.name, "Old server");
+        assert_eq!(again.server_id, "12345");
+        assert_eq!(again.player_token, 6789);
+        assert_eq!(again.steam_id, 0);
+        assert!(again.companion_auth_token.is_none());
+        assert!(!again.demo);
+        assert!(again.enabled);
+    }
+
+    #[test]
+    fn old_profile_without_steam_auth_token_keeps_other_values() {
+        // Профиль без Steam Rust+ Auth Token читается, но для подключения
+        // потребуется повторить авторизацию через Steam.
+        let raw = r#"
+[[servers]]
+id = "no-steam"
+name = "Paired server"
+server_id = "777"
+player_token = 111
+steam_id = "76561198000000000"
+enabled = true
+"#;
+        let cfg = parse_config(raw).expect("profile without auth token must parse");
+        let server = &cfg.servers[0];
+        assert_eq!(server.steam_id, 76561198000000000);
+        assert_eq!(server.player_token, 111);
+        assert!(server.companion_auth_token.is_none());
     }
 
     #[test]
