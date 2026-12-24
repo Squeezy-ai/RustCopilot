@@ -541,15 +541,16 @@ fn submit_rustplus_login_address(state: State<AppState>, address: String) -> Res
 }
 
 #[tauri::command]
-fn cancel_rustplus_setup(app: AppHandle, state: State<AppState>) -> Result<(), String> {
-    {
-        let mut slot = state.rustplus_setup.lock().unwrap();
-        let process = slot.as_mut().ok_or("Сейчас настройка Rust+ не выполняется.")?;
-        process.child.kill().map_err(|e| format!("Не удалось остановить настройку Rust+: {e}"))?;
-    }
-    let _ = app.emit("rustplus-setup-cancelled", serde_json::json!({
-        "message": "Настройка Rust+ отменена пользователем."
-    }));
+fn cancel_rustplus_setup(state: State<AppState>) -> Result<(), String> {
+    let mut slot = state.rustplus_setup.lock().unwrap();
+    let process = slot.as_mut().ok_or("Сейчас настройка Rust+ не выполняется.")?;
+    let stdin = process.stdin.as_mut().ok_or("Канал управления Rust+ helper закрыт.")?;
+    stdin
+        .write_all(b"__RUSTCOPILOT_CANCEL_SETUP__\\n")
+        .map_err(|e| format!("Не удалось отправить команду отмены Rust+: {e}"))?;
+    stdin
+        .flush()
+        .map_err(|e| format!("Не удалось отправить команду отмены Rust+: {e}"))?;
     Ok(())
 }
 
