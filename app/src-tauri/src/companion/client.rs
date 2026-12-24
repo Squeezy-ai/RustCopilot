@@ -150,8 +150,20 @@ async fn session(
     } else {
         None
     };
-    let (ws, _resp) =
-        tokio_tungstenite::connect_async_tls_with_config(req, None, false, connector).await?;
+    let (ws, _resp) = tokio_tungstenite::connect_async_tls_with_config(req, None, false, connector)
+        .await
+        .map_err(|error| {
+            let detail = error.to_string();
+            if !direct && detail.contains("403") {
+                anyhow::anyhow!("Facepunch отверг Steam Rust+ Auth Token (HTTP 403). Токен неверный или истёк; выполните новый вход через Steam и вставьте свежий токен.")
+            } else if !direct && detail.contains("404") {
+                anyhow::anyhow!("Facepunch не нашёл Server ID (HTTP 404). Проверьте GUID из pairing notification или выполните повторное спаривание сервера.")
+            } else if direct {
+                anyhow::anyhow!("Не удалось открыть прямое Rust+ соединение. Проверьте app.publicip/app.port из app.info, доступность TCP-порта и firewall. Детали: {detail}")
+            } else {
+                anyhow::anyhow!("Не удалось подключиться к Facepunch Companion Socket. Проверьте интернет/доступ к companion-rust.facepunch.com. Детали: {detail}")
+            }
+        })?;
     let (mut sink, mut stream) = ws.split();
 
     {
