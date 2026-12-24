@@ -9,6 +9,7 @@ using RustPlusApi.Fcm.Registration.Steps;
 namespace RustCopilot.RustPlusSetup;
 
 internal sealed record StoredRegistration(Credentials Credentials, string SteamId, string? SteamAuthToken = null);
+internal sealed class SetupException(string message) : Exception(message);
 
 internal static class Program
 {
@@ -33,10 +34,54 @@ internal static class Program
 
     private static void SaveRegistration(string stateDir, Credentials credentials, ulong steamId, string steamAuthToken)
     {
+        if (string.IsNullOrWhiteSpace(steamAuthToken))
+            throw new SetupException("Steam не вернул Rust+ Auth Token. Повтори вход через Steam.");
+
         Directory.CreateDirectory(stateDir);
         var json = JsonSerializer.Serialize(new StoredRegistration(credentials, steamId.ToString(), steamAuthToken), JsonOptions);
         var protectedBytes = ProtectedData.Protect(Encoding.UTF8.GetBytes(json), Entropy, DataProtectionScope.CurrentUser);
-        File.WriteAllBytes(StatePath(stateDir), protectedBytes);
+        var path = StatePath(stateDir);
+        var temporaryPath = path + ".tmp";
+        try
+        {
+            File.WriteAllBytes(temporaryPath, protectedBytes);
+            File.Move(temporaryPath, path, overwrite: true);
+        }
+        finally
+        {
+            if (File.Exists(temporaryPath))
+                File.Delete(temporaryPath);
+        }
+    }
+
+    private static bool IsExpiredAuthToken(string? token)
+    {
+        if (string.IsNullOrWhiteSpace(token))
+            return false;
+
+        var parts = token.Split('.');
+        if (parts.Length < 2)
+            return false;
+
+        try
+        {
+            var payload = parts[1].Replace('-', '+').Replace('_', '/');
+            payload += new string('=', (4 - payload.Length % 4) % 4);
+            using var document = JsonDocument.Parse(Convert.FromBase64String(payload));
+            if (!document.RootElement.TryGetProperty("exp", out var expiresAt) ||
+                !expiresAt.TryGetInt64(out var unixSeconds))
+                return false;
+
+            return unixSeconds <= DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        }
+        catch (FormatException)
+        {
+            return false;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 
     private static StoredRegistration LoadRegistration(string stateDir)
@@ -136,6 +181,8 @@ internal static class Program
         {
             Status("loading", "Загружаю сохранённую регистрацию Rust+…");
             var stored = LoadRegistration(stateDir);
+            if (IsExpiredAuthToken(stored.SteamAuthToken))
+                throw new SetupException("Steam Rust+ Auth Token истёк. Нажми «Настроить Rust+ через Steam», чтобы обновить авторизацию.");
             await EmitPairingAsync(stored.Credentials, stored.SteamId, stored.SteamAuthToken, cancellationToken);
             return 0;
         }
@@ -192,6 +239,11 @@ internal static class Program
         {
             Emit("cancelled", new { message = "Настройка отменена." });
             return 2;
+        }
+        catch (SetupException ex)
+        {
+            Emit("error", new { stage = _stage, message = ex.Message });
+            return 1;
         }
         catch (Exception ex)
         {
