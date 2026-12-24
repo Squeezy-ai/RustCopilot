@@ -174,6 +174,152 @@ fn finish_rustplus_setup_process(app: &AppHandle, pid: u32) {
     }
 }
 
+fn upsert_rustplus_server(
+    cfg: &mut Config,
+    name: &str,
+    server_id: &str,
+    steam_id: u64,
+    player_token: i32,
+    pairing_ip: &str,
+    pairing_port: u16,
+    auth_token: Option<String>,
+) -> Result<(), String> {
+    // All servers paired to the same Steam account share the Steam Rust+ auth token.
+    // Reusing the registration also works with older DPAPI files: recover the token
+    // from an already saved profile if the helper has no token in its stored payload.
+    let existing_auth_token = cfg
+        .servers
+        .iter()
+        .find(|profile| profile.steam_id == steam_id)
+        .and_then(|profile| profile.companion_auth_token.clone());
+    let final_auth_token = auth_token.or(existing_auth_token).ok_or(
+        "Нет Steam Rust+ Auth Token. Выполни полную настройку Rust+ через Steam."
+    )?;
+
+    // A token refresh should update every profile on this Steam account, not just
+    // the server that happened to be paired during the refresh.
+    for profile in cfg.servers.iter_mut().filter(|profile| profile.steam_id == steam_id) {
+        profile.companion_auth_token = Some(final_auth_token.clone());
+    }
+
+    // Pairing a new server must not overwrite the user's current server profile.
+    // Re-pairing the same GUID updates that profile and moves it to the top of the list.
+    let existing_index = cfg
+        .servers
+        .iter()
+        .position(|profile| profile.server_id.eq_ignore_ascii_case(server_id));
+    let mut profile = existing_index
+        .map(|index| cfg.servers.remove(index))
+        .unwrap_or_default();
+
+    if profile.id.trim().is_empty() {
+        profile.id = uuid::Uuid::new_v4().to_string();
+    }
+    profile.name = name.to_string();
+    profile.server_id = server_id.to_string();
+    profile.player_token = player_token;
+    profile.steam_id = steam_id;
+    // Keep the pairing endpoint for reference, but use the modern Facepunch relay by default.
+    // `ip`/`port` are reserved for the explicitly selected legacy direct WebSocket path.
+    profile.pairing_ip = Some(pairing_ip.to_string());
+    profile.pairing_port = Some(pairing_port);
+    profile.ip = None;
+    profile.port = None;
+    profile.companion_auth_token = Some(final_auth_token);
+    profile.demo = false;
+    profile.enabled = true;
+
+    cfg.servers.insert(0, profile);
+    Ok(())
+}
+
+#[cfg(test)]
+mod rustplus_setup_tests {
+    use super::{upsert_rustplus_server, Config};
+    use crate::config::ServerProfile;
+
+    fn existing_server() -> ServerProfile {
+        ServerProfile {
+            id: "old-profile".into(),
+            name: "Old server".into(),
+            server_id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa".into(),
+            player_token: 111,
+            steam_id: 76561198000000000,
+            ip: None,
+            port: None,
+            pairing_ip: Some("192.0.2.10".into()),
+            pairing_port: Some(28082),
+            companion_auth_token: Some("old-auth-token".into()),
+            demo: false,
+            enabled: true,
+        }
+    }
+
+    #[test]
+    fn pairing_adds_a_second_server_without_overwriting_the_first() {
+        let mut cfg = Config::default();
+        cfg.servers.push(existing_server());
+
+        upsert_rustplus_server(
+            &mut cfg,
+            "New server",
+            "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+            76561198000000000,
+            222,
+            "192.0.2.20",
+            28082,
+            None,
+        )
+        .expect("same-account profile should reuse the stored auth token");
+
+        assert_eq!(cfg.servers.len(), 2);
+        assert_eq!(cfg.servers[0].name, "New server");
+        assert_eq!(cfg.servers[0].player_token, 222);
+        assert_eq!(cfg.servers[1].name, "Old server");
+        assert_eq!(cfg.servers[1].server_id, "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+    }
+
+    #[test]
+    fn re_pairing_updates_the_matching_server_and_refreshes_account_tokens() {
+        let mut cfg = Config::default();
+        cfg.servers.push(existing_server());
+        cfg.servers.push(ServerProfile {
+            id: "second-profile".into(),
+            name: "Second server".into(),
+            server_id: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb".into(),
+            player_token: 222,
+            steam_id: 76561198000000000,
+            ip: None,
+            port: None,
+            pairing_ip: None,
+            pairing_port: None,
+            companion_auth_token: Some("old-auth-token".into()),
+            demo: false,
+            enabled: true,
+        });
+
+        upsert_rustplus_server(
+            &mut cfg,
+            "Renamed server",
+            "AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA",
+            76561198000000000,
+            333,
+            "192.0.2.30",
+            28082,
+            Some("refreshed-auth-token".into()),
+        )
+        .expect("fresh token should be accepted");
+
+        assert_eq!(cfg.servers.len(), 2);
+        assert_eq!(cfg.servers[0].name, "Renamed server");
+        assert_eq!(cfg.servers[0].player_token, 333);
+        assert_eq!(cfg.servers[1].name, "Second server");
+        assert!(cfg.servers.iter().all(|profile| {
+            profile.companion_auth_token.as_deref() == Some("refreshed-auth-token")
+        }));
+    }
+}
+
 fn save_rustplus_pairing(app: &AppHandle, payload: &serde_json::Value) -> Result<serde_json::Value, String> {
     let ip = payload
         .get("ip")
@@ -220,46 +366,16 @@ fn save_rustplus_pairing(app: &AppHandle, payload: &serde_json::Value) -> Result
     let state = app.state::<AppState>();
     let (profiles, saved_name) = {
         let mut cfg = state.cfg.lock().unwrap();
-
-        // Reuse a token from another profile on the same Steam account when loading
-        // older DPAPI registrations that did not persist the token themselves.
-        let existing_auth_token = cfg
-            .servers
-            .iter()
-            .find(|profile| profile.steam_id == steam_id)
-            .and_then(|profile| profile.companion_auth_token.clone());
-        let final_auth_token = auth_token.or(existing_auth_token).ok_or(
-            "Нет Steam Rust+ Auth Token. Выполни полную настройку Rust+ через Steam."
+        upsert_rustplus_server(
+            &mut cfg,
+            &name,
+            &server_id,
+            steam_id,
+            player_token,
+            &ip,
+            port,
+            auth_token,
         )?;
-
-        // Pairing a new server must not overwrite the user's current server profile.
-        // Re-pairing the same GUID updates that profile and moves it to the top of the list.
-        let existing_index = cfg
-            .servers
-            .iter()
-            .position(|profile| profile.server_id.eq_ignore_ascii_case(&server_id));
-        let mut profile = existing_index
-            .map(|index| cfg.servers.remove(index))
-            .unwrap_or_default();
-
-        if profile.id.trim().is_empty() {
-            profile.id = uuid::Uuid::new_v4().to_string();
-        }
-        profile.name = name.clone();
-        profile.server_id = server_id;
-        profile.player_token = player_token;
-        profile.steam_id = steam_id;
-        // Keep the pairing endpoint for reference, but use the modern Facepunch relay by default.
-        // `ip`/`port` are reserved for the explicitly selected legacy direct WebSocket path.
-        profile.pairing_ip = Some(ip.clone());
-        profile.pairing_port = Some(port);
-        profile.ip = None;
-        profile.port = None;
-        profile.companion_auth_token = Some(final_auth_token);
-        profile.demo = false;
-        profile.enabled = true;
-
-        cfg.servers.insert(0, profile);
         cfg.save().map_err(|e| format!("Не удалось сохранить Rust+ профиль: {e}"))?;
         (cfg.servers.clone(), name.clone())
     };
