@@ -415,6 +415,9 @@ fn handle_rustplus_setup_line(app: &AppHandle, line: &str) {
         "diagnostic" | "diagnostics_complete" => {
             let _ = app.emit("rustplus-setup-diagnostic", payload);
         }
+        "fcm_diagnostic" => {
+            let _ = app.emit("rustplus-setup-fcm-diagnostic", payload);
+        }
         "login_url" => {
             let _ = app.emit("rustplus-setup-login-url", payload);
         }
