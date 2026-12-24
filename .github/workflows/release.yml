@@ -32,6 +32,17 @@ jobs:
             throw "Version mismatch: tag=$tagVersion, Cargo.toml=$cargoVersion, tauri.conf.json=$tauriVersion"
           }
           Write-Host "Release version validated: $tagVersion"
+      - name: Sync in-app About version
+        shell: pwsh
+        run: |
+          $version = (Get-Content "app/src-tauri/tauri.conf.json" -Raw | ConvertFrom-Json).version
+          $path = "app/ui/index.html"
+          $html = Get-Content $path -Raw
+          $match = [regex]::Match($html, '<div class="about-version">[^<]*</div>')
+          if (!$match.Success) { throw "Could not find the About version label in $path" }
+          $label = "<div class=`"about-version`">v$version</div>"
+          $html = $html.Remove($match.Index, $match.Length).Insert($match.Index, $label)
+          Set-Content -Path $path -Value $html -NoNewline -Encoding utf8
       - name: Install stable Rust
         uses: dtolnay/rust-toolchain@stable
       - name: Install NSIS
