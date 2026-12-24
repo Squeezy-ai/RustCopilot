@@ -24,13 +24,20 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis"],
+    "targets": [
+      "nsis"
+    ],
     "windows": {
       "webviewInstallMode": {
         "type": "downloadBootstrapper",
         "silent": true
       }
     },
-    "icon": ["icons/icon.ico"]
+    "icon": [
+      "icons/icon.ico"
+    ],
+    "resources": {
+      "resources/RustCopilot.RustPlusSetup.exe": "RustCopilot.RustPlusSetup.exe"
+    }
   }
 }
