@@ -421,13 +421,7 @@ impl Config {
         }
         // Migrate legacy plaintext tokens once. Future saves and Tauri IPC
         // serialization use the DPAPI-backed serde adapter above.
-        let has_legacy_plaintext_token = cfg.servers.iter().any(|profile| {
-            profile
-                .companion_auth_token
-                .as_deref()
-                .is_some_and(|token| !token.starts_with(companion_auth_token::PREFIX))
-        });
-        if has_legacy_plaintext_token {
+        if has_legacy_plaintext_companion_auth_token(&cfg) {
             save_to_path(&cfg, &path)
                 .context("protect legacy Steam Rust+ token with Windows DPAPI")?;
         }
@@ -476,6 +470,18 @@ fn read_network_mode(path: &std::path::Path) -> crate::net_policy::NetworkMode {
 
 fn parse_config(raw: &str) -> anyhow::Result<Config> {
     Ok(toml::from_str(raw)?)
+}
+
+/// True when at least one profile still holds a pre-DPAPI plaintext token.
+/// Checking the deserialized values (rather than the file text) also catches
+/// mixed files containing both old plaintext and already-protected profiles.
+fn has_legacy_plaintext_companion_auth_token(cfg: &Config) -> bool {
+    cfg.servers.iter().any(|profile| {
+        profile
+            .companion_auth_token
+            .as_deref()
+            .is_some_and(|token| !token.starts_with(companion_auth_token::PREFIX))
+    })
 }
 
 /// Saves atomically. If the existing file cannot be parsed (for example after
@@ -756,6 +762,43 @@ theme = "PRO Dark"
         assert_eq!(
             from_json.servers[0].companion_auth_token.as_deref(),
             Some(token)
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn mixed_legacy_and_dpapi_tokens_trigger_full_migration() {
+        let protected = companion_auth_token::protect("already-protected-token").unwrap();
+        let raw = format!(
+            r#"
+[[servers]]
+id = "protected"
+name = "Protected server"
+server_id = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+player_token = 1
+companion_auth_token = "{protected}"
+
+[[servers]]
+id = "legacy"
+name = "Legacy server"
+server_id = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+player_token = 2
+companion_auth_token = "legacy-plaintext-token"
+"#
+        );
+        let cfg = parse_config(&raw).expect("mixed token config parses");
+        assert!(has_legacy_plaintext_companion_auth_token(&cfg));
+
+        let rewritten = toml::to_string_pretty(&cfg).expect("all tokens are protected");
+        assert!(!rewritten.contains("legacy-plaintext-token"));
+        assert!(!rewritten.contains("already-protected-token"));
+        assert_eq!(
+            parse_config(&rewritten).unwrap().servers[0].companion_auth_token.as_deref(),
+            Some("already-protected-token")
+        );
+        assert_eq!(
+            parse_config(&rewritten).unwrap().servers[1].companion_auth_token.as_deref(),
+            Some("legacy-plaintext-token")
         );
     }
 
