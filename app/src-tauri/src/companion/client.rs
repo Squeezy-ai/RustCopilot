@@ -453,10 +453,34 @@ fn companion_socket_auth(profile: &ServerProfile) -> Result<(String, String), St
         return Err("Steam Rust+ Auth Token имеет недопустимый формат. Вставьте токен целиком, без пробелов и запятых.".into());
     }
 
+    if let Some(expires_at) = companion_auth_token_expiry(auth_token) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        if expires_at <= now {
+            return Err("Steam Rust+ Auth Token истёк. Выполните новый вход через Steam и сохраните свежий токен; срок действия обычно 14 дней.".into());
+        }
+    }
+
     Ok((
         format!("wss://{RELAY_HOST}/socket/{server_id}"),
         auth_token.to_string(),
     ))
+}
+
+/// Reads the JWT exp claim without treating an undecodable/non-JWT token as
+/// expired. Facepunch currently issues a JWT-like Steam login token.
+fn companion_auth_token_expiry(token: &str) -> Option<u64> {
+    use base64::Engine as _;
+
+    let payload = token.split('.').nth(1)?;
+    let decoded = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(payload)
+        .or_else(|_| base64::engine::general_purpose::URL_SAFE.decode(payload))
+        .ok()?;
+    let claims: serde_json::Value = serde_json::from_slice(&decoded).ok()?;
+    claims.get("exp")?.as_u64()
 }
 
 #[cfg(test)]
@@ -501,6 +525,22 @@ mod companion_auth_tests {
         p.server_id = "server/../../other".into();
         p.companion_auth_token = Some("valid.token".into());
         assert!(companion_socket_auth(&p).is_err());
+    }
+
+    #[test]
+    fn expired_jwt_token_is_rejected_before_network_request() {
+        let mut p = profile();
+        p.companion_auth_token = Some("header.eyJleHAiOjF9.signature".into());
+        let error = companion_socket_auth(&p).unwrap_err();
+        assert!(error.contains("истёк"));
+    }
+
+    #[test]
+    fn jwt_expiration_is_read_from_payload() {
+        assert_eq!(
+            super::companion_auth_token_expiry("header.eyJleHAiOjEwMDAwMDB9.signature"),
+            Some(1_000_000)
+        );
     }
 }
 
