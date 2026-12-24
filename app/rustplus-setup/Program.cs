@@ -2,6 +2,7 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Threading.Channels;
 using RustPlusApi.Fcm.Data;
 using RustPlusApi.Fcm.Registration;
 using RustPlusApi.Fcm.Registration.Steps;
@@ -14,6 +15,8 @@ internal sealed class SetupException(string message) : Exception(message);
 internal static class Program
 {
     private static readonly byte[] Entropy = Encoding.UTF8.GetBytes("RustCopilotPro-FCM-v1");
+    private const string CancelCommand = "__RUSTCOPILOT_CANCEL_SETUP__";
+    private static readonly Channel<string> InputLines = Channel.CreateUnbounded<string>();
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
     private static string _stage = "Запуск";
 
@@ -202,7 +205,14 @@ internal static class Program
                         reason,
                         instructions = SteamLoginService.PasteInstructions,
                     });
-                    return await Console.In.ReadLineAsync(ct) ?? string.Empty;
+                    try
+                    {
+                        return await InputLines.Reader.ReadAsync(ct);
+                    }
+                    catch (ChannelClosedException)
+                    {
+                        return string.Empty;
+                    }
                 },
             },
         };
@@ -222,6 +232,34 @@ internal static class Program
         return 0;
     }
 
+    private static async Task PumpInputAsync(CancellationTokenSource cancellation)
+    {
+        try
+        {
+            while (true)
+            {
+                var line = await Console.In.ReadLineAsync();
+                if (line is null)
+                    break;
+                if (string.Equals(line, CancelCommand, StringComparison.Ordinal))
+                {
+                    cancellation.Cancel();
+                    break;
+                }
+
+                await InputLines.Writer.WriteAsync(line);
+            }
+        }
+        catch (IOException)
+        {
+            // The parent process closed the pipe while the helper was shutting down.
+        }
+        finally
+        {
+            InputLines.Writer.TryComplete();
+        }
+    }
+
     public static async Task<int> Main(string[] args)
     {
         using var cts = new CancellationTokenSource();
@@ -230,6 +268,7 @@ internal static class Program
             e.Cancel = true;
             cts.Cancel();
         };
+        _ = Task.Run(() => PumpInputAsync(cts));
 
         try
         {
