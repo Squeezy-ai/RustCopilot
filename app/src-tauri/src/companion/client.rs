@@ -49,6 +49,54 @@ pub fn may_retry(policy: &NetPolicy) -> bool {
     policy.allow(Action::AutoConnect)
 }
 
+/// Authentication and profile errors cannot be fixed by retrying the same request.
+fn should_retry_connection_error(message: &str) -> bool {
+    ![
+        "Steam Rust+ Auth Token",
+        "Server ID",
+        "HTTP 403",
+        "HTTP 404",
+    ]
+    .iter()
+    .any(|permanent| message.contains(*permanent))
+}
+
+const MAX_AUTOMATIC_RECONNECT_ATTEMPTS: u8 = 5;
+
+/// Exponential reconnect backoff with a finite retry budget for short outages.
+/// A session that stayed connected for 30 seconds is considered healthy and
+/// resets both the delay and the retry budget.
+#[derive(Debug, Clone)]
+struct ReconnectBackoff {
+    attempts: u8,
+    next_delay: Duration,
+}
+
+impl Default for ReconnectBackoff {
+    fn default() -> Self {
+        Self {
+            attempts: 0,
+            next_delay: Duration::from_secs(2),
+        }
+    }
+}
+
+impl ReconnectBackoff {
+    fn next_delay(&mut self, session_duration: Duration) -> Option<Duration> {
+        if session_duration >= Duration::from_secs(30) {
+            self.attempts = 0;
+            self.next_delay = Duration::from_secs(2);
+        }
+        if self.attempts >= MAX_AUTOMATIC_RECONNECT_ATTEMPTS {
+            return None;
+        }
+        self.attempts += 1;
+        let delay = self.next_delay;
+        self.next_delay = (self.next_delay * 2).min(Duration::from_secs(60));
+        Some(delay)
+    }
+}
+
 pub async fn run_connection(
     profile: ServerProfile,
     state: Arc<RwLock<ServerState>>,
@@ -56,7 +104,7 @@ pub async fn run_connection(
     event_tx: mpsc::UnboundedSender<client_events::Event>,
     policy: Arc<NetPolicy>,
 ) {
-    let mut backoff = Duration::from_secs(2);
+    let mut reconnect = ReconnectBackoff::default();
     loop {
         // Offline Mode: no socket at all. The manager aborts this task, this is
         // the safety net for a task that was already running.
@@ -65,6 +113,8 @@ pub async fn run_connection(
             break;
         }
         let session_started = std::time::Instant::now();
+        let mut connection_was_established = false;
+        let mut retryable_error = true;
         match session(&profile, &state, &mut rx, &event_tx, &policy).await {
             Ok(()) => {
                 // graceful exit only when command channel closed
@@ -73,11 +123,16 @@ pub async fn run_connection(
                 }
             }
             Err(e) => {
-                tracing::warn!(server = %profile.name, error = %e, "connection lost");
+                let message = e.to_string();
+                retryable_error = should_retry_connection_error(&message);
+                tracing::warn!(server = %profile.name, error = %message, "connection lost");
                 {
                     let mut s = state.write().unwrap();
+                    // Only a session that reached the WebSocket connected state
+                    // can reset the retry budget after a sufficiently long uptime.
+                    connection_was_established = s.connected;
                     s.connected = false;
-                    s.last_error = Some(e.to_string());
+                    s.last_error = Some(message);
                 }
                 let _ = event_tx.send(client_events::Event::Disconnected(profile.name.clone()));
             }
@@ -85,23 +140,44 @@ pub async fn run_connection(
         if rx.is_closed() {
             break;
         }
+        // Permanent profile/authentication errors need user action, not another request.
+        if !retryable_error {
+            tracing::warn!(server = %profile.name, "automatic reconnect skipped for a permanent error");
+            break;
+        }
         // Safe Mode and Offline Mode never reconnect on their own.
         if !may_retry(&policy) {
             tracing::info!(server = %profile.name, "network policy: no automatic reconnect");
             break;
         }
-        // A connection that worked for a while should reconnect fast again.
-        if session_started.elapsed() >= Duration::from_secs(30) {
-            backoff = Duration::from_secs(2);
-        }
+        let connected_duration = if connection_was_established {
+            session_started.elapsed()
+        } else {
+            Duration::ZERO
+        };
+        let Some(delay) = reconnect.next_delay(connected_duration) else {
+            let mut s = state.write().unwrap();
+            let reason = s
+                .last_error
+                .as_deref()
+                .unwrap_or("Соединение закрыто без подробностей");
+            s.last_error = Some(format!(
+                "{reason}. Автоматические переподключения остановлены после {MAX_AUTOMATIC_RECONNECT_ATTEMPTS} повторных попыток. Повтори подключение вручную."
+            ));
+            tracing::warn!(
+                server = %profile.name,
+                attempts = MAX_AUTOMATIC_RECONNECT_ATTEMPTS,
+                "automatic reconnect attempts exhausted"
+            );
+            break;
+        };
         // The manager aborts this task on a mode switch, which also cancels
         // this sleep. The check below covers a policy change without an abort.
-        tokio::time::sleep(backoff).await;
+        tokio::time::sleep(delay).await;
         if !may_retry(&policy) {
             tracing::info!(server = %profile.name, "network policy: backoff cancelled");
             break;
         }
-        backoff = (backoff * 2).min(Duration::from_secs(60));
     }
 }
 
@@ -142,20 +218,28 @@ async fn session(
 
     // Direct app.port is plain WebSocket (ws://); the Facepunch companion
     // socket uses TLS (wss://). connect_async selects the transport from URL.
-    let (ws, _resp) = tokio_tungstenite::connect_async(req)
-        .await
-        .map_err(|error| {
-            let detail = error.to_string();
-            if !direct && detail.contains("403") {
-                anyhow::anyhow!("Facepunch отверг Steam Rust+ Auth Token (HTTP 403). Токен неверный или истёк; выполните новый вход через Steam и вставьте свежий токен.")
-            } else if !direct && detail.contains("404") {
-                anyhow::anyhow!("Facepunch не нашёл Server ID (HTTP 404). Проверьте GUID из pairing notification или выполните повторное спаривание сервера.")
-            } else if direct {
-                anyhow::anyhow!("Не удалось открыть прямое Rust+ соединение. Проверьте app.publicip/app.port из app.info, доступность TCP-порта и firewall. Детали: {detail}")
-            } else {
-                anyhow::anyhow!("Не удалось подключиться к Facepunch Companion Socket. Проверьте интернет/доступ к companion-rust.facepunch.com. Детали: {detail}")
-            }
-        })?;
+    let (ws, _resp) = tokio::time::timeout(
+        Duration::from_secs(15),
+        tokio_tungstenite::connect_async(req),
+    )
+    .await
+    .map_err(|_| {
+        anyhow::anyhow!(
+            "Истекло время ожидания подключения Rust+ (15 секунд). Проверьте сеть и доступность сервера."
+        )
+    })?
+    .map_err(|error| {
+        let detail = error.to_string();
+        if !direct && detail.contains("403") {
+            anyhow::anyhow!("Facepunch отверг Steam Rust+ Auth Token (HTTP 403). Токен неверный или истёк; выполните новый вход через Steam и вставьте свежий токен.")
+        } else if !direct && detail.contains("404") {
+            anyhow::anyhow!("Facepunch не нашёл Server ID (HTTP 404). Проверьте GUID из pairing notification или выполните повторное спаривание сервера.")
+        } else if direct {
+            anyhow::anyhow!("Не удалось открыть прямое Rust+ соединение. Проверьте app.publicip/app.port из app.info, доступность TCP-порта и firewall. Детали: {detail}")
+        } else {
+            anyhow::anyhow!("Не удалось подключиться к Facepunch Companion Socket. Проверьте интернет/доступ к companion-rust.facepunch.com. Детали: {detail}")
+        }
+    })?;
     let (mut sink, mut stream) = ws.split();
 
     {
@@ -538,8 +622,45 @@ mod companion_auth_tests {
 
 #[cfg(test)]
 mod safe_mode_tests {
-    use super::{background_polling_enabled, may_retry, should_reconnect};
+    use super::{
+        background_polling_enabled, may_retry, should_reconnect, should_retry_connection_error,
+        ReconnectBackoff, MAX_AUTOMATIC_RECONNECT_ATTEMPTS,
+    };
     use crate::net_policy::{NetPolicy, NetworkMode};
+    use std::time::Duration;
+
+    #[test]
+    fn short_outages_have_a_finite_exponential_retry_budget() {
+        let mut retries = ReconnectBackoff::default();
+        let delays: Vec<u64> = (0..MAX_AUTOMATIC_RECONNECT_ATTEMPTS)
+            .map(|_| retries.next_delay(Duration::from_secs(1)).unwrap().as_secs())
+            .collect();
+
+        assert_eq!(delays, vec![2, 4, 8, 16, 32]);
+        assert_eq!(retries.next_delay(Duration::from_secs(1)), None);
+    }
+
+    #[test]
+    fn a_stable_session_resets_the_retry_budget_and_delay() {
+        let mut retries = ReconnectBackoff::default();
+        assert_eq!(
+            retries.next_delay(Duration::from_secs(1)),
+            Some(Duration::from_secs(2))
+        );
+        assert_eq!(
+            retries.next_delay(Duration::from_secs(1)),
+            Some(Duration::from_secs(4))
+        );
+
+        assert_eq!(
+            retries.next_delay(Duration::from_secs(30)),
+            Some(Duration::from_secs(2))
+        );
+        for _ in 1..MAX_AUTOMATIC_RECONNECT_ATTEMPTS {
+            assert!(retries.next_delay(Duration::from_secs(1)).is_some());
+        }
+        assert_eq!(retries.next_delay(Duration::from_secs(1)), None);
+    }
 
     #[test]
     fn safe_mode_disables_background_polling() {
@@ -551,6 +672,20 @@ mod safe_mode_tests {
     fn safe_mode_disables_automatic_reconnect() {
         assert!(!should_reconnect(true));
         assert!(should_reconnect(false));
+    }
+
+    #[test]
+    fn permanent_auth_and_profile_errors_skip_retries() {
+        assert!(!should_retry_connection_error("Steam Rust+ Auth Token истёк"));
+        assert!(!should_retry_connection_error("Server ID (GUID) некорректен"));
+        assert!(!should_retry_connection_error("Facepunch HTTP 403"));
+        assert!(!should_retry_connection_error("Facepunch HTTP 404"));
+    }
+
+    #[test]
+    fn transient_network_errors_are_retried() {
+        assert!(should_retry_connection_error("Истекло время ожидания подключения Rust+"));
+        assert!(should_retry_connection_error("connection reset by peer"));
     }
 
     #[test]
@@ -569,4 +704,3 @@ mod safe_mode_tests {
         assert!(!may_retry(&policy), "pending reconnect must be cancelled");
     }
 }
-
