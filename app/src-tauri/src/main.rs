@@ -1212,12 +1212,6 @@ async fn detect_game_server(
     }
 
     let q = query.trim().to_string();
-    let is_ip = !q.is_empty()
-        && q.split('.').count() == 4
-        && q.split('.').all(|part| {
-            !part.is_empty() && part.chars().all(|ch| ch.is_ascii_digit())
-        });
-
     // The local active-session log is authoritative for the game endpoint.
     // Never let an old BattleMetrics result, netstat CDN socket or old
     // CrashSessionMarker silently replace the address from the current log.
@@ -1246,7 +1240,7 @@ async fn detect_game_server(
     // Search by server name only when no usable active local log was found.
     // BattleMetrics may expose rust_app_port; otherwise we show an estimate,
     // never claim that game-port + 67 is the exact Rust+ port.
-    if !q.is_empty() && !is_ip {
+    if !q.is_empty() {
         let q_enc: String = url::form_urlencoded::Serializer::new(String::new())
             .append_pair("filter[game]", "rust")
             .append_pair("filter[search]", &q)
@@ -1262,7 +1256,7 @@ async fn detect_game_server(
         if resp.status().as_u16() == 403 {
             return Ok(serde_json::json!({
                 "ok": false,
-                "message": "❌ BattleMetrics не разрешил поиск по названию. Запустите Rust и подключитесь к серверу, затем повторите поиск из активного игрового лога."
+                "message": "❌ BattleMetrics не разрешил поиск по запросу. Запустите Rust и подключитесь к серверу, затем повторите поиск из активного игрового лога."
             }));
         }
         let js: serde_json::Value = resp
@@ -1288,7 +1282,7 @@ async fn detect_game_server(
                         .or_else(|| value.as_str().and_then(|text| text.parse::<u64>().ok()))
                 })
                 .and_then(|value| u16::try_from(value).ok())
-                .filter(|port| *port > 0);
+                .filter(|port| *port >= 10000);
             let estimated_app_port = game_port.and_then(estimated_rustplus_port);
             let name = attr
                 .get("name")
@@ -1335,7 +1329,7 @@ fn estimated_rustplus_port(game_port: u16) -> Option<u16> {
     // The client log contains only server.port, so this is a lower-bound
     // estimate unless the RCON port is known. app.info is authoritative.
     let estimate = game_port.checked_add(67)?;
-    (estimate > 0).then_some(estimate)
+    (estimate >= 10000).then_some(estimate)
 }
 
 /// Первая подключённая страница сервера (для всех живых вкладок).
