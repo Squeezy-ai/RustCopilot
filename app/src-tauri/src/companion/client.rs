@@ -58,7 +58,7 @@ fn should_retry_connection_error(message: &str) -> bool {
         "HTTP 404",
     ]
     .iter()
-    .any(|permanent| message.contains(permanent))
+    .any(|permanent| message.contains(*permanent))
 }
 
 const MAX_AUTOMATIC_RECONNECT_ATTEMPTS: u8 = 5;
