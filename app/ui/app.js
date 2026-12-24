@@ -93,6 +93,125 @@ function animationsChanged() {
   document.body.classList.toggle('no-anim', !animOn);
 })();
 
+// ---------- автоматическая настройка Rust+ ----------
+let rustPlusSetupEventsReady = false;
+let rustPlusDiagnosticsRows = [];
+
+function rustPlusSetupStatus(message) {
+  const box = $('rustplus-setup-status');
+  if (box) box.textContent = message;
+}
+
+function initRustPlusSetupEvents() {
+  if (rustPlusSetupEventsReady) return;
+  rustPlusSetupEventsReady = true;
+
+  listen('rustplus-setup-progress', (ev) => {
+    const p = ev.payload || {};
+    rustPlusSetupStatus(p.message || 'Настройка Rust+ выполняется…');
+  });
+
+  listen('rustplus-setup-login-url', (ev) => {
+    const p = ev.payload || {};
+    if (p.url) rustPlusSetupStatus('Открыл окно входа Steam. Заверши авторизацию в браузере RustCopilot.');
+  });
+
+  listen('rustplus-setup-manual-login', (ev) => {
+    const p = ev.payload || {};
+    const panel = $('rustplus-manual-login');
+    const help = $('rustplus-manual-login-help');
+    if (help) help.textContent = [p.reason || '', p.instructions || ''].filter(Boolean).join('\n\n');
+    if (panel) panel.style.display = 'block';
+    rustPlusSetupStatus('Браузер не смог автоматически передать результат Steam. Скопируй адрес rust-plus://rust-auth-session из Network и вставь его сюда.');
+  });
+
+  listen('rustplus-setup-diagnostic', (ev) => {
+    const p = ev.payload || {};
+    const box = $('rustplus-diagnostics');
+    if (!box) return;
+    if (p.host) {
+      rustPlusDiagnosticsRows.push(p);
+      const line = document.createElement('div');
+      line.textContent = `${p.ok ? '✅' : '⚠️'} ${p.label || p.host} (${p.host}:${p.port}) — ${p.message || (p.ok ? 'доступен' : 'недоступен')} · ${p.elapsedMs || 0} мс`;
+      box.appendChild(line);
+    } else if (p.total != null) {
+      const passed = Number(p.total) - Number(p.failed || 0);
+      rustPlusSetupStatus(`Проверка сети завершена: ${passed}/${p.total} TCP-проверок доступны. Это предварительная проверка; итог покажет регистрация Rust+.`);
+    }
+  });
+
+  listen('rustplus-setup-complete', async (ev) => {
+    const p = ev.payload || {};
+    try { fillConfig(await invoke('get_config')); } catch (e) {}
+    const cancel = $('rustplus-setup-cancel');
+    if (cancel) cancel.style.display = 'none';
+    const panel = $('rustplus-manual-login');
+    if (panel) panel.style.display = 'none';
+    rustPlusSetupStatus(p.message || `Данные сервера «${p.name || 'Rust'}» сохранены.`);
+    $('rustplus-login-address').value = '';
+  });
+
+  listen('rustplus-setup-error', (ev) => {
+    const p = ev.payload || {};
+    rustPlusSetupStatus(p.message || 'Ошибка автоматической настройки Rust+. Проверь доступность сети и повтори попытку.');
+    const cancel = $('rustplus-setup-cancel');
+    if (cancel) cancel.style.display = 'none';
+  });
+
+  listen('rustplus-setup-cancelled', () => {
+    rustPlusSetupStatus('Настройка Rust+ отменена.');
+    const cancel = $('rustplus-setup-cancel');
+    if (cancel) cancel.style.display = 'none';
+  });
+}
+
+async function startRustPlusSetup(reuseRegistration) {
+  if (NETWORK.mode === 'offline') {
+    rustPlusSetupStatus('Offline Mode запрещает сетевую настройку. Переключи режим на Normal или Safe.');
+    return;
+  }
+  if (NETWORK.mode === 'safe' && !confirm('Safe Mode: автоматическая настройка отправит запросы Steam, Google FCM, Expo и Facepunch. Продолжить?')) return;
+  const box = $('rustplus-diagnostics');
+  if (box) box.textContent = '';
+  rustPlusDiagnosticsRows = [];
+  const cancel = $('rustplus-setup-cancel');
+  if (cancel) cancel.style.display = 'inline-flex';
+  const panel = $('rustplus-manual-login');
+  if (panel) panel.style.display = 'none';
+  try {
+    const message = await invoke('start_rustplus_setup', { reuseRegistration });
+    rustPlusSetupStatus(message);
+  } catch (e) {
+    if (cancel) cancel.style.display = 'none';
+    rustPlusSetupStatus('Не удалось запустить настройку: ' + String(e));
+  }
+}
+
+async function diagnoseRustPlusSetup() {
+  if (NETWORK.mode === 'offline') {
+    rustPlusSetupStatus('Offline Mode запрещает сетевую диагностику. Переключи режим на Normal или Safe.');
+    return;
+  }
+  const box = $('rustplus-diagnostics');
+  if (box) box.textContent = '';
+  rustPlusDiagnosticsRows = [];
+  try { rustPlusSetupStatus(await invoke('diagnose_rustplus_setup')); }
+  catch (e) { rustPlusSetupStatus('Не удалось запустить проверку сети: ' + String(e)); }
+}
+
+async function submitRustPlusLoginAddress() {
+  const address = $('rustplus-login-address').value.trim();
+  try {
+    await invoke('submit_rustplus_login_address', { address });
+    $('rustplus-manual-login').style.display = 'none';
+    rustPlusSetupStatus('Адрес передан. Продолжаю авторизацию Steam…');
+  } catch (e) { rustPlusSetupStatus('Не удалось передать адрес: ' + String(e)); }
+}
+
+async function cancelRustPlusSetup() {
+  try { await invoke('cancel_rustplus_setup'); rustPlusSetupStatus('Останавливаю настройку Rust+…'); }
+  catch (e) { rustPlusSetupStatus(String(e)); }
+}
 // ---------- конфиг и подключение ----------
 function fillConfig(cfg) {
   CFG = cfg;
@@ -103,13 +222,16 @@ function fillConfig(cfg) {
   if (detectionInfo && s && s.ip) {
     detectionInfo.textContent =
       'Сохранён прямой Rust+ endpoint: ' + s.ip + ':' + (s.port || 28082) +
-      '. Убедитесь, что это именно app.publicip/app.port из app.info, а не адрес из игровой строки Connecting. Без прямого адреса Facepunch Companion Socket требует Server ID и отдельный действующий Steam Rust+ Auth Token.';
+      '. Это ручной legacy-режим. Автоматическое сопряжение по умолчанию использует Facepunch Companion Socket.';
+  } else if (detectionInfo && s && s.pairing_ip) {
+    detectionInfo.textContent =
+      'Последнее сопряжение из Rust: ' + s.pairing_ip + ':' + (s.pairing_port || '—') +
+      '. Адрес получен из уведомления Rust+ и сохранён отдельно; подключение использует современный Facepunch Companion Socket.';
   }
   $('srv_server_id').value = (s && s.server_id) || '';
   $('steam_id').value = (s && s.steam_id) || '';
   $('player_token').value = (s && s.player_token) || '';
-  $('companion_auth_token').value =
-    (s && s.companion_auth_token) || (cfg.fcm && cfg.fcm.auth_token) || '';
+  $('companion_auth_token').value = (s && s.companion_auth_token) || '';
   $('discord_webhook').value = cfg.notifications.discord_webhook || '';
   $('tg_token').value = cfg.notifications.telegram.bot_token || '';
   $('tg_chat').value = cfg.notifications.telegram.chat_id || '';
@@ -2008,6 +2130,7 @@ async function loadProfile(name) {
 
 // ---------- init ----------
 (async () => {
+  initRustPlusSetupEvents();
   fillConfig(await invoke('get_config'));
   const rd = await invoke('recycler_data');
   PLACES = rd.places;
