@@ -49,6 +49,42 @@ pub fn may_retry(policy: &NetPolicy) -> bool {
     policy.allow(Action::AutoConnect)
 }
 
+const MAX_AUTOMATIC_RECONNECT_ATTEMPTS: u8 = 5;
+
+/// Exponential reconnect backoff with a finite retry budget for short outages.
+/// A session that stayed connected for 30 seconds is considered healthy and
+/// resets both the delay and the retry budget.
+#[derive(Debug, Clone)]
+struct ReconnectBackoff {
+    attempts: u8,
+    next_delay: Duration,
+}
+
+impl Default for ReconnectBackoff {
+    fn default() -> Self {
+        Self {
+            attempts: 0,
+            next_delay: Duration::from_secs(2),
+        }
+    }
+}
+
+impl ReconnectBackoff {
+    fn next_delay(&mut self, session_duration: Duration) -> Option<Duration> {
+        if session_duration >= Duration::from_secs(30) {
+            self.attempts = 0;
+            self.next_delay = Duration::from_secs(2);
+        }
+        if self.attempts >= MAX_AUTOMATIC_RECONNECT_ATTEMPTS {
+            return None;
+        }
+        self.attempts += 1;
+        let delay = self.next_delay;
+        self.next_delay = (self.next_delay * 2).min(Duration::from_secs(60));
+        Some(delay)
+    }
+}
+
 pub async fn run_connection(
     profile: ServerProfile,
     state: Arc<RwLock<ServerState>>,
@@ -56,7 +92,7 @@ pub async fn run_connection(
     event_tx: mpsc::UnboundedSender<client_events::Event>,
     policy: Arc<NetPolicy>,
 ) {
-    let mut backoff = Duration::from_secs(2);
+    let mut reconnect = ReconnectBackoff::default();
     loop {
         // Offline Mode: no socket at all. The manager aborts this task, this is
         // the safety net for a task that was already running.
@@ -90,18 +126,29 @@ pub async fn run_connection(
             tracing::info!(server = %profile.name, "network policy: no automatic reconnect");
             break;
         }
-        // A connection that worked for a while should reconnect fast again.
-        if session_started.elapsed() >= Duration::from_secs(30) {
-            backoff = Duration::from_secs(2);
-        }
+        let Some(delay) = reconnect.next_delay(session_started.elapsed()) else {
+            let mut s = state.write().unwrap();
+            let reason = s
+                .last_error
+                .as_deref()
+                .unwrap_or("Соединение закрыто без подробностей");
+            s.last_error = Some(format!(
+                "{reason}. Автоматические переподключения остановлены после {MAX_AUTOMATIC_RECONNECT_ATTEMPTS} попыток. Нажми «Подключиться», чтобы попробовать снова."
+            ));
+            tracing::warn!(
+                server = %profile.name,
+                attempts = MAX_AUTOMATIC_RECONNECT_ATTEMPTS,
+                "automatic reconnect attempts exhausted"
+            );
+            break;
+        };
         // The manager aborts this task on a mode switch, which also cancels
         // this sleep. The check below covers a policy change without an abort.
-        tokio::time::sleep(backoff).await;
+        tokio::time::sleep(delay).await;
         if !may_retry(&policy) {
             tracing::info!(server = %profile.name, "network policy: backoff cancelled");
             break;
         }
-        backoff = (backoff * 2).min(Duration::from_secs(60));
     }
 }
 
@@ -538,6 +585,39 @@ mod companion_auth_tests {
 
 #[cfg(test)]
 mod safe_mode_tests {
+    use super::{
+        background_polling_enabled, may_retry, should_reconnect, ReconnectBackoff,
+        MAX_AUTOMATIC_RECONNECT_ATTEMPTS,
+    };
+    use crate::net_policy::{NetPolicy, NetworkMode};
+    use std::time::Duration;
+
+    #[test]
+    fn short_outages_have_a_finite_exponential_retry_budget() {
+        let mut retries = ReconnectBackoff::default();
+        let delays: Vec<u64> = (0..MAX_AUTOMATIC_RECONNECT_ATTEMPTS)
+            .map(|_| retries.next_delay(Duration::from_secs(1)).unwrap().as_secs())
+            .collect();
+
+        assert_eq!(delays, vec![2, 4, 8, 16, 32]);
+        assert_eq!(retries.next_delay(Duration::from_secs(1)), None);
+    }
+
+    #[test]
+    fn a_stable_session_resets_the_retry_budget_and_delay() {
+        let mut retries = ReconnectBackoff::default();
+        assert_eq!(retries.next_delay(Duration::from_secs(1)), Some(Duration::from_secs(2)));
+        assert_eq!(retries.next_delay(Duration::from_secs(1)), Some(Duration::from_secs(4)));
+
+        assert_eq!(retries.next_delay(Duration::from_secs(30)), Some(Duration::from_secs(2)));
+        for _ in 1..MAX_AUTOMATIC_RECONNECT_ATTEMPTS {
+            assert!(retries.next_delay(Duration::from_secs(1)).is_some());
+        }
+        assert_eq!(retries.next_delay(Duration::from_secs(1)), None);
+    }
+
+    #[test]
+    fn safe_mode_disables_background_polling()
     use super::{background_polling_enabled, may_retry, should_reconnect};
     use crate::net_policy::{NetPolicy, NetworkMode};
 
