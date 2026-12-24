@@ -119,7 +119,7 @@ async fn session(
         match profile.ip.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             Some(ip) => {
                 let port = profile.port.unwrap_or(28082);
-                (format!("wss://{ip}:{port}"), true, None)
+                (format!("ws://{ip}:{port}"), true, None)
             }
             None => {
                 let (url, auth) = companion_socket_auth(profile).map_err(anyhow::Error::msg)?;
@@ -140,17 +140,9 @@ async fn session(
         );
     }
 
-    // Серверы Rust используют самоподписанные сертификаты — принимаем их
-    // для прямого подключения, иначе TLS-рукопожатие всегда падает.
-    let connector = if direct {
-        let mut b = native_tls::TlsConnector::builder();
-        b.danger_accept_invalid_certs(true)
-            .danger_accept_invalid_hostnames(true);
-        Some(tokio_tungstenite::Connector::NativeTls(b.build()?))
-    } else {
-        None
-    };
-    let (ws, _resp) = tokio_tungstenite::connect_async_tls_with_config(req, None, false, connector)
+    // Direct app.port is plain WebSocket (ws://); the Facepunch companion
+    // socket uses TLS (wss://). connect_async selects the transport from URL.
+    let (ws, _resp) = tokio_tungstenite::connect_async(req)
         .await
         .map_err(|error| {
             let detail = error.to_string();
