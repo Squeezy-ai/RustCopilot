@@ -61,6 +61,12 @@ pub struct ServerProfile {
     pub ip: Option<String>,
     #[serde(default)]
     pub port: Option<u16>,
+    /// Server address and companion port received from the authoritative in-game pairing push.
+    /// Stored separately from `ip`/`port`, which select the legacy direct WebSocket path.
+    #[serde(default)]
+    pub pairing_ip: Option<String>,
+    #[serde(default)]
+    pub pairing_port: Option<u16>,
     /// Steam Rust+ companion auth token from Steam login (not player_token).
     /// Required for the current Facepunch companion socket; expires after 14 days.
     #[serde(default)]
@@ -474,6 +480,8 @@ theme = "PRO Dark"
             steam_id: 76561198000000000,
             ip: None,
             port: None,
+            pairing_ip: None,
+            pairing_port: None,
             companion_auth_token: None,
             demo: false,
             enabled: true,
