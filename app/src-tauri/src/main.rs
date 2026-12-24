@@ -1333,23 +1333,58 @@ fn detect_rust_server_from_logs() -> Option<(String, String)> {
         }
     }
 
-    // 2. Логи игры: последняя строка Connected/Connecting to ip:port.
+    // 2. Логи игры: legacy Player.log и новый Ferrite Rust\local\logs\client-*.log.
     let mut candidates: Vec<std::path::PathBuf> = vec![
-        dirs_local_low().join("Facepunch Studios LTD\\Rust\\Player.log"),
-        dirs_local_low().join("Facepunch Studios LTD\\Rust\\output_log.txt"),
+        dirs_local_low().join("Facepunch Studios LTD\Rust\Player.log"),
+        dirs_local_low().join("Facepunch Studios LTD\Rust\output_log.txt"),
     ];
     if let Ok(steam) = std::env::var("ProgramFiles(x86)") {
-        candidates.push(std::path::PathBuf::from(&steam).join("Steam\\steamapps\\common\\Rust\\Player.log"));
+        let rust_dir = std::path::PathBuf::from(&steam).join("Steam\steamapps\common\Rust");
+        candidates.push(rust_dir.join("Player.log"));
+
+        // Ferrite writes connection details to rotating client-*.log files.
+        let log_dir = rust_dir.join("local").join("logs");
+        if let Ok(entries) = std::fs::read_dir(log_dir) {
+            let mut logs: Vec<(std::time::SystemTime, std::path::PathBuf)> = entries
+                .filter_map(Result::ok)
+                .filter_map(|entry| {
+                    let path = entry.path();
+                    let is_client_log = path.file_name()
+                        .and_then(|n| n.to_str())
+                        .map(|n| n.starts_with("client-") && n.ends_with(".log"))
+                        .unwrap_or(false);
+                    if !is_client_log { return None; }
+                    let modified = entry.metadata().ok()?.modified().ok()?;
+                    Some((modified, path))
+                })
+                .collect();
+            logs.sort_by(|a, b| b.0.cmp(&a.0));
+            candidates.extend(logs.into_iter().take(10).map(|(_, path)| path));
+        }
     }
-    let re = regex::Regex::new(r"(?i)(?:Connected to|Connecting to|client\.connect)\s+(\d+\.\d+\.\d+\.\d+):(\d+)").ok()?;
-    for path in candidates.drain(..) {
-        if !path.exists() { continue; }
+
+    // Legacy Unity messages and Ferrite's "Connecting: IP:PORT (Raknet)"
+    // / CrashSessionMarker JSON serverAddress are both supported.
+    let re = regex::Regex::new(
+        r#"(?i)(?:Connected\s+to|Connecting(?:\s+to)?|client\.connect)\s*:?\s*(\d{1,3}(?:\.\d{1,3}){3}):(\d+)|"serverAddress"\s*:\s*"(\d{1,3}(?:\.\d{1,3}){3}):(\d+)""#
+    ).ok()?;
+    for path in candidates {
         if let Ok(data) = std::fs::read(&path) {
             let tail_off = data.len().saturating_sub(400_000);
             let tail = String::from_utf8_lossy(&data[tail_off..]);
             if let Some(m) = re.captures_iter(&tail).last() {
-                let gp: i64 = m[2].parse().ok()?;
-                return Some((m[1].to_string(), app_port_from_game(gp).to_string()));
+                let (ip, port) = if let (Some(ip), Some(port)) = (m.get(1), m.get(2)) {
+                    (ip.as_str(), port.as_str())
+                } else if let (Some(ip), Some(port)) = (m.get(3), m.get(4)) {
+                    (ip.as_str(), port.as_str())
+                } else {
+                    continue;
+                };
+                let gp: i64 = match port.parse() {
+                    Ok(port) if (1..=65535).contains(&port) => port,
+                    _ => continue,
+                };
+                return Some((ip.to_string(), app_port_from_game(gp).to_string()));
             }
         }
     }
