@@ -18,6 +18,7 @@ mod net_policy;
 mod power;
 mod recycler;
 mod servers;
+mod server_detection;
 mod timers;
 mod tracker;
 mod tweaks;
@@ -1198,7 +1199,9 @@ async fn test_telegram(
     Ok("✅ Тестовое сообщение отправлено в Telegram!".into())
 }
 
-/// Детект игрового сервера: по имени через BattleMetrics или из процессов/логов Rust.
+/// Detect the active game endpoint from local Rust logs, or search a server name
+/// in BattleMetrics as a fallback. The game endpoint is NOT assumed to be the
+/// Rust+ Companion endpoint (app.publicip/app.port can be customized).
 #[tauri::command]
 async fn detect_game_server(
     state: State<'_, AppState>,
@@ -1207,12 +1210,42 @@ async fn detect_game_server(
     if !state.policy.allow(Action::ServerLookup) {
         return Err(servers::offline_error());
     }
+
     let q = query.trim().to_string();
     let is_ip = !q.is_empty()
         && q.split('.').count() == 4
-        && q.split('.').all(|p| p.chars().all(|c| c.is_ascii_digit()) && !p.is_empty());
+        && q.split('.').all(|part| {
+            !part.is_empty() && part.chars().all(|ch| ch.is_ascii_digit())
+        });
 
-    // Поиск по имени в BattleMetrics (API стал платным — часто вернёт 403).
+    // The local active-session log is authoritative for the game endpoint.
+    // Never let an old BattleMetrics result, netstat CDN socket or old
+    // CrashSessionMarker silently replace the address from the current log.
+    if let Some(found) = server_detection::detect_current_game_server() {
+        let estimated_app_port = estimated_rustplus_port(found.port);
+        let marker_note = if found.marker_only {
+            " Это только JSON-маркер сессии, адрес нужно перепроверить."
+        } else {
+            ""
+        };
+        return Ok(serde_json::json!({
+            "ok": true,
+            "game_ip": found.ip,
+            "game_port": found.port,
+            "source": found.source,
+            "confidence": found.confidence,
+            "marker_only": found.marker_only,
+            "estimated_app_port": estimated_app_port,
+            "message": format!(
+                "✅ Найден игровой сервер: {}:{}\nИсточник: {}\nТочность: {}.{}",
+                found.ip, found.port, found.source, found.confidence, marker_note
+            )
+        }));
+    }
+
+    // Search by server name only when no usable active local log was found.
+    // BattleMetrics may expose rust_app_port; otherwise we show an estimate,
+    // never claim that game-port + 67 is the exact Rust+ port.
     if !q.is_empty() && !is_ip {
         let q_enc: String = url::form_urlencoded::Serializer::new(String::new())
             .append_pair("filter[game]", "rust")
@@ -1229,25 +1262,60 @@ async fn detect_game_server(
         if resp.status().as_u16() == 403 {
             return Ok(serde_json::json!({
                 "ok": false,
-                "message": "❌ Поиск по названию недоступен: BattleMetrics закрыл API (нужна платная подписка).\nЗапустите Rust и зайдите на сервер, затем нажмите «Найти сервер из игры», либо введите IP сервера вручную."
+                "message": "❌ BattleMetrics не разрешил поиск по названию. Запустите Rust и подключитесь к серверу, затем повторите поиск из активного игрового лога."
             }));
         }
-        let js: serde_json::Value = resp.json().await.map_err(|e| format!("❌ Ошибка поиска: {e}"))?;
+        let js: serde_json::Value = resp
+            .json()
+            .await
+            .map_err(|e| format!("❌ Ошибка поиска: {e}"))?;
         if let Some(attr) = js["data"][0]["attributes"].as_object() {
-            let ip = attr.get("ip").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let game_ip = attr
+                .get("ip")
+                .and_then(|value| value.as_str())
+                .unwrap_or("")
+                .to_string();
+            let game_port = attr
+                .get("port")
+                .and_then(|value| value.as_u64())
+                .and_then(|value| u16::try_from(value).ok());
             let details = attr.get("details").cloned().unwrap_or_default();
-            let app_port = details
+            let exact_app_port = details
                 .get("rust_app_port")
-                .and_then(|v| v.as_i64())
-                .map(|p| p.to_string())
-                .unwrap_or_else(|| {
-                    let gp = attr.get("port").and_then(|v| v.as_i64()).unwrap_or(28015);
-                    app_port_from_game(gp).to_string()
-                });
-            let name = attr.get("name").and_then(|v| v.as_str()).unwrap_or(&q).to_string();
+                .and_then(|value| {
+                    value
+                        .as_u64()
+                        .or_else(|| value.as_str().and_then(|text| text.parse::<u64>().ok()))
+                })
+                .and_then(|value| u16::try_from(value).ok())
+                .filter(|port| *port >= 10000);
+            let estimated_app_port = game_port.and_then(estimated_rustplus_port);
+            let name = attr
+                .get("name")
+                .and_then(|value| value.as_str())
+                .unwrap_or(&q)
+                .to_string();
+            let app_note = match exact_app_port {
+                Some(port) => format!("BattleMetrics сообщает Rust+ app.port: {port}."),
+                None => format!(
+                    "Точный app.port неизвестен; стандартная оценка: {}. Проверьте app.info.",
+                    estimated_app_port
+                        .map(|port| port.to_string())
+                        .unwrap_or_else(|| "недоступна".into())
+                ),
+            };
             return Ok(serde_json::json!({
-                "ok": true, "ip": ip, "port": app_port,
-                "message": format!("✅ Найден: {name}\nIP: {ip} | Порт приложения: {app_port}")
+                "ok": true,
+                "game_ip": game_ip,
+                "game_port": game_port,
+                "source": "BattleMetrics",
+                "confidence": "средняя — сервер найден по названию",
+                "exact_app_port": exact_app_port,
+                "estimated_app_port": estimated_app_port,
+                "message": format!(
+                    "✅ Найден сервер: {name}\nИгровой endpoint: {game_ip}:{}\n{app_note}\nIP Rust+ может отличаться из-за app.publicip.",
+                    game_port.map(|port| port.to_string()).unwrap_or_else(|| "?".into())
+                )
             }));
         }
         return Ok(serde_json::json!({
@@ -1256,148 +1324,18 @@ async fn detect_game_server(
         }));
     }
 
-    // Из запущенной игры (netstat) или логов.
-    if let Some((ip, port)) = detect_rust_server_from_logs() {
-        return Ok(serde_json::json!({
-            "ok": true, "ip": ip, "port": port,
-            "message": format!("✅ Найден сервер из игры: {ip} (порт приложения: {port})")
-        }));
-    }
     Ok(serde_json::json!({
         "ok": false,
-        "message": "❌ Сервер не найден. Убедитесь, что вы зашли на сервер в Rust, или введите название сервера."
+        "message": "❌ Не удалось подтвердить активное подключение. Запустите Rust и зайдите на сервер. Старый IP/порт в настройках оставлен без изменений."
     }))
 }
 
-fn app_port_from_game(game_port: i64) -> i64 {
-    if game_port == 28015 { 28082 } else { game_port + 67 }
-}
-
-/// IP и порт приложения из netstat запущенного RustClient или из логов игры.
-fn detect_rust_server_from_logs() -> Option<(String, String)> {
-    use std::process::Command;
-    #[cfg(windows)]
-    use std::os::windows::process::CommandExt as _;
-    #[cfg(windows)]
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
-    // 1. Активная игра: поддерживаем legacy Rust и новый Ferrite-клиент.
-    // tasklist без фильтра нужен, чтобы собрать PID всех возможных процессов игры.
-    let mut pids: Vec<String> = Vec::new();
-    #[cfg(windows)]
-    let tl = Command::new("tasklist")
-        .args(["/FO", "CSV", "/NH"])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output();
-    #[cfg(not(windows))]
-    let tl = Command::new("tasklist").output();
-    if let Ok(out) = tl {
-        let s = String::from_utf8_lossy(&out.stdout);
-        for line in s.lines() {
-            let parts: Vec<&str> = line.split('"').collect();
-            if parts.len() > 3 {
-                let image_name = parts[1].to_ascii_lowercase();
-                if matches!(image_name.as_str(), "rustclient.exe" | "ferrite-client.exe" | "rust.exe") {
-                    let pid = parts[3].trim();
-                    if !pids.iter().any(|existing| existing == pid) {
-                        pids.push(pid.to_string());
-                    }
-                }
-            }
-        }
-    }
-    // 2. Логи игры: legacy Player.log и новый Ferrite Rust\local\logs\client-*.log.
-    let mut candidates: Vec<std::path::PathBuf> = Vec::new();
-    if let Ok(steam) = std::env::var("ProgramFiles(x86)") {
-        let rust_dir = std::path::PathBuf::from(&steam).join("Steam").join("steamapps").join("common").join("Rust");
-        candidates.push(rust_dir.join("Player.log"));
-
-        // Ferrite writes connection details to rotating client-*.log files.
-        let log_dir = rust_dir.join("local").join("logs");
-        if let Ok(entries) = std::fs::read_dir(log_dir) {
-            let mut logs: Vec<(std::time::SystemTime, std::path::PathBuf)> = entries
-                .filter_map(Result::ok)
-                .filter_map(|entry| {
-                    let path = entry.path();
-                    let is_client_log = path.file_name()
-                        .and_then(|n| n.to_str())
-                        .map(|n| n.starts_with("client-") && n.ends_with(".log"))
-                        .unwrap_or(false);
-                    if !is_client_log { return None; }
-                    let modified = entry.metadata().ok()?.modified().ok()?;
-                    Some((modified, path))
-                })
-                .collect();
-            logs.sort_by(|a, b| b.0.cmp(&a.0));
-            candidates.extend(logs.into_iter().take(10).map(|(_, path)| path));
-        }
-    }
-
-    // Keep legacy logs as a fallback; Ferrite logs must be checked first.
-    candidates.push(dirs_local_low().join("Facepunch Studios LTD").join("Rust").join("Player.log"));
-    candidates.push(dirs_local_low().join("Facepunch Studios LTD").join("Rust").join("output_log.txt"));
-
-    // Prefer actual connection events over CrashSessionMarker: the marker can
-    // describe a previous/crashed session and must never override a fresh Connecting line.
-    let connecting_re = regex::Regex::new(
-        r#"(?i)(?:Connected\s+to|Connecting(?:\s+to)?|client\.connect)\s*:?\s*(\d{1,3}(?:\.\d{1,3}){3}):(\d+)"#
-    ).ok()?;
-    let marker_re = regex::Regex::new(
-        r#""serverAddress"\s*:\s*"(\d{1,3}(?:\.\d{1,3}){3}):(\d+)""#
-    ).ok()?;
-    for path in &candidates {
-        if let Ok(data) = std::fs::read(path) {
-            let tail_off = data.len().saturating_sub(400_000);
-            let tail = String::from_utf8_lossy(&data[tail_off..]);
-            // Fresh Connecting/Connected events always take priority.
-            let connection = connecting_re.captures_iter(&tail).last();
-            let marker = if connection.is_none() { marker_re.captures_iter(&tail).last() } else { None };
-            if let Some(m) = connection.or(marker) {
-                let (ip, port) = (m.get(1)?.as_str(), m.get(2)?.as_str());
-                let gp: i64 = match port.parse() {
-                    Ok(port) if (1..=65468).contains(&port) => port,
-                    _ => continue,
-                };
-                return Some((ip.to_string(), app_port_from_game(gp).to_string()));
-            }
-        }
-    }
-
-    // Netstat is only a fallback: it can contain unrelated CDN/game-service
-    // connections and must not override the explicit server address in the log.
-    if !pids.is_empty() {
-        #[cfg(windows)]
-        let ns = Command::new("netstat").arg("-ano").creation_flags(CREATE_NO_WINDOW).output();
-        #[cfg(not(windows))]
-        let ns = Command::new("netstat").arg("-ano").output();
-        if let Ok(out) = ns {
-            let s = String::from_utf8_lossy(&out.stdout);
-            for line in s.lines() {
-                let parts: Vec<&str> = line.split_whitespace().collect();
-                if parts.len() >= 4 && pids.iter().any(|p| p == parts.last().unwrap()) {
-                    let remote = parts[2];
-                    if let Some((ip, port)) = remote.rsplit_once(':') {
-                        if let Ok(gp) = port.parse::<i64>() {
-                            let private = ip.starts_with("127.")
-                                || ip.starts_with("0.")
-                                || ip.starts_with("192.168.")
-                                || ip.starts_with("10.");
-                            if !private && (27000..=29500).contains(&gp) {
-                                return Some((ip.to_string(), app_port_from_game(gp).to_string()));
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-    None
-}
-
-fn dirs_local_low() -> std::path::PathBuf {
-    std::env::var("USERPROFILE")
-        .map(|p| std::path::PathBuf::from(p).join("AppData\\LocalLow"))
-        .unwrap_or_default()
+fn estimated_rustplus_port(game_port: u16) -> Option<u16> {
+    // Facepunch default: max(server.port, rcon.port) + 67.
+    // The client log contains only server.port, so this is a lower-bound
+    // estimate unless the RCON port is known. app.info is authoritative.
+    let estimate = game_port.checked_add(67)?;
+    (estimate >= 10000).then_some(estimate)
 }
 
 /// Первая подключённая страница сервера (для всех живых вкладок).
