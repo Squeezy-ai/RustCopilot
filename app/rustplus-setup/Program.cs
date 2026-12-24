@@ -1,0 +1,208 @@
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using RustPlusApi.Fcm.Data;
+using RustPlusApi.Fcm.Registration;
+using RustPlusApi.Fcm.Registration.Steps;
+
+namespace RustCopilot.RustPlusSetup;
+
+internal sealed record StoredRegistration(Credentials Credentials, string SteamId);
+
+internal static class Program
+{
+    private static readonly byte[] Entropy = Encoding.UTF8.GetBytes("RustCopilotPro-FCM-v1");
+    private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+    private static string _stage = "Запуск";
+
+    private static void Emit(string type, object payload)
+    {
+        // stdout is a machine-readable NDJSON channel. Never write secrets to stderr/logs.
+        Console.Out.WriteLine(JsonSerializer.Serialize(new { type, payload }, JsonOptions));
+        Console.Out.Flush();
+    }
+
+    private static void Status(string stage, string message)
+    {
+        _stage = stage;
+        Emit("status", new { stage, message });
+    }
+
+    private static string StatePath(string stateDir) => Path.Combine(stateDir, "rustplus-fcm.dat");
+
+    private static void SaveRegistration(string stateDir, Credentials credentials, ulong steamId)
+    {
+        Directory.CreateDirectory(stateDir);
+        var json = JsonSerializer.Serialize(new StoredRegistration(credentials, steamId.ToString()), JsonOptions);
+        var protectedBytes = ProtectedData.Protect(Encoding.UTF8.GetBytes(json), Entropy, DataProtectionScope.CurrentUser);
+        File.WriteAllBytes(StatePath(stateDir), protectedBytes);
+    }
+
+    private static StoredRegistration LoadRegistration(string stateDir)
+    {
+        var path = StatePath(stateDir);
+        if (!File.Exists(path))
+            throw new InvalidOperationException("Сначала выполните полную настройку Rust+ через Steam.");
+        var protectedBytes = File.ReadAllBytes(path);
+        var json = Encoding.UTF8.GetString(ProtectedData.Unprotect(protectedBytes, Entropy, DataProtectionScope.CurrentUser));
+        return JsonSerializer.Deserialize<StoredRegistration>(json, JsonOptions)
+            ?? throw new InvalidOperationException("Не удалось прочитать сохранённую регистрацию Rust+.");
+    }
+
+    private static async Task<int> DiagnoseAsync(CancellationToken cancellationToken)
+    {
+        Status("network", "Проверяю доступность служб Steam, Google FCM, Expo и Facepunch…");
+        var endpoints = new (string Host, int Port, string Label)[]
+        {
+            ("steamcommunity.com", 443, "Steam login"),
+            ("firebaseinstallations.googleapis.com", 443, "Firebase registration"),
+            ("exp.host", 443, "Expo push registration"),
+            ("mtalk.google.com", 5228, "Google FCM push channel"),
+            ("companion-rust.facepunch.com", 443, "Facepunch Companion"),
+        };
+
+        var results = new List<object>();
+        foreach (var endpoint in endpoints)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            try
+            {
+                using var client = new TcpClient();
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                timeout.CancelAfter(TimeSpan.FromSeconds(5));
+                await client.ConnectAsync(endpoint.Host, endpoint.Port, timeout.Token);
+                timer.Stop();
+                results.Add(new { host = endpoint.Host, port = endpoint.Port, label = endpoint.Label, ok = true, elapsedMs = timer.ElapsedMilliseconds, message = "TCP доступен" });
+            }
+            catch (Exception ex) when (ex is SocketException or OperationCanceledException or IOException)
+            {
+                timer.Stop();
+                var message = ex is OperationCanceledException && !cancellationToken.IsCancellationRequested
+                    ? "Тайм-аут соединения"
+                    : ex is SocketException socket ? socket.SocketErrorCode.ToString() : "Соединение не установлено";
+                results.Add(new { host = endpoint.Host, port = endpoint.Port, label = endpoint.Label, ok = false, elapsedMs = timer.ElapsedMilliseconds, message });
+            }
+            Emit("diagnostic", results[^1]);
+        }
+
+        var failed = results.Count(x => x.GetType().GetProperty("ok")?.GetValue(x) as bool? == false);
+        Emit("diagnostics_complete", new { total = results.Count, failed });
+        return 0; // A blocked diagnostic port is a warning, not proof the API is unusable.
+    }
+
+    private static async Task EmitPairingAsync(
+        string stateDir,
+        Credentials credentials,
+        string steamId,
+        string? authToken,
+        CancellationToken cancellationToken)
+    {
+        Status("pairing", "Ожидаю уведомление о сопряжении. Открой Rust, зайди на сервер и выбери «Pair with Server» в меню Rust+.");
+        using var listener = new PairingListener(credentials);
+        listener.Listening += (_, _) =>
+            Status("listening", "Канал уведомлений подключён. Теперь нажми «Pair with Server» в Rust.");
+        var pairing = await listener.WaitForServerPairingAsync(cancellationToken);
+
+        if (pairing.ServerId == Guid.Empty)
+            throw new InvalidOperationException("Уведомление получено, но Facepunch не передал Server ID. Повтори сопряжение.");
+        if (pairing.PlayerId.ToString() != steamId)
+            throw new InvalidOperationException("Сервер прислал другой SteamID. Проверь, что Rust запущен под тем же аккаунтом Steam.");
+
+        Emit("paired", new
+        {
+            ip = pairing.Ip,
+            port = pairing.Port,
+            playerId = pairing.PlayerId.ToString(),
+            playerToken = pairing.PlayerToken,
+            serverId = pairing.ServerId.ToString("D"),
+            name = pairing.Name,
+            steamAuthToken = authToken,
+        });
+    }
+
+    private static async Task<int> RunAsync(string[] args, CancellationToken cancellationToken)
+    {
+        var mode = args.FirstOrDefault(x => x.StartsWith("--", StringComparison.Ordinal)) ?? "--setup";
+        var stateIndex = Array.IndexOf(args, "--state-dir");
+        var stateDir = stateIndex >= 0 && stateIndex + 1 < args.Length
+            ? Path.GetFullPath(args[stateIndex + 1])
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "RustCopilotPro");
+
+        if (mode == "--diagnose")
+            return await DiagnoseAsync(cancellationToken);
+
+        if (mode == "--pair-existing")
+        {
+            Status("loading", "Загружаю сохранённую регистрацию Rust+…");
+            var stored = LoadRegistration(stateDir);
+            await EmitPairingAsync(stateDir, stored.Credentials, stored.SteamId, null, cancellationToken);
+            return 0;
+        }
+
+        if (mode != "--setup")
+            throw new ArgumentException("Неизвестный режим помощника Rust+.");
+
+        Status("gcm", "Шаг 1/3: регистрирую виртуальное Android-устройство в Google FCM…");
+        var registration = new FcmRegistration
+        {
+            SteamLoginOptions = new SteamLoginOptions
+            {
+                ReadPastedAddress = async (reason, ct) =>
+                {
+                    Emit("manual_login_required", new
+                    {
+                        reason,
+                        instructions = SteamLoginService.PasteInstructions,
+                    });
+                    return await Console.In.ReadLineAsync(ct) ?? string.Empty;
+                },
+            },
+        };
+
+        var credentials = await registration.AcquireCredentialsAsync(cancellationToken);
+
+        Status("steam", "Шаг 2/3: открываю окно Steam. Войди в нужный аккаунт и подтверди Steam Guard, если потребуется.");
+        var steamLogin = await registration.RegisterWithRustPlusAsync(
+            credentials,
+            onLoginUrl: url => Emit("login_url", new { url }),
+            cancellationToken: cancellationToken);
+
+        SaveRegistration(stateDir, credentials, steamLogin.SteamId);
+        Status("registered", "Устройство Rust+ зарегистрировано. Сохранил FCM-данные с защитой Windows DPAPI.");
+
+        await EmitPairingAsync(stateDir, credentials, steamLogin.SteamId.ToString(), steamLogin.Token, cancellationToken);
+        return 0;
+    }
+
+    public static async Task<int> Main(string[] args)
+    {
+        using var cts = new CancellationTokenSource();
+        Console.CancelKeyPress += (_, e) =>
+        {
+            e.Cancel = true;
+            cts.Cancel();
+        };
+
+        try
+        {
+            return await RunAsync(args, cts.Token);
+        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
+        {
+            Emit("cancelled", new { message = "Настройка отменена." });
+            return 2;
+        }
+        catch (Exception ex)
+        {
+            // Do not surface raw exception data: upstream HTTP errors may contain credential material.
+            Emit("error", new
+            {
+                stage = _stage,
+                message = $"Не удалось выполнить этап «{_stage}» ({ex.GetType().Name}). Проверь подключение к сети и повтори попытку.",
+            });
+            return 1;
+        }
+    }
+}
