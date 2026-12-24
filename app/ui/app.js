@@ -140,6 +140,27 @@ function initRustPlusSetupEvents() {
     }
   });
 
+  listen('rustplus-setup-fcm-diagnostic', (ev) => {
+    const p = ev.payload || {};
+    const box = $('rustplus-diagnostics');
+    if (!box) return;
+    const labels = {
+      LogConnectFailed: 'Ошибка соединения с Google FCM',
+      LogReceiveLoopFaulted: 'Остановилось чтение сообщений Google FCM',
+      LogNoAppData: 'FCM прислал сообщение без данных приложения',
+      LogNotRustNotification: 'FCM прислал уведомление не в формате Rust+',
+      LogNullNotificationBody: 'Не удалось разобрать тело уведомления',
+      LogUnknownChannel: 'Получен неизвестный канал уведомлений',
+      LogUnknownPairingType: 'Получен неизвестный тип сопряжения',
+      LogUnknownEntityType: 'Получен неизвестный тип устройства',
+      LogUnrecognizedTag: 'Получен неизвестный элемент протокола FCM',
+    };
+    const line = document.createElement('div');
+    line.textContent = '⚠️ FCM: ' + (labels[p.eventName] || 'диагностическое предупреждение') +
+      ` (${p.level || 'warning'}, ${p.category || 'FCM'})`;
+    box.appendChild(line);
+  });
+
   listen('rustplus-setup-complete', async (ev) => {
     const p = ev.payload || {};
     try { fillConfig(await invoke('get_config')); } catch (e) {}
