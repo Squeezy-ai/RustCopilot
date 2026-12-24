@@ -61,6 +61,10 @@ pub struct ServerProfile {
     pub ip: Option<String>,
     #[serde(default)]
     pub port: Option<u16>,
+    /// Steam Rust+ companion auth token from Steam login (not player_token).
+    /// Required for the current Facepunch companion socket; expires after 14 days.
+    #[serde(default)]
+    pub companion_auth_token: Option<String>,
     /// Demo profile: no network at all, synthetic data for trying the app.
     #[serde(default)]
     pub demo: bool,
@@ -470,6 +474,7 @@ theme = "PRO Dark"
             steam_id: 76561198000000000,
             ip: None,
             port: None,
+            companion_auth_token: None,
             demo: false,
             enabled: true,
         });
