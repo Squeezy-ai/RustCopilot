@@ -1281,11 +1281,12 @@ fn detect_rust_server_from_logs() -> Option<(String, String)> {
     #[cfg(windows)]
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-    // 1. Активная игра: netstat по PID RustClient.exe.
+    // 1. Активная игра: поддерживаем legacy Rust и новый Ferrite-клиент.
+    // tasklist без фильтра нужен, чтобы собрать PID всех возможных процессов игры.
     let mut pids: Vec<String> = Vec::new();
     #[cfg(windows)]
     let tl = Command::new("tasklist")
-        .args(["/FI", "IMAGENAME eq RustClient.exe", "/FO", "CSV", "/NH"])
+        .args(["/FO", "CSV", "/NH"])
         .creation_flags(CREATE_NO_WINDOW)
         .output();
     #[cfg(not(windows))]
@@ -1293,10 +1294,14 @@ fn detect_rust_server_from_logs() -> Option<(String, String)> {
     if let Ok(out) = tl {
         let s = String::from_utf8_lossy(&out.stdout);
         for line in s.lines() {
-            if line.to_ascii_lowercase().contains("rustclient.exe") {
-                let parts: Vec<&str> = line.split('"').collect();
-                if parts.len() > 3 {
-                    pids.push(parts[3].to_string());
+            let parts: Vec<&str> = line.split('"').collect();
+            if parts.len() > 3 {
+                let image_name = parts[1].to_ascii_lowercase();
+                if matches!(image_name.as_str(), "rustclient.exe" | "ferrite-client.exe" | "rust.exe") {
+                    let pid = parts[3].trim();
+                    if !pids.iter().any(|existing| existing == pid) {
+                        pids.push(pid.to_string());
+                    }
                 }
             }
         }
