@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Channels;
+using Microsoft.Extensions.Logging;
 using RustPlusApi.Fcm.Data;
 using RustPlusApi.Fcm.Registration;
 using RustPlusApi.Fcm.Registration.Steps;
@@ -14,6 +15,48 @@ internal sealed class SetupException(string message) : Exception(message);
 
 internal static class Program
 {
+    private sealed class SetupLoggerFactory : ILoggerFactory
+    {
+        public ILogger CreateLogger(string categoryName) => new SetupLogger(categoryName);
+        public void AddProvider(ILoggerProvider provider) { }
+        public void Dispose() { }
+    }
+
+    private sealed class SetupLogger(string categoryName) : ILogger
+    {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => EmptyScope.Instance;
+
+        public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Warning;
+
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter)
+            where TState : notnull
+        {
+            if (!IsEnabled(logLevel))
+                return;
+
+            // Event names/categories are safe diagnostic metadata. Do not format state or exception:
+            // upstream payloads and transport errors may contain credential material.
+            Emit("fcm_diagnostic", new
+            {
+                level = logLevel.ToString(),
+                category = categoryName,
+                eventName = eventId.Name ?? "unknown",
+                eventId = eventId.Id,
+            });
+        }
+    }
+
+    private sealed class EmptyScope : IDisposable
+    {
+        public static readonly EmptyScope Instance = new();
+        public void Dispose() { }
+    }
+
     private static readonly byte[] Entropy = Encoding.UTF8.GetBytes("RustCopilotPro-FCM-v1");
     private const string CancelCommand = "__RUSTCOPILOT_CANCEL_SETUP__";
     private static readonly Channel<string> InputLines = Channel.CreateUnbounded<string>();
@@ -147,7 +190,8 @@ internal static class Program
         CancellationToken cancellationToken)
     {
         Status("pairing", "Ожидаю уведомление о сопряжении. Открой Rust, зайди на сервер и выбери «Pair with Server» в меню Rust+.");
-        using var listener = new PairingListener(credentials);
+        using var loggerFactory = new SetupLoggerFactory();
+        using var listener = new PairingListener(credentials, loggerFactory: loggerFactory);
         listener.Listening += (_, _) =>
             Status("listening", "Канал уведомлений подключён. Теперь нажми «Pair with Server» в Rust.");
         var pairing = await listener.WaitForServerPairingAsync(cancellationToken);
