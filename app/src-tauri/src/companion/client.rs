@@ -162,7 +162,7 @@ pub async fn run_connection(
                 .as_deref()
                 .unwrap_or("Соединение закрыто без подробностей");
             s.last_error = Some(format!(
-                "{reason}. Автоматические переподключения остановлены после {MAX_AUTOMATIC_RECONNECT_ATTEMPTS} попыток. Нажми «Подключиться», чтобы попробовать снова."
+                "{reason}. Автоматические переподключения остановлены после {MAX_AUTOMATIC_RECONNECT_ATTEMPTS} повторных попыток. Повтори подключение вручную."
             ));
             tracing::warn!(
                 server = %profile.name,
