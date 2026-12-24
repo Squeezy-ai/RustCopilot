@@ -48,7 +48,7 @@ mod companion_auth_token {
         }
     }
 
-    fn protect(token: &str) -> Result<String, String> {
+    pub(super) fn protect(token: &str) -> Result<String, String> {
         #[cfg(windows)]
         {
             use base64::engine::general_purpose::STANDARD;
