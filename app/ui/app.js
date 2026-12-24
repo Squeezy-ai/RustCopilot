@@ -252,7 +252,11 @@ function fillConfig(cfg) {
   $('srv_server_id').value = (s && s.server_id) || '';
   $('steam_id').value = (s && s.steam_id) || '';
   $('player_token').value = (s && s.player_token) || '';
-  $('companion_auth_token').value = (s && s.companion_auth_token) || '';
+  // Protected tokens are opaque DPAPI values in Tauri IPC; do not show them
+  // in the manual-entry field. collectConfig keeps the stored value intact.
+  const storedAuthToken = (s && s.companion_auth_token) || '';
+  $('companion_auth_token').value =
+    storedAuthToken.startsWith('dpapi:v1:') ? '' : storedAuthToken;
   $('discord_webhook').value = cfg.notifications.discord_webhook || '';
   $('tg_token').value = cfg.notifications.telegram.bot_token || '';
   $('tg_chat').value = cfg.notifications.telegram.chat_id || '';
@@ -276,7 +280,12 @@ function collectConfig() {
   const steamId = BigInt($('steam_id').value.trim() || '0').toString();
   const token = parseInt($('player_token').value) || 0;
   const serverId = $('srv_server_id').value.trim();
-  const companionAuthToken = $('companion_auth_token').value.trim();
+  const enteredAuthToken = $('companion_auth_token').value.trim();
+  const storedAuthToken = prevSrv.companion_auth_token || null;
+  const keepProtectedToken =
+    typeof storedAuthToken === 'string' && storedAuthToken.startsWith('dpapi:v1:');
+  const companionAuthToken =
+    enteredAuthToken || (keepProtectedToken ? storedAuthToken : null);
   const server = {
     ...prevSrv,
     id: prevSrv.id || crypto.randomUUID(),
