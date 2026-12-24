@@ -165,7 +165,14 @@ fn discover_log_candidates() -> Vec<LogCandidate> {
                 let is_client_log = path
                     .file_name()
                     .and_then(|name| name.to_str())
-                    .map(|name| name.starts_with("client-") && name.ends_with(".log"))
+                    // The primary client log contains connection events. Its
+                    // sibling .stderr.log can be newer but usually has only
+                    // error output, so it must not shadow the useful log.
+                    .map(|name| {
+                        name.starts_with("client-")
+                            && name.ends_with(".log")
+                            && !name.ends_with(".stderr.log")
+                    })
                     .unwrap_or(false);
                 if is_client_log {
                     push_candidate(&mut candidates, &mut seen, path);
