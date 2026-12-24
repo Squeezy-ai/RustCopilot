@@ -8,7 +8,7 @@ using RustPlusApi.Fcm.Registration.Steps;
 
 namespace RustCopilot.RustPlusSetup;
 
-internal sealed record StoredRegistration(Credentials Credentials, string SteamId);
+internal sealed record StoredRegistration(Credentials Credentials, string SteamId, string? SteamAuthToken = null);
 
 internal static class Program
 {
@@ -31,10 +31,10 @@ internal static class Program
 
     private static string StatePath(string stateDir) => Path.Combine(stateDir, "rustplus-fcm.dat");
 
-    private static void SaveRegistration(string stateDir, Credentials credentials, ulong steamId)
+    private static void SaveRegistration(string stateDir, Credentials credentials, ulong steamId, string steamAuthToken)
     {
         Directory.CreateDirectory(stateDir);
-        var json = JsonSerializer.Serialize(new StoredRegistration(credentials, steamId.ToString()), JsonOptions);
+        var json = JsonSerializer.Serialize(new StoredRegistration(credentials, steamId.ToString(), steamAuthToken), JsonOptions);
         var protectedBytes = ProtectedData.Protect(Encoding.UTF8.GetBytes(json), Entropy, DataProtectionScope.CurrentUser);
         File.WriteAllBytes(StatePath(stateDir), protectedBytes);
     }
@@ -93,7 +93,6 @@ internal static class Program
     }
 
     private static async Task EmitPairingAsync(
-        string stateDir,
         Credentials credentials,
         string steamId,
         string? authToken,
@@ -137,7 +136,7 @@ internal static class Program
         {
             Status("loading", "Загружаю сохранённую регистрацию Rust+…");
             var stored = LoadRegistration(stateDir);
-            await EmitPairingAsync(stateDir, stored.Credentials, stored.SteamId, null, cancellationToken);
+            await EmitPairingAsync(stored.Credentials, stored.SteamId, stored.SteamAuthToken, cancellationToken);
             return 0;
         }
 
@@ -169,10 +168,10 @@ internal static class Program
             onLoginUrl: url => Emit("login_url", new { url }),
             cancellationToken: cancellationToken);
 
-        SaveRegistration(stateDir, credentials, steamLogin.SteamId);
+        SaveRegistration(stateDir, credentials, steamLogin.SteamId, steamLogin.Token);
         Status("registered", "Устройство Rust+ зарегистрировано. Сохранил FCM-данные с защитой Windows DPAPI.");
 
-        await EmitPairingAsync(stateDir, credentials, steamLogin.SteamId.ToString(), steamLogin.Token, cancellationToken);
+        await EmitPairingAsync(credentials, steamLogin.SteamId.ToString(), steamLogin.Token, cancellationToken);
         return 0;
     }
 
