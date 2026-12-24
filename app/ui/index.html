@@ -437,6 +437,8 @@
           <span class="sw"></span>
           <span class="sw-label"><span class="sw-title">Автоподключение при запуске RustCopilot</span><span class="sw-hint">Подключать сохранённые серверы после старта. Ручное подключение работает всегда. В режимах Safe и Offline не применяется.</span></span>
         </label>
+        <label>Имя сервера (необязательно, запасной поиск)</label>
+        <input id="server_search" placeholder="Например, Rustoria EU Main">
         <button class="secondary" onclick="detectServer()" style="margin-bottom:10px;">🔍 Найти игровой сервер из Rust</button>
         <div id="detection-info" class="result-box" style="margin:0 0 10px;">Поиск читает самый свежий лог Rust. Найденный игровой IP не считается автоматически точным адресом Rust+.</div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
