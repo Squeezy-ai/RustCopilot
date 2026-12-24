@@ -228,8 +228,49 @@ fn initial_steam_roots() -> Vec<PathBuf> {
         roots.push(user.join("AppData").join("Local").join("Steam"));
     }
 
+    #[cfg(windows)]
+    roots.extend(steam_roots_from_registry());
+
+    roots.retain(|path| path.exists());
     roots.sort();
     roots.dedup();
+    roots
+}
+
+#[cfg(windows)]
+fn steam_roots_from_registry() -> Vec<PathBuf> {
+    use std::os::windows::process::CommandExt;
+
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let keys = [
+        (r"HKCU\Software\Valve\Steam", "SteamPath"),
+        (r"HKLM\SOFTWARE\WOW6432Node\Valve\Steam", "InstallPath"),
+        (r"HKLM\SOFTWARE\Valve\Steam", "InstallPath"),
+    ];
+
+    let mut roots = Vec::new();
+    for (key, value_name) in keys {
+        let Ok(output) = std::process::Command::new("reg")
+            .args(["query", key, "/v", value_name])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+        else {
+            continue;
+        };
+        if !output.status.success() {
+            continue;
+        }
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        for line in stdout.lines() {
+            let Some((_, value)) = line.split_once("REG_SZ") else {
+                continue;
+            };
+            let path = PathBuf::from(value.trim());
+            if path.exists() {
+                roots.push(path);
+            }
+        }
+    }
     roots
 }
 
