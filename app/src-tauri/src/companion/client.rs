@@ -606,20 +606,24 @@ mod safe_mode_tests {
     #[test]
     fn a_stable_session_resets_the_retry_budget_and_delay() {
         let mut retries = ReconnectBackoff::default();
-        assert_eq!(retries.next_delay(Duration::from_secs(1)), Some(Duration::from_secs(2)));
-        assert_eq!(retries.next_delay(Duration::from_secs(1)), Some(Duration::from_secs(4)));
+        assert_eq!(
+            retries.next_delay(Duration::from_secs(1)),
+            Some(Duration::from_secs(2))
+        );
+        assert_eq!(
+            retries.next_delay(Duration::from_secs(1)),
+            Some(Duration::from_secs(4))
+        );
 
-        assert_eq!(retries.next_delay(Duration::from_secs(30)), Some(Duration::from_secs(2)));
+        assert_eq!(
+            retries.next_delay(Duration::from_secs(30)),
+            Some(Duration::from_secs(2))
+        );
         for _ in 1..MAX_AUTOMATIC_RECONNECT_ATTEMPTS {
             assert!(retries.next_delay(Duration::from_secs(1)).is_some());
         }
         assert_eq!(retries.next_delay(Duration::from_secs(1)), None);
     }
-
-    #[test]
-    fn safe_mode_disables_background_polling()
-    use super::{background_polling_enabled, may_retry, should_reconnect};
-    use crate::net_policy::{NetPolicy, NetworkMode};
 
     #[test]
     fn safe_mode_disables_background_polling() {
@@ -649,4 +653,3 @@ mod safe_mode_tests {
         assert!(!may_retry(&policy), "pending reconnect must be cancelled");
     }
 }
-
