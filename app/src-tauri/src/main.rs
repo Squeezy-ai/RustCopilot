@@ -1306,33 +1306,6 @@ fn detect_rust_server_from_logs() -> Option<(String, String)> {
             }
         }
     }
-    if !pids.is_empty() {
-        #[cfg(windows)]
-        let ns = Command::new("netstat").arg("-ano").creation_flags(CREATE_NO_WINDOW).output();
-        #[cfg(not(windows))]
-        let ns = Command::new("netstat").arg("-ano").output();
-        if let Ok(out) = ns {
-            let s = String::from_utf8_lossy(&out.stdout);
-            for line in s.lines() {
-                let parts: Vec<&str> = line.split_whitespace().collect();
-                if parts.len() >= 4 && pids.iter().any(|p| p == parts.last().unwrap()) {
-                    let remote = parts[2];
-                    if let Some((ip, port)) = remote.rsplit_once(':') {
-                        if let Ok(gp) = port.parse::<i64>() {
-                            let private = ip.starts_with("127.")
-                                || ip.starts_with("0.")
-                                || ip.starts_with("192.168.")
-                                || ip.starts_with("10.");
-                            if !private && (27000..=29500).contains(&gp) {
-                                return Some((ip.to_string(), app_port_from_game(gp).to_string()));
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
     // 2. Логи игры: legacy Player.log и новый Ferrite Rust\local\logs\client-*.log.
     let mut candidates: Vec<std::path::PathBuf> = Vec::new();
     if let Ok(steam) = std::env::var("ProgramFiles(x86)") {
@@ -1364,28 +1337,57 @@ fn detect_rust_server_from_logs() -> Option<(String, String)> {
     candidates.push(dirs_local_low().join("Facepunch Studios LTD").join("Rust").join("Player.log"));
     candidates.push(dirs_local_low().join("Facepunch Studios LTD").join("Rust").join("output_log.txt"));
 
-    // Legacy Unity messages and Ferrite's "Connecting: IP:PORT (Raknet)"
-    // / CrashSessionMarker JSON serverAddress are both supported.
-    let re = regex::Regex::new(
-        r#"(?i)(?:Connected\s+to|Connecting(?:\s+to)?|client\.connect)\s*:?\s*(\d{1,3}(?:\.\d{1,3}){3}):(\d+)|"serverAddress"\s*:\s*"(\d{1,3}(?:\.\d{1,3}){3}):(\d+)""#
+    // Prefer actual connection events over CrashSessionMarker: the marker can
+    // describe a previous/crashed session and must never override a fresh Connecting line.
+    let connecting_re = regex::Regex::new(
+        r#"(?i)(?:Connected\s+to|Connecting(?:\s+to)?|client\.connect)\s*:?\s*(\d{1,3}(?:\.\d{1,3}){3}):(\d+)"#
     ).ok()?;
-    for path in candidates {
-        if let Ok(data) = std::fs::read(&path) {
+    let marker_re = regex::Regex::new(
+        r#""serverAddress"\s*:\s*"(\d{1,3}(?:\.\d{1,3}){3}):(\d+)""#
+    ).ok()?;
+    for path in &candidates {
+        if let Ok(data) = std::fs::read(path) {
             let tail_off = data.len().saturating_sub(400_000);
             let tail = String::from_utf8_lossy(&data[tail_off..]);
-            if let Some(m) = re.captures_iter(&tail).last() {
-                let (ip, port) = if let (Some(ip), Some(port)) = (m.get(1), m.get(2)) {
-                    (ip.as_str(), port.as_str())
-                } else if let (Some(ip), Some(port)) = (m.get(3), m.get(4)) {
-                    (ip.as_str(), port.as_str())
-                } else {
-                    continue;
-                };
+            // Fresh Connecting/Connected events always take priority.
+            let connection = connecting_re.captures_iter(&tail).last();
+            let marker = if connection.is_none() { marker_re.captures_iter(&tail).last() } else { None };
+            if let Some(m) = connection.or(marker) {
+                let (ip, port) = (m.get(1)?.as_str(), m.get(2)?.as_str());
                 let gp: i64 = match port.parse() {
-                    Ok(port) if (1..=65535).contains(&port) => port,
+                    Ok(port) if (1..=65468).contains(&port) => port,
                     _ => continue,
                 };
                 return Some((ip.to_string(), app_port_from_game(gp).to_string()));
+            }
+        }
+    }
+
+    // Netstat is only a fallback: it can contain unrelated CDN/game-service
+    // connections and must not override the explicit server address in the log.
+    if !pids.is_empty() {
+        #[cfg(windows)]
+        let ns = Command::new("netstat").arg("-ano").creation_flags(CREATE_NO_WINDOW).output();
+        #[cfg(not(windows))]
+        let ns = Command::new("netstat").arg("-ano").output();
+        if let Ok(out) = ns {
+            let s = String::from_utf8_lossy(&out.stdout);
+            for line in s.lines() {
+                let parts: Vec<&str> = line.split_whitespace().collect();
+                if parts.len() >= 4 && pids.iter().any(|p| p == parts.last().unwrap()) {
+                    let remote = parts[2];
+                    if let Some((ip, port)) = remote.rsplit_once(':') {
+                        if let Ok(gp) = port.parse::<i64>() {
+                            let private = ip.starts_with("127.")
+                                || ip.starts_with("0.")
+                                || ip.starts_with("192.168.")
+                                || ip.starts_with("10.");
+                            if !private && (27000..=29500).contains(&gp) {
+                                return Some((ip.to_string(), app_port_from_game(gp).to_string()));
+                            }
+                        }
+                    }
+                }
             }
         }
     }
