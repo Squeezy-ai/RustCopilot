@@ -416,6 +416,24 @@
     <div class="grid-2">
       <div class="card">
         <h3>Параметры Rust+</h3><br>
+        <div class="result-box" style="margin-bottom:12px;">
+          <b>Автоматическое получение данных</b>
+          <p style="margin:6px 0 10px;">RustCopilot может сам войти через Steam, зарегистрировать уведомления и получить Player Token, Server ID, SteamID64, IP и порт. Официальное мобильное приложение Rust+ запускать не нужно.</p>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button type="button" class="primary" onclick="startRustPlusSetup(false)">🔐 Настроить Rust+ через Steam</button>
+            <button type="button" class="secondary" onclick="startRustPlusSetup(true)">📨 Получить данные нового сервера</button>
+            <button type="button" class="secondary" onclick="diagnoseRustPlusSetup()">🌐 Проверить доступность сети</button>
+            <button type="button" class="secondary" id="rustplus-setup-cancel" onclick="cancelRustPlusSetup()" style="display:none;">Отменить</button>
+          </div>
+          <div id="rustplus-setup-status" style="margin-top:10px;">Сначала выполни настройку через Steam. Для следующего сервера можно использовать сохранённую регистрацию.</div>
+          <div id="rustplus-diagnostics" style="margin-top:8px;font-size:12px;"></div>
+          <div id="rustplus-manual-login" style="display:none;margin-top:12px;">
+            <p id="rustplus-manual-login-help" style="white-space:pre-wrap;margin-bottom:8px;"></p>
+            <label for="rustplus-login-address">Адрес возврата Steam</label>
+            <input id="rustplus-login-address" placeholder="rust-plus://rust-auth-session?..." autocomplete="off" spellcheck="false">
+            <button type="button" class="secondary" onclick="submitRustPlusLoginAddress()">Передать адрес авторизации</button>
+          </div>
+        </div>
         <label>IP Rust+ (app.publicip) — для прямого подключения</label>
         <input id="srv_ip" placeholder="Пусто = Facepunch relay">
         <p class="muted" style="margin:-6px 0 12px;font-size:12px;">Это адрес Rust+ Companion, а не обязательно игровой IP из строки Connecting. Если сервер использует app.publicip, укажите значение из команды app.info.</p>
