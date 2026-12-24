@@ -179,7 +179,7 @@ fn save_rustplus_pairing(app: &AppHandle, payload: &serde_json::Value) -> Result
         .get("port")
         .and_then(|v| v.as_u64())
         .and_then(|v| u16::try_from(v).ok())
-        .filter(|v| *v >= 10000)
+        .filter(|v| *v > 0)
         .ok_or("Уведомление сопряжения не содержит корректный Rust+ port")?;
     let steam_id_text = payload
         .get("playerId")
@@ -234,8 +234,12 @@ fn save_rustplus_pairing(app: &AppHandle, payload: &serde_json::Value) -> Result
         profile.server_id = server_id;
         profile.player_token = player_token;
         profile.steam_id = steam_id;
-        profile.ip = Some(ip.clone());
-        profile.port = Some(port);
+        // Keep the pairing endpoint for reference, but use the modern Facepunch relay by default.
+        // `ip`/`port` are reserved for the explicitly selected legacy direct WebSocket path.
+        profile.pairing_ip = Some(ip.clone());
+        profile.pairing_port = Some(port);
+        profile.ip = None;
+        profile.port = None;
         profile.companion_auth_token = final_auth_token;
         profile.demo = false;
         profile.enabled = true;
@@ -244,17 +248,20 @@ fn save_rustplus_pairing(app: &AppHandle, payload: &serde_json::Value) -> Result
         (cfg.servers.clone(), name.clone())
     };
 
-    let restart_result = state.manager.lock().unwrap().restart(&profiles);
-    if let Err(error) = restart_result {
-        tracing::warn!(%error, "Rust+ profile saved, but automatic connection restart failed");
-    }
+    let restart_ok = match state.manager.lock().unwrap().restart(&profiles) {
+        Ok(()) => true,
+        Err(error) => {
+            tracing::warn!(%error, "Rust+ profile saved, but automatic connection restart failed");
+            false
+        }
+    };
 
     Ok(serde_json::json!({
         "name": saved_name,
         "ip": ip,
         "port": port,
         "steam_id": steam_id.to_string(),
-        "message": if restart_result.is_ok() {
+        "message": if restart_ok {
             "Параметры получены и сохранены. Подключение Rust+ перезапущено."
         } else {
             "Параметры получены и сохранены. Нажми «Подключиться», чтобы начать соединение."
@@ -310,11 +317,13 @@ fn launch_rustplus_setup(
     {
         let mut slot = state.rustplus_setup.lock().unwrap();
         if let Some(process) = slot.as_mut() {
-            match process.child.try_wait() {
-                Ok(None) => return Err("Настройка Rust+ уже выполняется.".into()),
-                Ok(Some(_)) => { slot.take(); }
-                Err(error) => return Err(format!("Не удалось проверить процесс настройки Rust+: {error}")),
+            let still_running = process.child.try_wait()
+                .map_err(|error| format!("Не удалось проверить процесс настройки Rust+: {error}"))?
+                .is_none();
+            if still_running {
+                return Err("Настройка Rust+ уже выполняется.".into());
             }
+            slot.take();
         }
     }
 
