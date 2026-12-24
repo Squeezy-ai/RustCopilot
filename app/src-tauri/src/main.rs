@@ -1334,10 +1334,7 @@ fn detect_rust_server_from_logs() -> Option<(String, String)> {
     }
 
     // 2. Логи игры: legacy Player.log и новый Ferrite Rust\local\logs\client-*.log.
-    let mut candidates: Vec<std::path::PathBuf> = vec![
-        dirs_local_low().join("Facepunch Studios LTD").join("Rust").join("Player.log"),
-        dirs_local_low().join("Facepunch Studios LTD").join("Rust").join("output_log.txt"),
-    ];
+    let mut candidates: Vec<std::path::PathBuf> = Vec::new();
     if let Ok(steam) = std::env::var("ProgramFiles(x86)") {
         let rust_dir = std::path::PathBuf::from(&steam).join("Steam").join("steamapps").join("common").join("Rust");
         candidates.push(rust_dir.join("Player.log"));
@@ -1362,6 +1359,10 @@ fn detect_rust_server_from_logs() -> Option<(String, String)> {
             candidates.extend(logs.into_iter().take(10).map(|(_, path)| path));
         }
     }
+
+    // Keep legacy logs as a fallback; Ferrite logs must be checked first.
+    candidates.push(dirs_local_low().join("Facepunch Studios LTD").join("Rust").join("Player.log"));
+    candidates.push(dirs_local_low().join("Facepunch Studios LTD").join("Rust").join("output_log.txt"));
 
     // Legacy Unity messages and Ferrite's "Connecting: IP:PORT (Raknet)"
     // / CrashSessionMarker JSON serverAddress are both supported.
