@@ -195,7 +195,7 @@ async function main() {
     check(`tint ${tint} changes the surface`, !!info.bg, info.bg);
     if (tint === 'clear') {
       check('clear tint removes the simulated page wallpaper', info.bodyBackgroundImage === 'none', info.bodyBackgroundImage);
-      check('clear tint leaves the webview page transparent', /rgba\\(0, 0, 0, 0\\)/.test(info.bodyBackground), info.bodyBackground);
+      check('clear tint leaves the webview page transparent', /rgba\\(\\s*0,\\s*0,\\s*0,\\s*0\\)/.test(info.bodyBackground), info.bodyBackground);
       check('clear tint does not replace the desktop with an ambient wallpaper', parseFloat(info.ambientOpacity) <= 0.1, info.ambientOpacity);
     }
     await shot(page, `appearance-glass-${tint}`);
@@ -301,7 +301,7 @@ async function main() {
 
   // ---- 8. all themes keep working with glass on -------------------------
   await openTab(page, 'appearance');
-  const themeAccents = { pro: '#8b5cf6', acid: '#34d399', steel: '#60a5fa', amethyst: '#8b5cf6' };
+  const themeAccents = { pro: '#ef4444', acid: '#34d399', steel: '#60a5fa', amethyst: '#8b5cf6' };
   for (const [theme, accent] of Object.entries(themeAccents)) {
     await page.evaluate((t) => document.querySelector(`.theme-tile[data-theme-tile="${t}"]`).click(), theme);
     await page.waitForTimeout(200);
