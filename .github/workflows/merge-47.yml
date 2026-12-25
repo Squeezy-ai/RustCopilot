@@ -21,18 +21,16 @@ jobs:
         shell: bash
         run: |
           git config user.name "Squeezy-ai"
-          git config user.email "maksdamodedom@gmail.com"
+          git config user.email "maksdamodedov@gmail.com"
           git fetch origin master
           git merge origin/master --no-commit --no-ff || true
-          if ! grep -q '^<<<<<<<' app/src-tauri/tauri.conf.json; then
-            echo "No conflict in tauri.conf.json";
-          fi
-          # tauri.conf.json: keep the feature branch block (HEAD side, with resources)
-          sed -i '/^=======$/,/^>>>>>>> master$/d' app/src-tauri/tauri.conf.json
-          # config.rs: keep the master comment, drop the empty HEAD side
-          sed -i '/^<<<<<<< HEAD$/,/^=======$/d' app/src-tauri/src/config.rs
-          if grep -rn '^<<<<<<<\|^=======$\|^>>>>>>>' app/src-tauri/tauri.conf.json app/src-tauri/src/config.rs; then
-            echo "Conflict markers left"; exit 1
+          # tauri.conf.json: keep the feature branch block (resources)
+          sed -i '/^<<<<<<< HEAD\r\?$/d; /^=======\r\?$/,/^>>>>>>> master\r\?$/d' app/src-tauri/tauri.conf.json
+          # config.rs: keep the master comment, drop the empty feature side
+          sed -i '/^<<<<<<< HEAD\r\?$/,/^=======\r\?$/d; /^>>>>>>> master\r\?$/d' app/src-tauri/src/config.rs
+          if grep -n '^<<<<<<<\|^>>>>>>>\|^=======' app/src-tauri/tauri.conf.json app/src-tauri/src/config.rs; then
+            echo "Conflict markers left"
+            exit 1
           fi
           git add app/src-tauri/tauri.conf.json app/src-tauri/src/config.rs
           git commit -m "Merge master into feature/automatic-rustplus-setup"
