@@ -26,15 +26,31 @@ mod tweaks;
 use config::Config;
 use net_policy::{Action, NetPolicy, NetworkMode};
 use servers::ServerManager;
+use std::io::{BufRead, BufReader, Write};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::sync::mpsc::UnboundedSender;
+
+struct RustPlusSetupProcess {
+    pid: u32,
+    child: Child,
+    stdin: Option<ChildStdin>,
+}
+impl Drop for RustPlusSetupProcess {
+    fn drop(&mut self) {
+        // Do not leave an FCM listener running after the desktop app exits.
+        let _ = self.child.kill();
+    }
+}
 
 pub struct AppState {
     pub runtime: tokio::runtime::Runtime,
     pub cfg: Mutex<Config>,
     /// One gate for every outgoing connection (Rust+, Telegram, Discord, Steam).
     pub policy: Arc<NetPolicy>,
+    /// Temporary helper process used to register Rust+ and receive in-game pairing pushes.
+    rustplus_setup: Mutex<Option<RustPlusSetupProcess>>,
     pub manager: Mutex<ServerManager>,
     pub alerts: Mutex<Option<alerts::AlertBus>>,
     pub bot_handle: Mutex<Option<bot::BotHandle>>,
@@ -100,6 +116,7 @@ impl AppState {
             runtime,
             cfg: Mutex::new(cfg),
             policy,
+            rustplus_setup: Mutex::new(None),
             manager: Mutex::new(manager),
             alerts: Mutex::new(Some(alerts)),
             bot_handle: Mutex::new(None),
@@ -113,6 +130,435 @@ impl AppState {
             alarm_states: Mutex::new(std::collections::HashMap::new()),
         }
     }
+}
+
+
+
+// ---------- автоматическое получение Rust+ credentials ----------
+
+fn rustplus_setup_helper_path(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    let name = "RustCopilot.RustPlusSetup.exe";
+    let mut candidates = Vec::new();
+
+    if let Ok(resources) = app.path().resource_dir() {
+        candidates.push(resources.join(name));
+        candidates.push(resources.join("resources").join(name));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join(name));
+            candidates.push(dir.join("resources").join(name));
+        }
+    }
+    candidates.push(
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../rustplus-setup/bin/Release/net10.0/win-x64/publish")
+            .join(name),
+    );
+
+    candidates
+        .into_iter()
+        .find(|path| path.is_file())
+        .ok_or_else(|| {
+            "Не найден встроенный Rust+ setup helper. Установщик должен содержать RustCopilot.RustPlusSetup.exe; для локальной сборки сначала опубликуй проект app/rustplus-setup.".to_string()
+        })
+}
+
+fn finish_rustplus_setup_process(app: &AppHandle, pid: u32) {
+    let state = app.state::<AppState>();
+    let mut slot = state.rustplus_setup.lock().unwrap();
+    if slot.as_ref().map(|process| process.pid) == Some(pid) {
+        if let Some(mut process) = slot.take() {
+            let _ = process.child.wait();
+        }
+    }
+}
+
+fn upsert_rustplus_server(
+    cfg: &mut Config,
+    name: &str,
+    server_id: &str,
+    steam_id: u64,
+    player_token: i32,
+    pairing_ip: &str,
+    pairing_port: u16,
+    auth_token: Option<String>,
+) -> Result<(), String> {
+    // All servers paired to the same Steam account share the Steam Rust+ auth token.
+    // Reusing the registration also works with older DPAPI files: recover the token
+    // from an already saved profile if the helper has no token in its stored payload.
+    let existing_auth_token = cfg
+        .servers
+        .iter()
+        .find(|profile| profile.steam_id == steam_id)
+        .and_then(|profile| profile.companion_auth_token.clone());
+    let final_auth_token = auth_token.or(existing_auth_token).ok_or(
+        "Нет Steam Rust+ Auth Token. Выполни полную настройку Rust+ через Steam."
+    )?;
+
+    // A token refresh should update every profile on this Steam account, not just
+    // the server that happened to be paired during the refresh.
+    for profile in cfg.servers.iter_mut().filter(|profile| profile.steam_id == steam_id) {
+        profile.companion_auth_token = Some(final_auth_token.clone());
+    }
+
+    // Pairing a new server must not overwrite the user's current server profile.
+    // Re-pairing the same GUID updates that profile and moves it to the top of the list.
+    let existing_index = cfg
+        .servers
+        .iter()
+        .position(|profile| profile.server_id.eq_ignore_ascii_case(server_id));
+    let mut profile = existing_index
+        .map(|index| cfg.servers.remove(index))
+        .unwrap_or_default();
+
+    if profile.id.trim().is_empty() {
+        profile.id = uuid::Uuid::new_v4().to_string();
+    }
+    profile.name = name.to_string();
+    profile.server_id = server_id.to_string();
+    profile.player_token = player_token;
+    profile.steam_id = steam_id;
+    // Keep the pairing endpoint for reference, but use the modern Facepunch relay by default.
+    // `ip`/`port` are reserved for the explicitly selected legacy direct WebSocket path.
+    profile.pairing_ip = Some(pairing_ip.to_string());
+    profile.pairing_port = Some(pairing_port);
+    profile.ip = None;
+    profile.port = None;
+    profile.companion_auth_token = Some(final_auth_token);
+    profile.demo = false;
+    profile.enabled = true;
+
+    cfg.servers.insert(0, profile);
+    Ok(())
+}
+
+#[cfg(test)]
+mod rustplus_setup_tests {
+    use super::{upsert_rustplus_server, Config};
+    use crate::config::ServerProfile;
+
+    fn existing_server() -> ServerProfile {
+        ServerProfile {
+            id: "old-profile".into(),
+            name: "Old server".into(),
+            server_id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa".into(),
+            player_token: 111,
+            steam_id: 76561198000000000,
+            ip: None,
+            port: None,
+            pairing_ip: Some("192.0.2.10".into()),
+            pairing_port: Some(28082),
+            companion_auth_token: Some("old-auth-token".into()),
+            demo: false,
+            enabled: true,
+        }
+    }
+
+    #[test]
+    fn pairing_adds_a_second_server_without_overwriting_the_first() {
+        let mut cfg = Config::default();
+        cfg.servers.push(existing_server());
+
+        upsert_rustplus_server(
+            &mut cfg,
+            "New server",
+            "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+            76561198000000000,
+            222,
+            "192.0.2.20",
+            28082,
+            None,
+        )
+        .expect("same-account profile should reuse the stored auth token");
+
+        assert_eq!(cfg.servers.len(), 2);
+        assert_eq!(cfg.servers[0].name, "New server");
+        assert_eq!(cfg.servers[0].player_token, 222);
+        assert_eq!(cfg.servers[1].name, "Old server");
+        assert_eq!(cfg.servers[1].server_id, "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+    }
+
+    #[test]
+    fn re_pairing_updates_the_matching_server_and_refreshes_account_tokens() {
+        let mut cfg = Config::default();
+        cfg.servers.push(existing_server());
+        cfg.servers.push(ServerProfile {
+            id: "second-profile".into(),
+            name: "Second server".into(),
+            server_id: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb".into(),
+            player_token: 222,
+            steam_id: 76561198000000000,
+            ip: None,
+            port: None,
+            pairing_ip: None,
+            pairing_port: None,
+            companion_auth_token: Some("old-auth-token".into()),
+            demo: false,
+            enabled: true,
+        });
+
+        upsert_rustplus_server(
+            &mut cfg,
+            "Renamed server",
+            "AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA",
+            76561198000000000,
+            333,
+            "192.0.2.30",
+            28082,
+            Some("refreshed-auth-token".into()),
+        )
+        .expect("fresh token should be accepted");
+
+        assert_eq!(cfg.servers.len(), 2);
+        assert_eq!(cfg.servers[0].name, "Renamed server");
+        assert_eq!(cfg.servers[0].player_token, 333);
+        assert_eq!(cfg.servers[1].name, "Second server");
+        assert!(cfg.servers.iter().all(|profile| {
+            profile.companion_auth_token.as_deref() == Some("refreshed-auth-token")
+        }));
+    }
+}
+
+fn save_rustplus_pairing(app: &AppHandle, payload: &serde_json::Value) -> Result<serde_json::Value, String> {
+    let ip = payload
+        .get("ip")
+        .and_then(|v| v.as_str())
+        .filter(|v| !v.trim().is_empty())
+        .ok_or("Уведомление сопряжения не содержит IP Rust+ endpoint")?
+        .to_string();
+    let port = payload
+        .get("port")
+        .and_then(|v| v.as_u64())
+        .and_then(|v| u16::try_from(v).ok())
+        .filter(|v| *v > 0)
+        .ok_or("Уведомление сопряжения не содержит корректный Rust+ port")?;
+    let steam_id_text = payload
+        .get("playerId")
+        .and_then(|v| v.as_str())
+        .ok_or("Уведомление сопряжения не содержит SteamID64")?;
+    let steam_id = steam_id_text
+        .parse::<u64>()
+        .map_err(|_| "SteamID64 в уведомлении некорректен")?;
+    let player_token = payload
+        .get("playerToken")
+        .and_then(|v| v.as_i64())
+        .and_then(|v| i32::try_from(v).ok())
+        .ok_or("Player Token в уведомлении некорректен")?;
+    let server_id = payload
+        .get("serverId")
+        .and_then(|v| v.as_str())
+        .filter(|v| !v.trim().is_empty())
+        .ok_or("Уведомление сопряжения не содержит Server ID")?
+        .to_string();
+    let name = payload
+        .get("name")
+        .and_then(|v| v.as_str())
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or("Rust Server")
+        .to_string();
+    let auth_token = payload
+        .get("steamAuthToken")
+        .and_then(|v| v.as_str())
+        .filter(|v| !v.trim().is_empty())
+        .map(str::to_string);
+
+    let state = app.state::<AppState>();
+    let (profiles, saved_name) = {
+        let mut cfg = state.cfg.lock().unwrap();
+        upsert_rustplus_server(
+            &mut cfg,
+            &name,
+            &server_id,
+            steam_id,
+            player_token,
+            &ip,
+            port,
+            auth_token,
+        )?;
+        cfg.save().map_err(|e| format!("Не удалось сохранить Rust+ профиль: {e}"))?;
+        (cfg.servers.clone(), name.clone())
+    };
+
+    let restart_ok = match state.manager.lock().unwrap().restart(&profiles) {
+        Ok(()) => true,
+        Err(error) => {
+            tracing::warn!(%error, "Rust+ profile saved, but automatic connection restart failed");
+            false
+        }
+    };
+
+    Ok(serde_json::json!({
+        "name": saved_name,
+        "ip": ip,
+        "port": port,
+        "steam_id": steam_id.to_string(),
+        "message": if restart_ok {
+            "Параметры получены и сохранены. Подключение Rust+ перезапущено."
+        } else {
+            "Параметры получены и сохранены. Нажми «Подключиться», чтобы начать соединение."
+        }
+    }))
+}
+
+fn handle_rustplus_setup_line(app: &AppHandle, line: &str) {
+    let Ok(event) = serde_json::from_str::<serde_json::Value>(line) else {
+        return;
+    };
+    let kind = event.get("type").and_then(|v| v.as_str()).unwrap_or_default();
+    let payload = event.get("payload").cloned().unwrap_or(serde_json::Value::Null);
+
+    match kind {
+        "status" => {
+            let _ = app.emit("rustplus-setup-progress", payload);
+        }
+        "diagnostic" | "diagnostics_complete" => {
+            let _ = app.emit("rustplus-setup-diagnostic", payload);
+        }
+        "fcm_diagnostic" => {
+            let _ = app.emit("rustplus-setup-fcm-diagnostic", payload);
+        }
+        "login_url" => {
+            let _ = app.emit("rustplus-setup-login-url", payload);
+        }
+        "manual_login_required" => {
+            let _ = app.emit("rustplus-setup-manual-login", payload);
+        }
+        "paired" => match save_rustplus_pairing(app, &payload) {
+            Ok(summary) => {
+                let _ = app.emit("rustplus-setup-complete", summary);
+            }
+            Err(error) => {
+                let _ = app.emit("rustplus-setup-error", serde_json::json!({ "message": error }));
+            }
+        },
+        "error" | "cancelled" => {
+            let _ = app.emit(
+                if kind == "error" { "rustplus-setup-error" } else { "rustplus-setup-cancelled" },
+                payload,
+            );
+        }
+        _ => {}
+    }
+}
+
+fn launch_rustplus_setup(
+    app: AppHandle,
+    state: &AppState,
+    mode: &str,
+) -> Result<String, String> {
+    ensure_manual_rustplus_allowed(&state.policy)?;
+
+    {
+        let mut slot = state.rustplus_setup.lock().unwrap();
+        if let Some(process) = slot.as_mut() {
+            let still_running = process.child.try_wait()
+                .map_err(|error| format!("Не удалось проверить процесс настройки Rust+: {error}"))?
+                .is_none();
+            if still_running {
+                return Err("Настройка Rust+ уже выполняется.".into());
+            }
+            slot.take();
+        }
+    }
+
+    let helper = rustplus_setup_helper_path(&app)?;
+    let state_dir = Config::data_dir();
+    std::fs::create_dir_all(&state_dir).map_err(|e| format!("Не удалось создать папку данных: {e}"))?;
+
+    let mut command = Command::new(&helper);
+    command
+        .arg(mode)
+        .arg("--state-dir")
+        .arg(&state_dir)
+        .current_dir(helper.parent().unwrap_or_else(|| std::path::Path::new(".")))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000); // CREATE_NO_WINDOW
+    }
+
+    let mut child = command.spawn().map_err(|e| format!("Не удалось запустить Rust+ helper: {e}"))?;
+    let pid = child.id();
+    let stdout = child.stdout.take().ok_or("Не удалось открыть канал статуса Rust+ helper")?;
+    let stderr = child.stderr.take();
+    let stdin = child.stdin.take();
+
+    {
+        let mut slot = state.rustplus_setup.lock().unwrap();
+        *slot = Some(RustPlusSetupProcess { pid, child, stdin });
+    }
+
+    if let Some(stderr) = stderr {
+        // Do not forward helper stderr: upstream diagnostics may contain credential material.
+        std::thread::spawn(move || {
+            for _line in BufReader::new(stderr).lines() {}
+        });
+    }
+
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().flatten() {
+            handle_rustplus_setup_line(&app, &line);
+        }
+        finish_rustplus_setup_process(&app, pid);
+    });
+
+    Ok(match mode {
+        "--diagnose" => "Проверка сетевой доступности запущена.".into(),
+        "--pair-existing" => "Ожидаю новое сопряжение на основе сохранённой регистрации.".into(),
+        _ => "Запущена автоматическая настройка Rust+.".into(),
+    })
+}
+
+#[tauri::command]
+fn start_rustplus_setup(
+    app: AppHandle,
+    state: State<AppState>,
+    reuse_registration: bool,
+) -> Result<String, String> {
+    let mode = if reuse_registration { "--pair-existing" } else { "--setup" };
+    launch_rustplus_setup(app, &state, mode)
+}
+
+#[tauri::command]
+fn diagnose_rustplus_setup(app: AppHandle, state: State<AppState>) -> Result<String, String> {
+    launch_rustplus_setup(app, &state, "--diagnose")
+}
+
+#[tauri::command]
+fn submit_rustplus_login_address(state: State<AppState>, address: String) -> Result<(), String> {
+    let address = address.trim();
+    if address.is_empty()
+        || address.len() > 8192
+        || address.chars().any(|character| character == '\r' || character == '\n')
+        || !address.starts_with("rust-plus://rust-auth-session?")
+    {
+        return Err("Вставь одну строку полного адреса, начинающегося с rust-plus://rust-auth-session?".into());
+    }
+    let mut slot = state.rustplus_setup.lock().unwrap();
+    let process = slot.as_mut().ok_or("Процесс настройки Rust+ уже завершился.")?;
+    let stdin = process.stdin.as_mut().ok_or("Канал ввода Rust+ helper закрыт.")?;
+    stdin.write_all(address.as_bytes()).map_err(|e| format!("Не удалось передать адрес авторизации: {e}"))?;
+    stdin.write_all(b"\n").map_err(|e| format!("Не удалось завершить ввод адреса: {e}"))?;
+    stdin.flush().map_err(|e| format!("Не удалось отправить адрес авторизации: {e}"))?;
+    Ok(())
+}
+
+#[tauri::command]
+fn cancel_rustplus_setup(state: State<AppState>) -> Result<(), String> {
+    let mut slot = state.rustplus_setup.lock().unwrap();
+    let process = slot.as_mut().ok_or("Сейчас настройка Rust+ не выполняется.")?;
+    let stdin = process.stdin.as_mut().ok_or("Канал управления Rust+ helper закрыт.")?;
+    stdin
+        .write_all(b"__RUSTCOPILOT_CANCEL_SETUP__\n")
+        .map_err(|e| format!("Не удалось отправить команду отмены Rust+: {e}"))?;
+    stdin
+        .flush()
+        .map_err(|e| format!("Не удалось отправить команду отмены Rust+: {e}"))?;
+    Ok(())
 }
 
 // ---------- команды ----------
@@ -2321,6 +2767,10 @@ fn main() {
             test_discord,
             test_telegram,
             detect_game_server,
+            start_rustplus_setup,
+            diagnose_rustplus_setup,
+            submit_rustplus_login_address,
+            cancel_rustplus_setup,
             set_vision_preset,
             profiles_list,
             profile_save,
