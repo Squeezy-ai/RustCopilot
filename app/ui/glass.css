@@ -452,7 +452,7 @@ html.lg-on[data-glass-tint="clear"] .workspace-pane-toggle {
 
 
 /* ---------- Rust item reference thumbnails ---------- */
-#items-list { width: 100%; overflow-x: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+#items-list { width: 100%; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; }
 .items-table { width: 100%; min-width: 780px; border-collapse: separate; border-spacing: 0; }
 .items-table th {
   position: sticky; top: 0; z-index: 1;
@@ -471,7 +471,7 @@ html.lg-on[data-glass-tint="clear"] .workspace-pane-toggle {
   background: linear-gradient(145deg, rgba(255,255,255,.07), rgba(255,255,255,.018));
 }
 .item-icon img { display: block; width: 42px; height: 42px; object-fit: contain; }
-.item-icon-failed::after { content: '☇; color: var(--accent-light); font-size: 24px; }
+.item-icon-failed::after { content: '◇'; color: var(--accent-light); font-size: 24px; }
 .item-category {
   display: inline-flex; align-items: center; white-space: nowrap;
   padding: 4px 8px; border-radius: 999px;
