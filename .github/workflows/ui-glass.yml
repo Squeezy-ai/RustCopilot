@@ -1,0 +1,51 @@
+name: UI glass
+
+# Checks the Liquid Glass layer: syntax, behaviour, layout and screenshots.
+# No files are committed by this workflow; the screenshots are uploaded as an
+# artifact and the job fails when a check fails.
+
+on:
+  push:
+    paths:
+      - 'app/ui/**'
+      - 'tools/**'
+      - '.github/workflows/ui-glass.yml'
+  pull_request:
+    paths:
+      - 'app/ui/**'
+      - 'tools/**'
+      - '.github/workflows/ui-glass.yml'
+  workflow_dispatch:
+
+jobs:
+  glass:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: JavaScript syntax
+        run: |
+          node --check app/ui/app.js
+          node --check app/ui/glass.js
+          node --check app/ui/liquid-glass.js
+
+      - name: Install browser
+        run: |
+          npm init -y >/dev/null 2>&1 || true
+          npm i --no-audit --no-fund playwright@1.48.2
+          npx playwright install chromium
+
+      - name: Liquid Glass tests and screenshots
+        run: node tools/glass_tests.mjs
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: glass-screenshots
+          path: docs/screenshots/glass
+          if-no-files-found: warn
