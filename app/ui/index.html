@@ -406,6 +406,12 @@
     root.style.setProperty('--lg-blur', (Math.round(blur * 0.4 * 10) / 10) + 'px');
     root.style.setProperty('--lg-liquid', (liquid / 100).toFixed(2));
 
+    // Restore the right workspace state before the first paint.
+    try {
+      if (localStorage.getItem('rustcopilot.workspacePaneCollapsed') === '1') {
+        root.classList.add('workspace-pane-collapsed');
+      }
+    } catch (e) {}
   })();
 </script>
 </head>
@@ -1012,6 +1018,21 @@
     </div>
   </div>
 
+
+<aside class="workspace-pane" id="workspace-pane" aria-label="Правая рабочая область">
+  <button
+    class="workspace-pane-toggle"
+    id="workspace-pane-toggle"
+    type="button"
+    onclick="toggleWorkspacePane()"
+    aria-label="Свернуть правую область"
+    aria-expanded="true"
+    title="Свернуть правую область">
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="m14.5 5-7 7 7 7"/>
+    </svg>
+  </button>
+</aside>
 
 <div id="toast-stack" class="toast-stack"></div>
 <script src="liquid-glass.js"></script>

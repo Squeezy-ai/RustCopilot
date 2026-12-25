@@ -40,6 +40,38 @@ let botRunning = false;
 // Текущий сетевой режим: normal | safe | offline.
 let NETWORK = { mode: 'normal' };
 
+// ---------- правая рабочая область: сворачивание ----------
+const WORKSPACE_PANE_KEY = 'rustcopilot.workspacePaneCollapsed';
+
+function setWorkspacePaneCollapsed(collapsed, persist = true) {
+  const isCollapsed = !!collapsed;
+  document.documentElement.classList.toggle('workspace-pane-collapsed', isCollapsed);
+
+  const button = $('workspace-pane-toggle');
+  if (button) {
+    const label = isCollapsed ? 'Развернуть правую область' : 'Свернуть правую область';
+    button.setAttribute('aria-expanded', String(!isCollapsed));
+    button.setAttribute('aria-label', label);
+    button.title = label;
+  }
+
+  if (persist) {
+    try { localStorage.setItem(WORKSPACE_PANE_KEY, isCollapsed ? '1' : '0'); }
+    catch (e) { console.error('Не удалось сохранить состояние правой области:', e); }
+  }
+}
+
+function toggleWorkspacePane() {
+  setWorkspacePaneCollapsed(!document.documentElement.classList.contains('workspace-pane-collapsed'));
+}
+
+// The script is loaded at the end of body, so the control already exists here.
+(function initWorkspacePane() {
+  let collapsed = false;
+  try { collapsed = localStorage.getItem(WORKSPACE_PANE_KEY) === '1'; } catch (e) {}
+  setWorkspacePaneCollapsed(collapsed, false);
+})();
+
 // ---------- навигация ----------
 function openTab(id, btn) {
   document.querySelectorAll('.tab').forEach((t) => t.classList.remove('active'));

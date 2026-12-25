@@ -129,6 +129,46 @@ async function main() {
   await page.goto(BASE, { waitUntil: 'load' });
   await page.waitForTimeout(500);
 
+  // ---- 0. collapsible right workspace ------------------------------------
+  const workspaceInitial = await page.evaluate(() => ({
+    exists: !!document.getElementById('workspace-pane'),
+    collapsed: document.documentElement.classList.contains('workspace-pane-collapsed'),
+    width: document.getElementById('workspace-pane')?.getBoundingClientRect().width || 0,
+    label: document.getElementById('workspace-pane-toggle')?.getAttribute('aria-label') || '',
+  }));
+  check('right workspace is present and expanded by default',
+    workspaceInitial.exists && !workspaceInitial.collapsed && workspaceInitial.width > 250 &&
+    workspaceInitial.label === 'Свернуть правую область', JSON.stringify(workspaceInitial));
+
+  const mainWidthBeforeCollapse = await page.locator('.main').evaluate((el) => el.getBoundingClientRect().width);
+  await page.click('#workspace-pane-toggle');
+  await page.waitForTimeout(350);
+  const workspaceCollapsed = await page.evaluate(() => ({
+    collapsed: document.documentElement.classList.contains('workspace-pane-collapsed'),
+    width: document.getElementById('workspace-pane').getBoundingClientRect().width,
+    label: document.getElementById('workspace-pane-toggle').getAttribute('aria-label'),
+    stored: localStorage.getItem('rustcopilot.workspacePaneCollapsed'),
+  }));
+  const mainWidthAfterCollapse = await page.locator('.main').evaluate((el) => el.getBoundingClientRect().width);
+  check('right workspace collapses to a narrow rail and saves its state',
+    workspaceCollapsed.collapsed && workspaceCollapsed.width <= 50 &&
+    workspaceCollapsed.label === 'Развернуть правую область' && workspaceCollapsed.stored === '1',
+    JSON.stringify(workspaceCollapsed));
+  check('main workspace expands when the right pane is collapsed',
+    mainWidthAfterCollapse > mainWidthBeforeCollapse + 200,
+    String(mainWidthBeforeCollapse) + ' -> ' + String(mainWidthAfterCollapse));
+
+  await page.click('#workspace-pane-toggle');
+  await page.waitForTimeout(350);
+  const workspaceExpanded = await page.evaluate(() => ({
+    collapsed: document.documentElement.classList.contains('workspace-pane-collapsed'),
+    width: document.getElementById('workspace-pane').getBoundingClientRect().width,
+    stored: localStorage.getItem('rustcopilot.workspacePaneCollapsed'),
+  }));
+  check('right workspace expands again and remembers the expanded state',
+    !workspaceExpanded.collapsed && workspaceExpanded.width > 250 && workspaceExpanded.stored === '0',
+    JSON.stringify(workspaceExpanded));
+
   // ---- 1. default state: glass is off -------------------------------------
   check('mode is off by default', !(await page.evaluate(() => document.documentElement.classList.contains('lg-on'))));
   check('settings panel is hidden while off', await page.evaluate(() => document.getElementById('lg_settings').hidden === true));
