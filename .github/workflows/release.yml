@@ -43,6 +43,12 @@ jobs:
           $label = "<div class=`"about-version`">v$version</div>"
           $html = $html.Remove($match.Index, $match.Length).Insert($match.Index, $label)
           Set-Content -Path $path -Value $html -NoNewline -Encoding utf8
+      - name: Install .NET 10 SDK
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+      - name: Publish Rust+ setup helper
+        run: dotnet publish app/rustplus-setup/RustCopilot.RustPlusSetup.csproj --configuration Release --runtime win-x64 --self-contained true --output app/src-tauri/resources
       - name: Install stable Rust
         uses: dtolnay/rust-toolchain@stable
       - name: Install NSIS
@@ -61,6 +67,7 @@ jobs:
           $app = "app/src-tauri/target/release/rustcopilotpro-tauri.exe"
           if (!(Test-Path $app)) { throw "Portable executable not found: $app" }
           Copy-Item $app "$portable/RustCopilotPro.exe"
+          Copy-Item "app/src-tauri/resources/RustCopilot.RustPlusSetup.exe" "$portable/RustCopilot.RustPlusSetup.exe"
           @"
           RustCopilot PRO $appVersion portable build
 
