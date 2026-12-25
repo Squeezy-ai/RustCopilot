@@ -393,38 +393,27 @@
 
 <div class="sidebar">
   <div class="logo"><span class="logo-mark"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><circle cx="16" cy="16" r="10"/><line x1="16" y1="1.5" x2="16" y2="7.5"/><line x1="16" y1="24.5" x2="16" y2="30.5"/><line x1="1.5" y1="16" x2="7.5" y2="16"/><line x1="24.5" y1="16" x2="30.5" y2="16"/><circle cx="16" cy="16" r="3.2" fill="currentColor" stroke="none"/></svg></span> RUST<span>COPILOT</span></div>
-  <button class="nav-btn active" onclick="openTab('connect', this)">🔌 Подключение и Бот</button>
-  <button class="nav-btn" onclick="openTab('map', this)">🗺️ Интерактивная карта</button>
-  <button class="nav-btn" onclick="openTab('electric', this)">⚡ Умная электрика</button>
-  <button class="nav-btn" onclick="openTab('chat', this)">💬 Командный чат</button>
-  <button class="nav-btn" onclick="openTab('tracker', this)">🕵️ Трекер игроков</button>
-  <button class="nav-btn" onclick="openTab('cctv', this)">📹 Камеры наблюдения</button>
-  <button class="nav-btn" onclick="openTab('breeder', this)">🌱 Скрещивание генов</button>
-  <button class="nav-btn" onclick="openTab('decay', this)">⏳ Калькулятор гниения</button>
-  <button class="nav-btn" onclick="openTab('recycler', this)">⚙️ Переработчик</button>
-  <button class="nav-btn" onclick="openTab('raid', this)">💥 Рейд-калькулятор</button>
-  <button class="nav-btn" onclick="openTab('items', this)">📖 Справочник предметов</button>
-  <button class="nav-btn" onclick="openTab('audio', this)">🔊 Аудио бустер</button>
-  <button class="nav-btn" onclick="openTab('vision', this)">👁 V-Vision</button>
-  <button class="nav-btn" onclick="openTab('profiles', this)">💾 Профили настроек</button>
-  <button class="nav-btn" onclick="openTab('appearance', this)">🎨 Внешний вид</button>
-  <button class="nav-btn" onclick="openTab('about', this)">ℹ️ О программе</button>
+  <button class="nav-btn active" onclick="openTab('connect', this)" aria-label="Подключение и Бот"><svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v4a6 6 0 0 1-12 0V8z"/></svg><span class="nav-label">Подключение и Бот</span></button>
+  <button class="nav-btn" onclick="openTab('map', this)" aria-label="Интерактивная карта"><svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3z"/><path d="M9 3v15"/><path d="M15 6v15"/></svg><span class="nav-label">Интерактивная карта</span></button>
+  <button class="nav-btn" onclick="openTab('electric', this)" aria-label="Умная электрика"><svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 14.5 14 2l-1 8h7L10 22l1-7.5z"/></svg><span class="nav-label">Умная электрика</span></button>
+  <button class="nav-btn" onclick="openTab('chat', this)" aria-label="Командный чат"><svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8A8.5 8.5 0 0 1 8.7 3.9a8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8z"/></svg><span class="nav-label">Командный чат</span></button>
+  <button class="nav-btn" onclick="openTab('tracker', this)" aria-label="Трекер игроков"><svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="10" cy="7" r="4"/><path d="M20 21v-2a4 4 0 0 0-3-3.9"/><path d="M16 3.1a4 4 0 0 1 0 7.8"/></svg><span class="nav-label">Трекер игроков</span></button>
+  <button class="nav-btn" onclick="openTab('cctv', this)" aria-label="Камеры наблюдения"><svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h-4l-2 3H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-4z"/><circle cx="12" cy="13" r="3"/></svg><span class="nav-label">Камеры наблюдения</span></button>
+  <button class="nav-btn" onclick="openTab('breeder', this)" aria-label="Скрещивание генов"><svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 20h10"/><path d="M12 20v-8"/><path d="M12 12C12 6 7 4 3 5c0 5 3 8 9 7Z"/><path d="M12 15c0-5 4-8 9-8 0 5-3 8-9 8Z"/></svg><span class="nav-label">Скрещивание генов</span></button>
+  <button class="nav-btn" onclick="openTab('decay', this)" aria-label="Калькулятор гниения"><svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3h14"/><path d="M5 21h14"/><path d="M7 3v4a5 5 0 0 0 2 4l3 1 3-1a5 5 0 0 0 2-4V3"/><path d="M7 21v-4a5 5 0 0 1 2-4l3-1 3 1a5 5 0 0 1 2 4v4"/></svg><span class="nav-label">Калькулятор гниения</span></button>
+  <button class="nav-btn" onclick="openTab('recycler', this)" aria-label="Переработчик"><svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 7 3-4 3 4"/><path d="M10 3v5h5"/><path d="m17 17 5-1-2-5"/><path d="m22 16-4-3-3 4"/><path d="m7 17-5-1 2-5"/><path d="m2 16 4-3 3 4"/></svg><span class="nav-label">Переработчик</span></button>
+  <button class="nav-btn" onclick="openTab('raid', this)" aria-label="Рейд-калькулятор"><svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="13" r="8"/><path d="m18 6 3-3"/><path d="m17 3 4 4"/><path d="M11 9v4l2 2"/></svg><span class="nav-label">Рейд-калькулятор</span></button>
+  <button class="nav-btn" onclick="openTab('items', this)" aria-label="Справочник предметов"><svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 7v14"/><path d="M3 18V5a2 2 0 0 1 2-2h4a3 3 0 0 1 3 3 3 3 0 0 1 3-3h4a2 2 0 0 1 2 2v13"/></svg><span class="nav-label">Справочник предметов</span></button>
+  <button class="nav-btn" onclick="openTab('audio', this)" aria-label="Аудио бустер"><svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a10 10 0 0 1 0 14"/></svg><span class="nav-label">Аудио бустер</span></button>
+  <button class="nav-btn" onclick="openTab('vision', this)" aria-label="V-Vision"><svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg><span class="nav-label">V-Vision</span></button>
+  <button class="nav-btn" onclick="openTab('profiles', this)" aria-label="Профили настроек"><svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2Z"/><path d="M17 21v-8H7v8"/><path d="M7 3v5h8"/></svg><span class="nav-label">Профили настроек</span></button>
+  <button class="nav-btn" onclick="openTab('appearance', this)" aria-label="Внешний вид"><svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22a10 10 0 1 1 10-10c0 2-1.5 3-3 3h-1.5a2.5 2.5 0 0 0-2 4 1.8 1.8 0 0 1-1.5 3Z"/><circle cx="7.5" cy="10" r="1"/><circle cx="11" cy="6.5" r="1"/><circle cx="16" cy="7.5" r="1"/></svg><span class="nav-label">Внешний вид</span></button>
+  <button class="nav-btn" onclick="openTab('about', this)" aria-label="О программе"><svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg><span class="nav-label">О программе</span></button>
   <div class="status-box"><span id="status-dot" class="dot"></span><span id="status-text">Отключено от Rust+</span></div>
 </div>
 
 <div class="main">
-<header class="topbar">
-  <div class="topbar-title">
-    <span class="topbar-eyebrow">RustCopilot</span>
-    <h1 id="topbar-title">Подключение и Бот</h1>
-  </div>
-  <div class="topbar-right">
-    <span class="topbar-chip"><span id="topbar-status-dot" class="dot"></span><span id="topbar-status-text">Отключено от Rust+</span></span>
-    <span class="topbar-chip version">v1.0.0</span>
-  </div>
-</header>
-
-  <div id="connect" class="tab active">
+<div id="connect" class="tab active">
     <h2>Подключение к серверу (Rust+, Discord и Telegram-бот)</h2>
     <div class="grid-2">
       <div class="card">
