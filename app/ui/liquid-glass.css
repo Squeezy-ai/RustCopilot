@@ -607,8 +607,8 @@ html.lg-on body {
 }
 
 /* Tint overlay stays light enough to keep other windows visible. */
-html.lg-on[data-glass-tint="dark"] .lg-ambient { opacity: .42; }
-html.lg-on[data-glass-tint="light"] .lg-ambient { opacity: .50; }
+html.lg-on[data-glass-tint="dark"] .lg-ambient { opacity: .60; }
+html.lg-on[data-glass-tint="light"] .lg-ambient { opacity: .62; }
 html.lg-on[data-glass-tint="clear"] .lg-ambient,
 html.lg-clear-no-wallpaper .lg-ambient {
   display: none !important;
