@@ -208,6 +208,30 @@ async function main() {
   check('network-mode details close again',
     await page.evaluate(() => document.getElementById('mode-details-box').open === false));
 
+  // Switch knob must stay inside its track, not over the label.
+  const knob = await page.evaluate(() => {
+    const item = document.querySelector('.switch-item');
+    const sw = item.querySelector('.sw');
+    const after = getComputedStyle(sw, '::after');
+    const left = parseFloat(after.left) || 0;
+    const shift = /translateX\(([-\d.]+)px\)/.exec(after.transform || '');
+    const offset = left + (shift ? parseFloat(shift[1]) : 0);
+    return {
+      track: sw.getBoundingClientRect().width,
+      knob: parseFloat(after.width) || 0,
+      offset,
+      checked: item.querySelector('input').checked,
+    };
+  });
+  check('switch knob stays inside the track',
+    knob.track > 0 && knob.offset + knob.knob <= knob.track, JSON.stringify(knob));
+
+  const railVisible = await page.evaluate(() => {
+    const s = document.querySelector('.sidebar');
+    return { overflow: getComputedStyle(s).overflowY, scrollbar: getComputedStyle(s).scrollbarWidth };
+  });
+  check('sidebar shows no scrollbar rail', railVisible.scrollbar === 'none', JSON.stringify(railVisible));
+
   // Items reference: local icons + filtering.
   await clickNav(page, 'items');
   await page.waitForTimeout(200);

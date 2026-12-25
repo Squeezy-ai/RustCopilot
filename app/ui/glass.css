@@ -125,8 +125,10 @@ img, canvas, video { max-width: 100%; height: auto; }
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(130%);
   overflow-y: auto;
   overflow-x: hidden;
-  scrollbar-width: thin;
+  /* The tabs fit: no visible scrollbar rail on the sidebar. */
+  scrollbar-width: none;
 }
+.sidebar::-webkit-scrollbar { width: 0; height: 0; display: none; }
 .logo {
   font-size: 16.5px; letter-spacing: 1.2px; margin-bottom: 20px;
   padding: 6px 10px 14px; border-bottom: 1px solid var(--border-soft);
@@ -259,7 +261,9 @@ input[type="range"]:focus-visible { outline: 2px solid var(--accent); outline-of
 .sw { width: 38px; height: 21px; background: rgba(255, 255, 255, .12); border-radius: 999px; }
 .sw::after { width: 17px; height: 17px; left: 2px; top: 2px; background: #c9cbd8; }
 .switch-item input:checked ~ .sw { background: linear-gradient(135deg, var(--accent), var(--accent-2)); box-shadow: 0 0 14px var(--accent-glow); }
-.switch-item input:checked ~ .sw::after { left: 19px; background: #fff; }
+/* The knob moves with transform (see the inline styles); reset left here or
+   the two offsets add up and the knob lands on the label text. */
+.switch-item input:checked ~ .sw::after { left: 2px; transform: translateX(17px); background: #fff; }
 .switch-item input:focus-visible ~ .sw { outline: 2px solid var(--accent); outline-offset: 3px; }
 .switch-item .sw-title { font-size: 12.5px; font-weight: 600; }
 .switch-item .sw-hint { font-size: 11px; color: var(--muted); }
