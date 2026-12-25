@@ -92,16 +92,26 @@
     syncControls();
   }
 
-  // Emoji at the start of a sidebar button is wrapped in a tile.
+  // Wrap existing inline SVG icons in glass tiles; retain emoji fallback.
   // Idempotent: an existing .lg-ico span is kept as is.
   function wrapIcons() {
     document.querySelectorAll('.nav-btn').forEach(function (btn) {
       if (btn.querySelector('.lg-ico')) return;
+
+      var svg = btn.querySelector('.nav-icon');
+      if (svg && svg.parentNode) {
+        var tile = document.createElement('span');
+        tile.className = 'lg-ico';
+        tile.setAttribute('aria-hidden', 'true');
+        svg.parentNode.insertBefore(tile, svg);
+        tile.appendChild(svg);
+        return;
+      }
+
       var textNodes = Array.prototype.filter.call(btn.childNodes, function (n) { return n.nodeType === 3; });
       if (!textNodes.length) return;
       var text = textNodes.map(function (n) { return n.nodeValue; }).join('');
       // Emoji sequences: pictographs, variation selectors, joiners, keycaps.
-      // (\p{L} alone is not enough: U+2139 INFORMATION SOURCE counts as a letter.)
       var match = /^\s*((?:\p{Extended_Pictographic}|\uFE0F|\u200D|\u20E3)+)\s*([\s\S]*)$/u.exec(text);
       if (!match) return;
       var span = document.createElement('span');

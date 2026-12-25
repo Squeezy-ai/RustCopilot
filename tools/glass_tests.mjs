@@ -111,6 +111,15 @@ async function main() {
   const browser = await chromium.launch();
   const errors = [];
 
+  // Verify native Tauri configuration: CSS transparency alone cannot expose the desktop.
+  const tauriConfig = JSON.parse(fs.readFileSync(path.resolve('app/src-tauri/tauri.conf.json'), 'utf8'));
+  const mainWindow = (tauriConfig.app && tauriConfig.app.windows && tauriConfig.app.windows[0]) || {};
+  check('native Tauri window is transparent', mainWindow.transparent === true, JSON.stringify(mainWindow));
+  check('native Windows Acrylic backdrop is enabled',
+    !!(mainWindow.windowEffects && Array.isArray(mainWindow.windowEffects.effects) && mainWindow.windowEffects.effects.includes('acrylic')),
+    JSON.stringify(mainWindow.windowEffects || null));
+  check('Windows transparent-window flash workaround is enabled', mainWindow.noRedirectionBitmap === true, String(mainWindow.noRedirectionBitmap));
+
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
   await context.addInitScript(TAURI_STUB);
   const page = await context.newPage();
@@ -168,10 +177,15 @@ async function main() {
     const info = await page.evaluate(() => {
       const card = document.querySelector('#appearance .card');
       const cs = getComputedStyle(card);
+      const bodyStyle = getComputedStyle(document.body);
+      const ambient = document.querySelector('.lg-ambient');
       return {
         attr: document.documentElement.dataset.glassTint,
         bg: cs.backgroundColor,
         text: getComputedStyle(document.documentElement).getPropertyValue('--text').trim(),
+        bodyBackground: bodyStyle.backgroundColor,
+        bodyBackgroundImage: bodyStyle.backgroundImage,
+        ambientOpacity: ambient ? getComputedStyle(ambient).opacity : 'missing',
         active: document.querySelectorAll('.lg-tint-btn.active').length,
         pressed: document.querySelector('.lg-tint-btn.active').dataset.lgTint,
       };
@@ -179,6 +193,11 @@ async function main() {
     tintSnapshots[tint] = info;
     check(`tint ${tint} applies`, info.attr === tint && info.active === 1 && info.pressed === tint, JSON.stringify(info));
     check(`tint ${tint} changes the surface`, !!info.bg, info.bg);
+    if (tint === 'clear') {
+      check('clear tint removes the simulated page wallpaper', info.bodyBackgroundImage === 'none', info.bodyBackgroundImage);
+      check('clear tint leaves the webview page transparent', /rgba\\(0, 0, 0, 0\\)/.test(info.bodyBackground), info.bodyBackground);
+      check('clear tint does not replace the desktop with an ambient wallpaper', parseFloat(info.ambientOpacity) <= 0.1, info.ambientOpacity);
+    }
     await shot(page, `appearance-glass-${tint}`);
   }
   check('light glass switches to dark text', tintSnapshots.light.text === '#0d0f18', tintSnapshots.light.text);
@@ -237,22 +256,25 @@ async function main() {
   // ---- 6. glass icons ----------------------------------------------------
   const iconsOn = await page.evaluate(() => {
     const ico = document.querySelector('.nav-btn .lg-ico');
-    const cs = getComputedStyle(ico);
+    const cs = ico ? getComputedStyle(ico) : null;
     return {
-      count: document.querySelectorAll('.lg-ico').length,
-      missing: Array.from(document.querySelectorAll('.nav-btn')).filter((b) => !b.querySelector('.lg-ico')).map((b) => b.textContent.trim().slice(0, 12)),
-      bg: cs.backgroundImage,
-      border: cs.borderTopWidth,
+      navCount: document.querySelectorAll('.nav-btn').length,
+      count: document.querySelectorAll('.nav-btn .lg-ico').length,
+      missing: Array.from(document.querySelectorAll('.nav-btn')).filter((b) => !b.querySelector('.lg-ico')).map((b) => b.textContent.trim().slice(0, 20)),
+      svgCount: document.querySelectorAll('.nav-btn .lg-ico > svg.nav-icon').length,
+      bg: cs ? cs.backgroundImage : 'missing',
+      border: cs ? cs.borderTopWidth : 'missing',
     };
   });
-  check('every sidebar icon is wrapped', iconsOn.count >= 16 && iconsOn.missing.length === 0, String(iconsOn.count) + ' missing: ' + iconsOn.missing.join(','));
+  check('every SVG sidebar icon is wrapped', iconsOn.count === iconsOn.navCount && iconsOn.missing.length === 0 && iconsOn.svgCount === iconsOn.navCount, JSON.stringify(iconsOn));
   check('glass icons are drawn as tiles', iconsOn.bg !== 'none' && iconsOn.border === '1px', JSON.stringify(iconsOn));
 
   await page.click('label.switch-item:has(#lg_icons) .sw');
   await page.waitForTimeout(200);
   const iconsOff = await page.evaluate(() => {
-    const cs = getComputedStyle(document.querySelector('.nav-btn .lg-ico'));
-    return { bg: cs.backgroundImage, border: cs.borderTopWidth, attr: document.documentElement.dataset.glassIcons };
+    const ico = document.querySelector('.nav-btn .lg-ico');
+    const cs = ico ? getComputedStyle(ico) : null;
+    return { bg: cs ? cs.backgroundImage : 'missing', border: cs ? cs.borderTopWidth : 'missing', attr: document.documentElement.dataset.glassIcons };
   });
   check('glass icons can be switched off', iconsOff.bg === 'none' && iconsOff.border === '0px' && iconsOff.attr === 'off', JSON.stringify(iconsOff));
   await page.click('label.switch-item:has(#lg_icons) .sw');
