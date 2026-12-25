@@ -1,0 +1,50 @@
+name: Bump to 0.9.3
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  bump:
+    name: Bump version and refresh Cargo.lock
+    runs-on: windows-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Set version 0.9.3 in Cargo.toml, tauri.conf.json and index.html
+        shell: pwsh
+        run: |
+          $v = "0.9.3"
+          $tomlPath = "app/src-tauri/Cargo.toml"
+          $toml = Get-Content $tomlPath -Raw -Encoding utf8
+          $toml = [regex]::Replace($toml, '(?m)^version\s*=\s*"[^"]+"', 'version = "' + $v + '"', 1)
+          Set-Content -Path $tomlPath -Value $toml -NoNewline -Encoding utf8
+
+          $confPath = "app/src-tauri/tauri.conf.json"
+          $conf = Get-Content $confPath -Raw -Encoding utf8
+          $conf = [regex]::Replace($conf, '"version"\s*:\s*"[^"]+"', '"version": "' + $v + '"', 1)
+          Set-Content -Path $confPath -Value $conf -NoNewline -Encoding utf8
+
+          $htmlPath = "app/ui/index.html"
+          $html = Get-Content $htmlPath -Raw -Encoding utf8
+          $html = [regex]::Replace($html, '<div class="about-version">[^<]*</div>', '<div class="about-version">v' + $v + '</div>', 1)
+          Set-Content -Path $htmlPath -Value $html -NoNewline -Encoding utf8
+
+      - name: Resolve dependencies without compiling
+        working-directory: app/src-tauri
+        run: cargo metadata --format-version 1 --quiet | Out-Null
+
+      - name: Commit the version bump
+        shell: pwsh
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add app/src-tauri/Cargo.toml app/src-tauri/tauri.conf.json app/src-tauri/Cargo.lock app/ui/index.html
+          git commit -m "chore(release): bump version to 0.9.3"
+          git push
