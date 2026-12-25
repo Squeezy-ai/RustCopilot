@@ -195,7 +195,7 @@ async function main() {
     check(`tint ${tint} changes the surface`, !!info.bg, info.bg);
     if (tint === 'clear') {
       check('clear tint removes the simulated page wallpaper', info.bodyBackgroundImage === 'none', info.bodyBackgroundImage);
-      check('clear tint leaves the webview page transparent', /rgba\\(\\s*0,\\s*0,\\s*0,\\s*0\\)/.test(info.bodyBackground), info.bodyBackground);
+      check('clear tint leaves the webview page transparent', info.bodyBackground.replaceAll(' ', '') === 'rgba(0,0,0,0)', info.bodyBackground);
       check('clear tint does not replace the desktop with an ambient wallpaper', parseFloat(info.ambientOpacity) <= 0.1, info.ambientOpacity);
     }
     await shot(page, `appearance-glass-${tint}`);

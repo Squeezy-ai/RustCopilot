@@ -549,7 +549,8 @@ html.lg-on[data-glass-tint="clear"] body {
   background-image: none !important;
 }
 html.lg-on[data-glass-tint="clear"] .lg-ambient {
-  opacity: var(--lg-ambient-opacity, .044) !important;
+  /* Do not paint a fake wallpaper over the real desktop behind the native window. */
+  opacity: 0 !important;
 }
 html.lg-on[data-glass-tint="clear"] .sidebar {
   background:

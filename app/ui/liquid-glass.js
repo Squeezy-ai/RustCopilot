@@ -85,7 +85,7 @@
     root.dataset.glassIcons = state.icons ? 'on' : 'off';
     root.style.setProperty('--lg-blur', blurPx + 'px');
     root.style.setProperty('--lg-liquid', liquid.toFixed(2));
-    root.style.setProperty('--lg-ambient-opacity', (liquid * 0.08).toFixed(3));
+
 
     var disp = document.getElementById('lg-disp');
     if (disp) disp.setAttribute('scale', String(Math.round(state.liquid * 0.6)));
