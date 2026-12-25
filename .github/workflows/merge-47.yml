@@ -25,10 +25,10 @@ jobs:
           git fetch origin master
           git merge origin/master --no-commit --no-ff || true
           # tauri.conf.json: keep the feature branch block (resources)
-          sed -i '/^<<<<<<< HEAD\r\?$/d; /^=======\r\?$/,/^>>>>>>> master\r\?$/d' app/src-tauri/tauri.conf.json
+          sed -i '/^<<<<<<< /d; /^=======\r\?$/,/^>>>>>>> /d' app/src-tauri/tauri.conf.json
           # config.rs: keep the master comment, drop the empty feature side
-          sed -i '/^<<<<<<< HEAD\r\?$/,/^=======\r\?$/d; /^>>>>>>> master\r\?$/d' app/src-tauri/src/config.rs
-          if grep -n '^<<<<<<<\|^>>>>>>>\|^=======' app/src-tauri/tauri.conf.json app/src-tauri/src/config.rs; then
+          sed -i '/^<<<<<<< /,/^=======\r\?$/d; /^>>>>>>> /d' app/src-tauri/src/config.rs
+          if grep -n '^<<<<<<< \|^>>>>>>> \|^=======$' app/src-tauri/tauri.conf.json app/src-tauri/src/config.rs; then
             echo "Conflict markers left"
             exit 1
           fi
