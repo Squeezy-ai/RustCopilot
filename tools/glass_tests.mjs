@@ -186,6 +186,8 @@ async function main() {
         bodyBackground: bodyStyle.backgroundColor,
         bodyBackgroundImage: bodyStyle.backgroundImage,
         ambientOpacity: ambient ? getComputedStyle(ambient).opacity : 'missing',
+        ambientDisplay: ambient ? getComputedStyle(ambient).display : 'missing',
+        clearWallpaperClass: document.documentElement.classList.contains('lg-clear-no-wallpaper'),
         active: document.querySelectorAll('.lg-tint-btn.active').length,
         pressed: document.querySelector('.lg-tint-btn.active').dataset.lgTint,
       };
@@ -196,7 +198,9 @@ async function main() {
     if (tint === 'clear') {
       check('clear tint removes the simulated page wallpaper', info.bodyBackgroundImage === 'none', info.bodyBackgroundImage);
       check('clear tint leaves the webview page transparent', info.bodyBackground.replaceAll(' ', '') === 'rgba(0,0,0,0)', info.bodyBackground);
-      check('clear tint does not replace the desktop with an ambient wallpaper', parseFloat(info.ambientOpacity) <= 0.1, info.ambientOpacity);
+      check('clear tint does not replace the desktop with an ambient wallpaper',
+        info.ambientDisplay === 'none' && info.clearWallpaperClass === true,
+        JSON.stringify({ display: info.ambientDisplay, class: info.clearWallpaperClass, opacity: info.ambientOpacity }));
     }
     await shot(page, `appearance-glass-${tint}`);
   }

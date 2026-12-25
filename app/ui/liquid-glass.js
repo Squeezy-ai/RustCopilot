@@ -81,15 +81,12 @@
 
     root.classList.toggle('lg-on', state.on);
     root.classList.toggle('lg-flow', state.on && state.liquid > 0);
+    root.classList.toggle('lg-clear-no-wallpaper', state.on && state.tint === 'clear');
     root.dataset.glassTint = state.tint;
     root.dataset.glassIcons = state.icons ? 'on' : 'off';
     root.style.setProperty('--lg-blur', blurPx + 'px');
     root.style.setProperty('--lg-liquid', liquid.toFixed(2));
 
-    // Force-hide the decorative wallpaper in clear mode. The transparent
-    // native Tauri window must reveal Windows' real desktop composition.
-    var ambient = document.querySelector('.lg-ambient');
-    if (ambient) ambient.style.opacity = (state.on && state.tint === 'clear') ? '0' : '';
 
     var disp = document.getElementById('lg-disp');
     if (disp) disp.setAttribute('scale', String(Math.round(state.liquid * 0.6)));

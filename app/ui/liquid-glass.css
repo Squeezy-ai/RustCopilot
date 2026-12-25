@@ -584,3 +584,11 @@ html.lg-on[data-glass-tint="clear"] select,
 html.lg-on[data-glass-tint="clear"] textarea {
   background-color: rgba(var(--lg-tint-rgb), .045);
 }
+
+
+/* Clear mode: completely remove the simulated wallpaper layer.
+   The native transparent Tauri window then shows the real desktop behind it. */
+html.lg-clear-no-wallpaper .lg-ambient {
+  display: none !important;
+  opacity: 0 !important;
+}
