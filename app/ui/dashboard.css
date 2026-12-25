@@ -37,6 +37,10 @@
 .dash-hero-title {
   font-size: 24px; font-weight: 900; letter-spacing: 1.2px; color: #fff;
   display: flex; align-items: baseline; gap: 9px; flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+@media (min-width: 760px) {
+  .dash-hero-title { white-space: nowrap; }
 }
 .dash-hero-title span {
   background: linear-gradient(90deg, var(--accent) 0%, var(--accent-light) 100%);
@@ -80,7 +84,7 @@
   min-width: 0;
 }
 .dash-row .dr-k { font-size: 10.5px; letter-spacing: 1.1px; text-transform: uppercase; color: var(--muted); font-weight: 800; }
-.dash-row .dr-v { font-size: 15px; font-weight: 800; margin-top: 4px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dash-row .dr-v { font-size: 15px; font-weight: 800; margin-top: 4px; color: var(--text); overflow-wrap: anywhere; }
 .dash-row .dr-v.mono { font-family: 'Cascadia Code', 'Consolas', monospace; font-size: 13px; }
 .dash-row .dr-v.dim { color: var(--muted); font-weight: 600; }
 
@@ -135,8 +139,16 @@
 .dash-action .da-ico svg { width: 18px; height: 18px; display: block; }
 .dash-action .da-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-@media (max-width: 1180px) {
-  .dash-grid { grid-template-columns: 1fr; }
+/* The right workspace pane takes up to 42% of the window, so the two-column
+   layout starts only on wide screens. */
+.dash-grid { grid-template-columns: 1fr; }
+@media (min-width: 1500px) {
+  .dash-grid { grid-template-columns: 1.25fr 1fr; }
+}
+@media (max-width: 900px) {
+  .dash-hero { padding: 20px; }
+  .dash-hero-logo { width: 46px; height: 46px; }
+  .dash-hero-title { font-size: 20px; }
 }
 @media (max-width: 720px) {
   .dash-rows { grid-template-columns: 1fr; }

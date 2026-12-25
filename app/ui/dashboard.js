@@ -357,7 +357,10 @@
       if (isActive() && isVisible()) refresh();
     });
 
-    if (typeof listen === 'function') {
+    // Outside the Tauri window (plain browser, tests) listen does not exist.
+    var canListen = false;
+    try { canListen = typeof listen === 'function'; } catch (e) { canListen = false; }
+    if (canListen) {
       listen('status', function (ev) {
         var statuses = ev && ev.payload;
         if (!Array.isArray(statuses)) { refresh(); return; }
