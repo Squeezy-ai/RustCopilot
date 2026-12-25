@@ -259,7 +259,7 @@ input[type="range"]:focus-visible { outline: 2px solid var(--accent); outline-of
 .sw { width: 38px; height: 21px; background: rgba(255, 255, 255, .12); border-radius: 999px; }
 .sw::after { width: 17px; height: 17px; left: 2px; top: 2px; background: #c9cbd8; }
 .switch-item input:checked ~ .sw { background: linear-gradient(135deg, var(--accent), var(--accent-2)); box-shadow: 0 0 14px var(--accent-glow); }
-.switch-item input:checked ~ .sw::after { left: 19px; background: #fff; }
+.switch-item input:checked ~ .sw::after { left: 2px; transform: translateX(17px); background: #fff; }
 .switch-item input:focus-visible ~ .sw { outline: 2px solid var(--accent); outline-offset: 3px; }
 .switch-item .sw-title { font-size: 12.5px; font-weight: 600; }
 .switch-item .sw-hint { font-size: 11px; color: var(--muted); }
@@ -452,7 +452,7 @@ html.lg-on[data-glass-tint="clear"] .workspace-pane-toggle {
 
 
 /* ---------- Rust item reference thumbnails ---------- */
-#items-list { width: 100%; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; }
+#items-list { width: 100%; overflow-x: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .items-table { width: 100%; min-width: 780px; border-collapse: separate; border-spacing: 0; }
 .items-table th {
   position: sticky; top: 0; z-index: 1;
@@ -471,7 +471,7 @@ html.lg-on[data-glass-tint="clear"] .workspace-pane-toggle {
   background: linear-gradient(145deg, rgba(255,255,255,.07), rgba(255,255,255,.018));
 }
 .item-icon img { display: block; width: 42px; height: 42px; object-fit: contain; }
-.item-icon-failed::after { content: '◇'; color: var(--accent-light); font-size: 24px; }
+.item-icon-failed::after { content: '☇; color: var(--accent-light); font-size: 24px; }
 .item-category {
   display: inline-flex; align-items: center; white-space: nowrap;
   padding: 4px 8px; border-radius: 999px;
