@@ -2,7 +2,7 @@
    RustCopilot 1.0.0 — Dark Liquid Glass
    Layer on top of the inline styles in index.html.
    Keeps every existing class and every theme variable name,
-   so app.js (applyTheme / font scale / animations) still works.
+   so app.js (applyTheme / animations) keeps the existing theme hooks.
    ============================================================= */
 
 :root {
