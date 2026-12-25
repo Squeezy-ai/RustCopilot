@@ -362,13 +362,14 @@ a:hover { text-decoration: underline; }
 body.no-anim *, body.no-anim *::before, body.no-anim *::after { transition: none !important; animation: none !important; }
 
 
-/* Sidebar: consistent line icons and readable labels */
+/* Sidebar: theme-synchronized line icons and readable labels */
 .nav-btn { position:relative; min-height:42px; gap:12px; padding:10px 12px; border:1px solid transparent; border-radius:12px; color:var(--muted); font-size:12.5px; font-weight:600; letter-spacing:.005em; transition:background var(--dur) var(--ease),color var(--dur) var(--ease),border-color var(--dur) var(--ease),transform var(--dur) var(--ease); }
-.nav-btn:hover { transform:translateX(2px); color:var(--text); background:rgba(255,255,255,.055); }
-.nav-btn .nav-icon { flex:0 0 18px; width:18px; height:18px; color:currentColor; opacity:.88; }
+.nav-btn:hover { transform:translateX(2px); color:var(--text); background:var(--accent-soft); }
+.nav-btn .nav-icon { flex:0 0 18px; width:18px; height:18px; color:var(--accent); opacity:.92; filter:drop-shadow(0 0 4px var(--accent-glow-soft)); transition:color var(--dur) var(--ease),filter var(--dur) var(--ease); }
+.nav-btn:hover .nav-icon { color:var(--accent-hover); opacity:1; }
 .nav-btn .nav-label { min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.nav-btn.active { color:#fff; background:linear-gradient(100deg,var(--nav-grad-1),var(--nav-grad-2)); border-color:var(--nav-border); }
-.nav-btn.active .nav-icon { color:var(--accent-light); opacity:1; filter:drop-shadow(0 0 5px var(--accent-glow-soft)); }
+.nav-btn.active { color:var(--text); background:linear-gradient(100deg,var(--nav-grad-1),var(--nav-grad-2)); border-color:var(--nav-border); }
+.nav-btn.active .nav-icon { color:var(--accent-light); opacity:1; filter:drop-shadow(0 0 7px var(--accent-glow)); }
 .sidebar .logo { margin-bottom:20px; padding-bottom:15px; border-bottom:1px solid var(--border-soft); }
 .sidebar .status-box { margin-top:auto; }
 @media (max-width:860px) { .nav-btn { width:44px; min-height:42px; padding:10px 0; justify-content:center; gap:0; } .nav-btn .nav-label { display:none; } .nav-btn .nav-icon { flex-basis:19px; width:19px; height:19px; } }
