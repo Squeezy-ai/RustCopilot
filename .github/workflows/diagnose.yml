@@ -1,0 +1,43 @@
+name: Diagnose tests
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  tests:
+    name: Run Rust tests and save failure list
+    runs-on: windows-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Install .NET 10 SDK
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Run tests
+        shell: pwsh
+        run: |
+          cargo test --locked 2>&1 | Out-File -FilePath tests.log -Encoding utf8
+          $code = $LASTEXITCODE
+          Write-Host "cargo test exit code: $code"
+          "exit code: $code" | Out-File -FilePath diag.txt -Encoding utf8
+          Get-Content tests.log | Select-String -Pattern 'failures:|panicked at|test result:|^---- ' -Context 0,2 | Out-File -FilePath diag.txt -Encoding utf8 -Append
+          exit $code
+
+      - name: Save the diagnostic file
+        if: always()
+        shell: pwsh
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add diag.txt
+          git commit -m "chore: save test diagnostics" || exit 0
+          git push
