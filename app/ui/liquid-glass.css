@@ -499,7 +499,7 @@ html.lg-on[data-glass-icons="on"] .nav-btn.active .lg-ico {
   background: var(--surface-1);
   border: 1px solid var(--border);
   text-align: left;
-  transition: all .18s ease;
+  transition: color .18s ease, background-color .18s ease, border-color .18s ease, box-shadow .18s ease, transform .18s ease;
   min-width: 0;
 }
 .lg-tint-btn:hover { background: var(--surface-2); border-color: var(--border-strong); }
@@ -539,3 +539,56 @@ html.lg-on[data-glass-icons="on"] .nav-btn.active .lg-ico {
   .lg-orb, .lg-sheen { animation: none !important; }
 }
 body.no-anim .lg-orb, body.no-anim .lg-sheen { animation: none !important; }
+
+
+/* ---------- true desktop transparency (Windows/Tauri window is transparent) ---------- */
+html.lg-on[data-glass-tint="clear"],
+html.lg-on[data-glass-tint="clear"] body {
+  background: transparent !important;
+  background-color: transparent !important;
+  background-image: none !important;
+}
+html.lg-on[data-glass-tint="clear"] .lg-ambient {
+  /* Do not paint a fake wallpaper over the real desktop behind the native window. */
+  opacity: 0 !important;
+}
+html.lg-on[data-glass-tint="clear"] .sidebar {
+  background:
+    linear-gradient(185deg, rgba(255, 255, 255, .045), rgba(255, 255, 255, .008) 42%),
+    rgba(var(--lg-tint-rgb), .035);
+  box-shadow: inset -1px 0 0 var(--lg-edge-soft), 12px 0 30px rgba(0, 0, 0, .13);
+}
+html.lg-on[data-glass-tint="clear"] .card {
+  background:
+    linear-gradient(158deg, rgba(255, 255, 255, .065) 0%, rgba(255, 255, 255, .018) 34%, rgba(255, 255, 255, 0) 62%),
+    linear-gradient(320deg, rgba(255, 255, 255, .025), rgba(255, 255, 255, 0) 45%),
+    rgba(var(--lg-tint-rgb), .035);
+  box-shadow: 0 18px 42px rgba(0, 0, 0, .20), var(--lg-inner);
+}
+html.lg-on[data-glass-tint="clear"] .status-box,
+html.lg-on[data-glass-tint="clear"] .switch-item,
+html.lg-on[data-glass-tint="clear"] .theme-tile,
+html.lg-on[data-glass-tint="clear"] .raid-tile,
+html.lg-on[data-glass-tint="clear"] .raid-target,
+html.lg-on[data-glass-tint="clear"] .stat-tile,
+html.lg-on[data-glass-tint="clear"] .about-dev,
+html.lg-on[data-glass-tint="clear"] .cctv-item,
+html.lg-on[data-glass-tint="clear"] .device-item,
+html.lg-on[data-glass-tint="clear"] .result-box,
+html.lg-on[data-glass-tint="clear"] .chat-box {
+  background-color: rgba(var(--lg-tint-rgb), .035);
+}
+html.lg-on[data-glass-tint="clear"] button.secondary,
+html.lg-on[data-glass-tint="clear"] input,
+html.lg-on[data-glass-tint="clear"] select,
+html.lg-on[data-glass-tint="clear"] textarea {
+  background-color: rgba(var(--lg-tint-rgb), .045);
+}
+
+
+/* Clear mode: completely remove the simulated wallpaper layer.
+   The native transparent Tauri window then shows the real desktop behind it. */
+html.lg-clear-no-wallpaper .lg-ambient {
+  display: none !important;
+  opacity: 0 !important;
+}

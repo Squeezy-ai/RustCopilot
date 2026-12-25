@@ -19,6 +19,7 @@ const TYPES = {
   '.css': 'text/css; charset=utf-8',
   '.png': 'image/png',
   '.svg': 'image/svg+xml',
+  '.webp': 'image/webp',
 };
 
 // Minimal Tauri stub so app.js can finish its init without the Rust backend.
@@ -35,7 +36,15 @@ window.__TAURI__ = {
             network_mode: 'normal'
           };
         case 'recycler_data': return { places: [], db: [] };
-        case 'knowledge_data': return { crafts: [], buildings: [], components: [], cctv: [] };
+        case 'knowledge_data': return {
+          crafts: [
+            { name: 'Штурмовая винтовка (AK-47)', category: 'Оружие', craft: '3 верстак: 50 HQM', extra: '', where: 'Элитные ящики' },
+            { name: 'Взрывчатка C4', category: 'Рейд', craft: '3 верстак: 20 Взрывчатки', extra: 'Урон: 550', where: 'Элитные крейты' }
+          ],
+          buildings: [{ name: 'Каменная стена', hp: 500, raid: '2 C4', decay_hours: 5 }],
+          components: [{ name: 'Шестеренки (Gears)', verified: true, used_for: 'Двери и турели', where: 'Бочки', recycle: '10 Скрапа' }],
+          cctv: []
+        };
         case 'profiles_list': return [];
         case 'get_entities': return [];
         case 'get_tracked': return [];
@@ -111,6 +120,15 @@ async function main() {
   const browser = await chromium.launch();
   const errors = [];
 
+  // Verify native Tauri configuration: CSS transparency alone cannot expose the desktop.
+  const tauriConfig = JSON.parse(fs.readFileSync(path.resolve('app/src-tauri/tauri.conf.json'), 'utf8'));
+  const mainWindow = (tauriConfig.app && tauriConfig.app.windows && tauriConfig.app.windows[0]) || {};
+  check('native Tauri window is transparent', mainWindow.transparent === true, JSON.stringify(mainWindow));
+  check('native Windows Acrylic backdrop is enabled',
+    !!(mainWindow.windowEffects && Array.isArray(mainWindow.windowEffects.effects) && mainWindow.windowEffects.effects.includes('acrylic')),
+    JSON.stringify(mainWindow.windowEffects || null));
+  check('Windows transparent-window flash workaround is enabled', mainWindow.noRedirectionBitmap === true, String(mainWindow.noRedirectionBitmap));
+
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
   await context.addInitScript(TAURI_STUB);
   const page = await context.newPage();
@@ -119,6 +137,64 @@ async function main() {
 
   await page.goto(BASE, { waitUntil: 'load' });
   await page.waitForTimeout(500);
+
+  // ---- item reference: bundled thumbnails + fast filtering ---------------
+  check('About page no longer contains beginner tips',
+    await page.locator('#about').evaluate((el) => !el.textContent.includes('Советы новичку')));
+
+  await openTab(page, 'items');
+  const itemIconInfo = await page.evaluate(() => Array.from(document.querySelectorAll('#items-list .item-icon-img'))
+    .map((img) => ({ src: img.getAttribute('src'), lazy: img.loading, width: img.getAttribute('width') })));
+  check('item reference renders a local icon for every fixture row',
+    itemIconInfo.length === 4 && itemIconInfo.every((icon) => icon.src.startsWith('assets/items/') && icon.lazy === 'lazy' && icon.width === '44'),
+    JSON.stringify(itemIconInfo));
+
+  await page.locator('#item_search').fill('AK-47');
+  await page.waitForTimeout(80);
+  const filteredItemRows = await page.locator('#items-list .knowledge-row').count();
+  check('item search filters the cached knowledge rows', filteredItemRows === 1, String(filteredItemRows));
+  await page.locator('#item_search').fill('');
+  await openTab(page, 'appearance');
+
+  // ---- 0. collapsible right workspace ------------------------------------
+  const workspaceInitial = await page.evaluate(() => ({
+    exists: !!document.getElementById('workspace-pane'),
+    collapsed: document.documentElement.classList.contains('workspace-pane-collapsed'),
+    width: document.getElementById('workspace-pane')?.getBoundingClientRect().width || 0,
+    label: document.getElementById('workspace-pane-toggle')?.getAttribute('aria-label') || '',
+  }));
+  check('right workspace is present and expanded by default',
+    workspaceInitial.exists && !workspaceInitial.collapsed && workspaceInitial.width > 250 &&
+    workspaceInitial.label === 'Свернуть правую область', JSON.stringify(workspaceInitial));
+
+  const mainWidthBeforeCollapse = await page.locator('.main').evaluate((el) => el.getBoundingClientRect().width);
+  await page.click('#workspace-pane-toggle');
+  await page.waitForTimeout(350);
+  const workspaceCollapsed = await page.evaluate(() => ({
+    collapsed: document.documentElement.classList.contains('workspace-pane-collapsed'),
+    width: document.getElementById('workspace-pane').getBoundingClientRect().width,
+    label: document.getElementById('workspace-pane-toggle').getAttribute('aria-label'),
+    stored: localStorage.getItem('rustcopilot.workspacePaneCollapsed'),
+  }));
+  const mainWidthAfterCollapse = await page.locator('.main').evaluate((el) => el.getBoundingClientRect().width);
+  check('right workspace collapses to a narrow rail and saves its state',
+    workspaceCollapsed.collapsed && workspaceCollapsed.width <= 50 &&
+    workspaceCollapsed.label === 'Развернуть правую область' && workspaceCollapsed.stored === '1',
+    JSON.stringify(workspaceCollapsed));
+  check('main workspace expands when the right pane is collapsed',
+    mainWidthAfterCollapse > mainWidthBeforeCollapse + 200,
+    String(mainWidthBeforeCollapse) + ' -> ' + String(mainWidthAfterCollapse));
+
+  await page.click('#workspace-pane-toggle');
+  await page.waitForTimeout(350);
+  const workspaceExpanded = await page.evaluate(() => ({
+    collapsed: document.documentElement.classList.contains('workspace-pane-collapsed'),
+    width: document.getElementById('workspace-pane').getBoundingClientRect().width,
+    stored: localStorage.getItem('rustcopilot.workspacePaneCollapsed'),
+  }));
+  check('right workspace expands again and remembers the expanded state',
+    !workspaceExpanded.collapsed && workspaceExpanded.width > 250 && workspaceExpanded.stored === '0',
+    JSON.stringify(workspaceExpanded));
 
   // ---- 1. default state: glass is off -------------------------------------
   check('mode is off by default', !(await page.evaluate(() => document.documentElement.classList.contains('lg-on'))));
@@ -168,10 +244,17 @@ async function main() {
     const info = await page.evaluate(() => {
       const card = document.querySelector('#appearance .card');
       const cs = getComputedStyle(card);
+      const bodyStyle = getComputedStyle(document.body);
+      const ambient = document.querySelector('.lg-ambient');
       return {
         attr: document.documentElement.dataset.glassTint,
         bg: cs.backgroundColor,
         text: getComputedStyle(document.documentElement).getPropertyValue('--text').trim(),
+        bodyBackground: bodyStyle.backgroundColor,
+        bodyBackgroundImage: bodyStyle.backgroundImage,
+        ambientOpacity: ambient ? getComputedStyle(ambient).opacity : 'missing',
+        ambientDisplay: ambient ? getComputedStyle(ambient).display : 'missing',
+        clearWallpaperClass: document.documentElement.classList.contains('lg-clear-no-wallpaper'),
         active: document.querySelectorAll('.lg-tint-btn.active').length,
         pressed: document.querySelector('.lg-tint-btn.active').dataset.lgTint,
       };
@@ -179,6 +262,13 @@ async function main() {
     tintSnapshots[tint] = info;
     check(`tint ${tint} applies`, info.attr === tint && info.active === 1 && info.pressed === tint, JSON.stringify(info));
     check(`tint ${tint} changes the surface`, !!info.bg, info.bg);
+    if (tint === 'clear') {
+      check('clear tint removes the simulated page wallpaper', info.bodyBackgroundImage === 'none', info.bodyBackgroundImage);
+      check('clear tint leaves the webview page transparent', info.bodyBackground.replaceAll(' ', '') === 'rgba(0,0,0,0)', info.bodyBackground);
+      check('clear tint does not replace the desktop with an ambient wallpaper',
+        info.ambientDisplay === 'none' && info.clearWallpaperClass === true,
+        JSON.stringify({ display: info.ambientDisplay, class: info.clearWallpaperClass, opacity: info.ambientOpacity }));
+    }
     await shot(page, `appearance-glass-${tint}`);
   }
   check('light glass switches to dark text', tintSnapshots.light.text === '#0d0f18', tintSnapshots.light.text);
@@ -237,22 +327,25 @@ async function main() {
   // ---- 6. glass icons ----------------------------------------------------
   const iconsOn = await page.evaluate(() => {
     const ico = document.querySelector('.nav-btn .lg-ico');
-    const cs = getComputedStyle(ico);
+    const cs = ico ? getComputedStyle(ico) : null;
     return {
-      count: document.querySelectorAll('.lg-ico').length,
-      missing: Array.from(document.querySelectorAll('.nav-btn')).filter((b) => !b.querySelector('.lg-ico')).map((b) => b.textContent.trim().slice(0, 12)),
-      bg: cs.backgroundImage,
-      border: cs.borderTopWidth,
+      navCount: document.querySelectorAll('.nav-btn').length,
+      count: document.querySelectorAll('.nav-btn .lg-ico').length,
+      missing: Array.from(document.querySelectorAll('.nav-btn')).filter((b) => !b.querySelector('.lg-ico')).map((b) => b.textContent.trim().slice(0, 20)),
+      svgCount: document.querySelectorAll('.nav-btn .lg-ico > svg.nav-icon').length,
+      bg: cs ? cs.backgroundImage : 'missing',
+      border: cs ? cs.borderTopWidth : 'missing',
     };
   });
-  check('every sidebar icon is wrapped', iconsOn.count >= 16 && iconsOn.missing.length === 0, String(iconsOn.count) + ' missing: ' + iconsOn.missing.join(','));
+  check('every SVG sidebar icon is wrapped', iconsOn.count === iconsOn.navCount && iconsOn.missing.length === 0 && iconsOn.svgCount === iconsOn.navCount, JSON.stringify(iconsOn));
   check('glass icons are drawn as tiles', iconsOn.bg !== 'none' && iconsOn.border === '1px', JSON.stringify(iconsOn));
 
   await page.click('label.switch-item:has(#lg_icons) .sw');
   await page.waitForTimeout(200);
   const iconsOff = await page.evaluate(() => {
-    const cs = getComputedStyle(document.querySelector('.nav-btn .lg-ico'));
-    return { bg: cs.backgroundImage, border: cs.borderTopWidth, attr: document.documentElement.dataset.glassIcons };
+    const ico = document.querySelector('.nav-btn .lg-ico');
+    const cs = ico ? getComputedStyle(ico) : null;
+    return { bg: cs ? cs.backgroundImage : 'missing', border: cs ? cs.borderTopWidth : 'missing', attr: document.documentElement.dataset.glassIcons };
   });
   check('glass icons can be switched off', iconsOff.bg === 'none' && iconsOff.border === '0px' && iconsOff.attr === 'off', JSON.stringify(iconsOff));
   await page.click('label.switch-item:has(#lg_icons) .sw');
@@ -279,7 +372,7 @@ async function main() {
 
   // ---- 8. all themes keep working with glass on -------------------------
   await openTab(page, 'appearance');
-  const themeAccents = { pro: '#8b5cf6', acid: '#34d399', steel: '#60a5fa', amethyst: '#8b5cf6' };
+  const themeAccents = { pro: '#ef4444', acid: '#34d399', steel: '#60a5fa', amethyst: '#8b5cf6' };
   for (const [theme, accent] of Object.entries(themeAccents)) {
     await page.evaluate((t) => document.querySelector(`.theme-tile[data-theme-tile="${t}"]`).click(), theme);
     await page.waitForTimeout(200);
