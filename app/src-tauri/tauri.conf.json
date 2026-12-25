@@ -15,7 +15,14 @@
         "height": 820,
         "minWidth": 1024,
         "minHeight": 640,
-        "center": true
+        "center": true,
+        "transparent": true,
+        "noRedirectionBitmap": true,
+        "windowEffects": {
+          "effects": [
+            "acrylic"
+          ]
+        }
       }
     ],
     "security": {
@@ -24,13 +31,17 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis"],
+    "targets": [
+      "nsis"
+    ],
     "windows": {
       "webviewInstallMode": {
         "type": "downloadBootstrapper",
         "silent": true
       }
     },
-    "icon": ["icons/icon.ico"]
+    "icon": [
+      "icons/icon.ico"
+    ]
   }
 }

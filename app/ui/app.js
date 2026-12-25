@@ -48,7 +48,7 @@ function openTab(id, btn) {
   btn.classList.add('active');
 }
 
-// ---------- внешний вид: темы и анимации ----------
+// ---------- внешний вид: темы ----------
 function applyTheme(theme, save = true) {
   const known = ['pro', 'acid', 'steel', 'amethyst'];
   const t = known.includes(theme) ? theme : 'pro';
@@ -61,22 +61,12 @@ function applyTheme(theme, save = true) {
   }
 }
 
-function animationsChanged() {
-  const on = $('anim_toggle').checked;
-  document.body.classList.toggle('no-anim', !on);
-  try { localStorage.setItem('animations', on ? 'on' : 'off'); } catch (e) { console.error(e); }
-}
-
 // применяется сразу при загрузке (скрипт подключён в конце body)
 (function initAppearance() {
   let savedTheme = 'pro';
   try { savedTheme = localStorage.getItem('theme') || 'pro'; } catch (e) {}
   applyTheme(savedTheme, false);
 
-  let animOn = true;
-  try { animOn = (localStorage.getItem('animations') || 'on') !== 'off'; } catch (e) {}
-  $('anim_toggle').checked = animOn;
-  document.body.classList.toggle('no-anim', !animOn);
 })();
 
 // ---------- конфиг и подключение ----------
