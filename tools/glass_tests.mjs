@@ -19,6 +19,7 @@ const TYPES = {
   '.css': 'text/css; charset=utf-8',
   '.png': 'image/png',
   '.svg': 'image/svg+xml',
+  '.webp': 'image/webp',
 };
 
 // Minimal Tauri stub so app.js can finish its init without the Rust backend.
@@ -35,7 +36,15 @@ window.__TAURI__ = {
             network_mode: 'normal'
           };
         case 'recycler_data': return { places: [], db: [] };
-        case 'knowledge_data': return { crafts: [], buildings: [], components: [], cctv: [] };
+        case 'knowledge_data': return {
+          crafts: [
+            { name: 'Штурмовая винтовка (AK-47)', category: 'Оружие', craft: '3 верстак: 50 HQM', extra: '', where: 'Элитные ящики' },
+            { name: 'Взрывчатка C4', category: 'Рейд', craft: '3 верстак: 20 Взрывчатки', extra: 'Урон: 550', where: 'Элитные крейты' }
+          ],
+          buildings: [{ name: 'Каменная стена', hp: 500, raid: '2 C4', decay_hours: 5 }],
+          components: [{ name: 'Шестеренки (Gears)', verified: true, used_for: 'Двери и турели', where: 'Бочки', recycle: '10 Скрапа' }],
+          cctv: []
+        };
         case 'profiles_list': return [];
         case 'get_entities': return [];
         case 'get_tracked': return [];
@@ -128,6 +137,24 @@ async function main() {
 
   await page.goto(BASE, { waitUntil: 'load' });
   await page.waitForTimeout(500);
+
+  // ---- item reference: bundled thumbnails + fast filtering ---------------
+  check('About page no longer contains beginner tips',
+    await page.locator('#about').evaluate((el) => !el.textContent.includes('Советы новичку')));
+
+  await openTab(page, 'items');
+  const itemIconInfo = await page.evaluate(() => Array.from(document.querySelectorAll('#items-list .item-icon-img'))
+    .map((img) => ({ src: img.getAttribute('src'), lazy: img.loading, width: img.getAttribute('width') })));
+  check('item reference renders a local icon for every fixture row',
+    itemIconInfo.length === 4 && itemIconInfo.every((icon) => icon.src.startsWith('assets/items/') && icon.lazy === 'lazy' && icon.width === '44'),
+    JSON.stringify(itemIconInfo));
+
+  await page.locator('#item_search').fill('AK-47');
+  await page.waitForTimeout(80);
+  const filteredItemRows = await page.locator('#items-list .knowledge-row').count();
+  check('item search filters the cached knowledge rows', filteredItemRows === 1, String(filteredItemRows));
+  await page.locator('#item_search').fill('');
+  await openTab(page, 'appearance');
 
   // ---- 0. collapsible right workspace ------------------------------------
   const workspaceInitial = await page.evaluate(() => ({

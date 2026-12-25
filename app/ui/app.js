@@ -947,35 +947,86 @@ async function scanGenesScreenshot() {
 
 // ---------- справочник ----------
 let PLACES = [];
+let KNOWLEDGE_ROWS = null;
+let itemFilterFrame = 0;
+
+const ITEM_ICON_ASSETS = Object.freeze({
+  'Штурмовая винтовка (AK-47)': 'rifle-ak.webp',
+  'Полуавтоматическая винтовка (SAR)': 'rifle-sar.webp',
+  'Томпсон (Thompson)': 'smg-thompson.webp',
+  'Пистолет-пулемёт (MP5A4)': 'smg-mp5.webp',
+  'Взрывчатка C4': 'explosive-c4.webp',
+  'Ракета (Rocket)': 'rocket-basic.webp',
+  'Разрывной патрон 5.56': 'ammo-explosive.webp',
+  'Сачель (Satchel Charge)': 'satchel.webp',
+  'Автоматическая турель': 'autoturret.webp',
+  'Каменная стена': 'wall-stone.svg',
+  'Железная стена': 'wall-metal.svg',
+  'HQM-стена': 'wall-hqm.svg',
+  'Гаражная дверь': 'garage-door.webp',
+  'HQM-дверь (Armored)': 'armored-door.webp',
+  'Металл высокого качества (HQM)': 'hqm.webp',
+  'Шестеренки (Gears)': 'gears.webp',
+  'Пружина (Spring)': 'spring.webp',
+  'Металлическая труба (Pipe)': 'pipe.webp',
+  'Микросхема (Tech Trash)': 'tech-trash.webp',
+  'Листовой металл (Sheet Metal)': 'sheet-metal.webp',
+  'Корпус полуавтомата (Semi Body)': 'semi-body.webp',
+  'Корпус винтовки (Rifle Body)': 'rifle-body.webp',
+  'Корпус СМГ (SMG Body)': 'smg-body.webp',
+  'Металлические лезвия (Blades)': 'metal-blade.webp',
+  'Дорожные знаки (Road Signs)': 'road-signs.webp',
+  'Швейный набор (Sewing Kit)': 'sewing-kit.webp',
+  'Камера видеонаблюдения (CCTV)': 'cctv-camera.webp',
+  'Ноутбук (Targeting Computer)': 'targeting-computer.webp',
+});
+
+function buildKnowledgeRows() {
+  const rows = [];
+  for (const craft of KNOWLEDGE.crafts || []) {
+    const info = 'Крафт: ' + (craft.craft || craft.info || '') + '. ' + (craft.extra || '');
+    const where = String(craft.where || '');
+    rows.push({ name: craft.name, category: craft.category, info, where, search: (craft.name + ' ' + craft.category + ' ' + info + ' ' + where).toLowerCase() });
+  }
+  for (const building of KNOWLEDGE.buildings || []) {
+    const info = building.hp + ' HP. Рейд: ' + building.raid + '.';
+    const where = building.decay_hours ? 'Гниение без шкалы: ' + building.decay_hours + ' ч' : 'Гниение: нет данных';
+    rows.push({ name: building.name, category: 'Постройки', info, where, search: (building.name + ' Постройки ' + info + ' ' + where).toLowerCase() });
+  }
+  for (const component of KNOWLEDGE.components || []) {
+    const info = (component.verified ? '✓' : '≈') + ' ' + component.used_for;
+    const where = component.where + '. Перераб: ' + component.recycle;
+    rows.push({ name: component.name, category: 'Компоненты', info, where, search: (component.name + ' Компоненты ' + info + ' ' + where).toLowerCase() });
+  }
+  KNOWLEDGE_ROWS = rows;
+}
+
 function filterItems() {
-  renderKnowledge();
+  if (itemFilterFrame) cancelAnimationFrame(itemFilterFrame);
+  itemFilterFrame = requestAnimationFrame(() => {
+    itemFilterFrame = 0;
+    renderKnowledge();
+  });
 }
 
 function renderKnowledge() {
   if (!KNOWLEDGE) return;
-  const q = ($('item_search').value || '').toLowerCase();
-  const cat = $('item_cat').value;
-  const rows = [];
-  for (const c of KNOWLEDGE.crafts) {
-    rows.push([c.name, c.category, `Крафт: ${c.craft}. ${c.extra || ''}`, c.where]);
-  }
-  for (const b of KNOWLEDGE.buildings) {
-    rows.push([b.name, 'Постройки', `${b.hp} HP. Рейд: ${b.raid}.`, b.decay_hours ? `Гниение без шкалы: ${b.decay_hours} ч` : 'Гниение: нет данных']);
-  }
-  for (const c of KNOWLEDGE.components) {
-    rows.push([c.name, 'Компоненты', `${c.verified ? '✓' : '≈'} ${c.used_for}`, `${c.where}. Перераб: ${c.recycle}`]);
-  }
-  const filtered = rows.filter(
-    ([name, category, info, where]) =>
-      (cat === 'ALL' || category === cat) &&
-      (!q || name.toLowerCase().includes(q) || info.toLowerCase().includes(q) || where.toLowerCase().includes(q))
+  if (!KNOWLEDGE_ROWS) buildKnowledgeRows();
+  const query = ($('item_search').value || '').trim().toLowerCase();
+  const category = $('item_cat').value;
+  const filtered = KNOWLEDGE_ROWS.filter((row) =>
+    (category === 'ALL' || row.category === category) && (!query || row.search.includes(query))
   );
   $('items-list').innerHTML =
-    '<table><tr><th>Предмет</th><th>Категория</th><th>Крафт / Рейд / Характеристики</th><th>Где падает / Переработка</th></tr>' +
-    filtered
-      .map(([name, category, info, where]) => `<tr><td><b>${escapeHtml(name)}</b></td><td>${escapeHtml(category)}</td><td>${escapeHtml(info)}</td><td class="muted">${escapeHtml(where)}</td></tr>`)
-      .join('') +
-    '</table>';
+    '<table class="items-table"><thead><tr><th>Предмет</th><th>Категория</th><th>Крафт / Рейд / Характеристики</th><th>Где падает / Переработка</th></tr></thead><tbody>' +
+    filtered.map((row) => {
+      const file = ITEM_ICON_ASSETS[row.name];
+      const icon = file
+        ? '<span class="item-icon" aria-hidden="true"><img class="item-icon-img" src="assets/items/' + escapeHtml(file) + '" alt="" width="44" height="44" loading="lazy" decoding="async" onerror="this.hidden=true;this.parentElement.classList.add(\'item-icon-failed\')"></span>'
+        : '<span class="item-icon item-icon-fallback" aria-hidden="true"></span>';
+      return '<tr class="knowledge-row"><td class="knowledge-item-cell"><div class="knowledge-item">' + icon + '<b>' + escapeHtml(row.name) + '</b></div></td><td><span class="item-category">' + escapeHtml(row.category) + '</span></td><td>' + escapeHtml(row.info) + '</td><td class="muted">' + escapeHtml(row.where) + '</td></tr>';
+    }).join('') +
+    '</tbody></table>';
 }
 
 function renderCctv() {

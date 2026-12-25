@@ -94,7 +94,7 @@
     display: flex; align-items: center; gap: 10px;
     background: transparent; border: 1px solid transparent; color: var(--muted); text-align: left;
     padding: 10px 13px; border-radius: 11px; cursor: pointer; font-size: 13px; font-weight: 600;
-    margin-bottom: 2px; transition: all .18s cubic-bezier(.2, .7, .3, 1);
+    margin-bottom: 2px; transition: background-color .18s ease, color .18s ease, border-color .18s ease, transform .18s cubic-bezier(.2, .7, .3, 1), box-shadow .18s ease;
   }
   .nav-btn:hover { background: rgba(255, 255, 255, .045); color: #fff; transform: translateX(3px); }
   .nav-btn.active {
@@ -106,7 +106,7 @@
     background: var(--card); padding: 12px 14px; border-radius: 12px; border: 1px solid var(--border-soft);
     font-size: 12px; display: flex; align-items: center; backdrop-filter: blur(10px);
   }
-  .dot { height: 9px; width: 9px; border-radius: 50%; display: inline-block; margin-right: 9px; background: #e74c3c; flex-shrink: 0; transition: all .3s; }
+  .dot { height: 9px; width: 9px; border-radius: 50%; display: inline-block; margin-right: 9px; background: #e74c3c; flex-shrink: 0; transition: background-color .24s ease, box-shadow .24s ease, opacity .24s ease; }
   .dot.online { background: var(--teal); box-shadow: 0 0 12px var(--teal), 0 0 4px var(--teal); animation: pulse 2.2s infinite; }
   @keyframes pulse { 50% { opacity: .55; } }
 
@@ -145,7 +145,7 @@
   button.primary {
     background: linear-gradient(135deg, var(--accent) 0%, var(--accent-2) 100%); color: #fff; border: none;
     padding: 11px 22px; border-radius: 10px; font-weight: 700; cursor: pointer; font-size: 13px;
-    letter-spacing: .2px; transition: all .18s cubic-bezier(.2, .7, .3, 1);
+    letter-spacing: .2px; transition: background-color .18s ease, color .18s ease, transform .18s cubic-bezier(.2, .7, .3, 1), box-shadow .18s ease, filter .18s ease;
     box-shadow: 0 6px 18px var(--accent-glow), inset 0 1px 0 rgba(255, 255, 255, .18);
   }
   button.primary:hover { transform: translateY(-2px); box-shadow: 0 10px 26px var(--accent-glow), inset 0 1px 0 rgba(255, 255, 255, .18); }
@@ -154,7 +154,7 @@
   button.secondary {
     background: rgba(255, 255, 255, .04); color: var(--text); border: 1px solid var(--border);
     padding: 9px 15px; border-radius: 10px; cursor: pointer; font-size: 12px; font-weight: 600;
-    transition: all .18s ease; backdrop-filter: blur(8px);
+    transition: color .18s ease, background-color .18s ease, border-color .18s ease, transform .18s ease, box-shadow .18s ease; backdrop-filter: blur(8px);
   }
   button.secondary:hover { border-color: var(--hover-border); color: #fff; background: var(--accent-soft); transform: translateY(-1px); }
 
@@ -182,7 +182,7 @@
   .num-btn {
     width: 38px; flex-shrink: 0; padding: 0; font-size: 16px; font-weight: 800;
     background: rgba(7, 8, 11, .6); border: 1px solid var(--border); border-radius: 10px;
-    color: var(--text); cursor: pointer; transition: all .15s ease; outline: none;
+    color: var(--text); cursor: pointer; transition: color .15s ease, background-color .15s ease, border-color .15s ease, transform .15s ease, box-shadow .15s ease; outline: none;
   }
   .num-btn:hover { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
   .num-btn:active { transform: scale(.94); }
@@ -196,14 +196,14 @@
   .switch-item {
     display: flex; align-items: center; gap: 11px; background: rgba(7, 8, 11, .5);
     border: 1px solid var(--border-soft); border-radius: 11px; padding: 11px 13px;
-    cursor: pointer; margin: 0 !important; text-align: left; transition: all .18s ease;
+    cursor: pointer; margin: 0 !important; text-align: left; transition: background-color .18s ease, border-color .18s ease, transform .18s ease, box-shadow .18s ease;
   }
   .switch-item:hover { border-color: var(--hover-border); background: var(--accent-soft); transform: translateY(-1px); }
   .switch-item input { display: none; width: auto; }
   .sw { width: 36px; height: 20px; background: #2c3245; border-radius: 11px; position: relative; flex-shrink: 0; transition: background .2s; }
-  .sw::after { content: ''; position: absolute; left: 2px; top: 2px; width: 16px; height: 16px; background: #aab2c5; border-radius: 50%; transition: all .2s cubic-bezier(.2, .7, .3, 1); box-shadow: 0 1px 4px rgba(0, 0, 0, .5); }
+  .sw::after { content: ''; position: absolute; left: 2px; top: 2px; width: 16px; height: 16px; background: #aab2c5; border-radius: 50%; transition: transform .2s cubic-bezier(.2, .7, .3, 1), background-color .2s ease; box-shadow: 0 1px 4px rgba(0, 0, 0, .5); }
   .switch-item input:checked ~ .sw { background: linear-gradient(135deg, var(--accent), var(--accent-2)); box-shadow: 0 0 12px var(--accent-glow); }
-  .switch-item input:checked ~ .sw::after { left: 18px; background: #fff; }
+  .switch-item input:checked ~ .sw::after { left: 2px; transform: translateX(16px); background: #fff; }
   .switch-item .sw-label { font-size: 12px; line-height: 1.45; }
   .switch-item .sw-title { display: block; font-size: 12.5px; font-weight: 600; color: var(--text); }
   .switch-item .sw-hint { display: block; font-size: 11px; color: var(--muted); margin-top: 2px; }
@@ -213,7 +213,7 @@
   .raid-tile {
     background: rgba(7, 8, 11, .5); border: 1px solid var(--border-soft); border-radius: 12px;
     padding: 12px 13px; cursor: pointer; text-align: left; color: var(--text);
-    transition: all .16s cubic-bezier(.2, .7, .3, 1);
+    transition: background-color .16s ease, border-color .16s ease, transform .16s cubic-bezier(.2, .7, .3, 1), box-shadow .16s ease;
   }
   .raid-tile:hover { border-color: var(--hover-border); background: var(--accent-soft); transform: translateY(-2px); box-shadow: 0 6px 18px var(--accent-glow-soft); }
   .raid-tile:active { transform: translateY(0); }
@@ -265,13 +265,13 @@
   .hsel-btn {
     width: 100%; text-align: left; color: var(--text); font-size: 13px;
     background: rgba(7, 8, 11, .6); border: 1px solid var(--border); border-radius: 10px;
-    padding: 11px 34px 11px 13px; cursor: pointer; transition: all .15s ease;
+    padding: 11px 34px 11px 13px; cursor: pointer; transition: color .15s ease, background-color .15s ease, border-color .15s ease, box-shadow .15s ease;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
   .hsel-btn::after {
     content: ''; position: absolute; right: 14px; top: 50%; width: 8px; height: 8px; margin-top: -6px;
     border-right: 2px solid var(--accent); border-bottom: 2px solid var(--accent);
-    transform: rotate(45deg); transition: all .2s ease;
+    transform: rotate(45deg); transition: transform .2s ease, margin-top .2s ease;
   }
   .hsel-wrap.open .hsel-btn::after { margin-top: -3px; transform: rotate(-135deg); }
   .hsel-btn:hover, .hsel-wrap.open .hsel-btn { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
@@ -335,7 +335,7 @@
     background: rgba(7, 8, 11, .5); border: 1px solid var(--border-soft); border-radius: 12px;
     padding: 18px 12px 14px; cursor: pointer; color: var(--text);
     display: flex; flex-direction: column; align-items: center; gap: 11px;
-    transition: all .18s cubic-bezier(.2, .7, .3, 1);
+    transition: background-color .18s ease, border-color .18s ease, transform .18s cubic-bezier(.2, .7, .3, 1), box-shadow .18s ease;
   }
   .theme-tile:hover { border-color: var(--hover-border); background: var(--accent-soft); transform: translateY(-2px); }
   .theme-tile.active {
@@ -1001,16 +1001,6 @@
         </div>
 
       </div>
-    </div>
-    <div class="card">
-      <h3>💡 Советы новичку</h3>
-      <p class="muted" style="line-height:2;">
-        🔌 Подключение: заполни IP и Player Token на вкладке «Подключение и бот»<br>
-        ⚡ Электрика: добавь ID умных выключателей — управляй из приложения и Telegram<br>
-        👁 V-Vision: включи пресет «Ночное зрение» для тёмных баз<br>
-        💥 Рейд: кликай плитки целей — итог по C4 и сере посчитается сам<br>
-        🤖 Бот: укажи токен и Chat ID — уведомления о рейдах придут в Telegram
-      </p>
     </div>
     <div class="card">
       <h3>🔗 Репозиторий</h3>
