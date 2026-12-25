@@ -592,3 +592,86 @@ html.lg-clear-no-wallpaper .lg-ambient {
   display: none !important;
   opacity: 0 !important;
 }
+
+/* =============================================================
+   1.0.1 — real desktop transparency
+   The native Tauri window is transparent (tauri.conf.json:
+   transparent + acrylic). The shell must not paint any opaque
+   colour, otherwise the desktop cannot show through.
+   ============================================================= */
+html.lg-on,
+html.lg-on body {
+  background: transparent !important;
+  background-color: transparent !important;
+  background-image: none !important;
+}
+
+/* Tint overlay stays light enough to keep other windows visible. */
+html.lg-on[data-glass-tint="dark"] .lg-ambient { opacity: .42; }
+html.lg-on[data-glass-tint="light"] .lg-ambient { opacity: .50; }
+html.lg-on[data-glass-tint="clear"] .lg-ambient,
+html.lg-clear-no-wallpaper .lg-ambient {
+  display: none !important;
+  opacity: 0 !important;
+}
+
+/* Shell surfaces: lighter tint, the desktop stays readable through them. */
+html.lg-on .sidebar {
+  background:
+    linear-gradient(185deg, rgba(255, 255, 255, .12), rgba(255, 255, 255, .01) 40%),
+    rgba(var(--lg-tint-rgb), .30);
+}
+html.lg-on .topbar {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, .10), rgba(255, 255, 255, .02)),
+    rgba(var(--lg-tint-rgb), .32);
+}
+html.lg-on[data-glass-tint="light"] .sidebar,
+html.lg-on[data-glass-tint="light"] .topbar {
+  background:
+    linear-gradient(185deg, rgba(255, 255, 255, .70), rgba(255, 255, 255, .30) 40%),
+    rgba(238, 242, 255, .34);
+}
+html.lg-on[data-glass-tint="clear"] .sidebar {
+  background:
+    linear-gradient(185deg, rgba(255, 255, 255, .05), rgba(255, 255, 255, .01) 42%),
+    rgba(var(--lg-tint-rgb), .02);
+}
+html.lg-on[data-glass-tint="clear"] .topbar {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, .06), rgba(255, 255, 255, .01)),
+    rgba(var(--lg-tint-rgb), .02);
+}
+
+/* Cards: less paint, more glass. Clear mode is the most see-through. */
+html.lg-on[data-glass-tint="dark"] .card,
+html.lg-on[data-glass-tint="dark"] .chat-box,
+html.lg-on[data-glass-tint="dark"] .dossier-panel {
+  background-color: rgba(var(--lg-tint-rgb), .34);
+}
+html.lg-on[data-glass-tint="light"] .card,
+html.lg-on[data-glass-tint="light"] .chat-box,
+html.lg-on[data-glass-tint="light"] .dossier-panel {
+  background-color: rgba(238, 242, 255, .34);
+}
+html.lg-on[data-glass-tint="clear"] .card,
+html.lg-on[data-glass-tint="clear"] .chat-box,
+html.lg-on[data-glass-tint="clear"] .dossier-panel {
+  background-color: rgba(var(--lg-tint-rgb), .025);
+}
+
+/* The dashboard hero keeps its own gradient; let it show the glass too. */
+html.lg-on .dash-hero {
+  background:
+    radial-gradient(120% 160% at 88% -20%, rgba(176, 108, 255, .26), transparent 62%),
+    radial-gradient(90% 140% at 0% 120%, rgba(79, 140, 255, .20), transparent 64%),
+    rgba(var(--lg-tint-rgb), .30);
+  backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-sat)) brightness(var(--lg-bright));
+  -webkit-backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-sat)) brightness(var(--lg-bright));
+}
+html.lg-on[data-glass-tint="light"] .dash-hero {
+  background:
+    radial-gradient(120% 160% at 88% -20%, rgba(176, 108, 255, .20), transparent 62%),
+    radial-gradient(90% 140% at 0% 120%, rgba(79, 140, 255, .16), transparent 64%),
+    rgba(238, 242, 255, .34);
+}
