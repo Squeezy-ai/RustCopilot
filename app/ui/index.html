@@ -317,6 +317,24 @@
     font-family: 'Cascadia Code', 'Consolas', monospace; font-size: 13px; white-space: pre-wrap;
     user-select: text; line-height: 1.6;
   }
+  /* Network-mode details: one closed line, the long list opens on demand. */
+  .mode-details { margin: 0 0 12px; }
+  .mode-details > summary {
+    list-style: none; cursor: pointer; display: inline-flex; align-items: center; gap: 8px;
+    padding: 9px 13px; border-radius: 10px; font-size: 12.5px; font-weight: 600;
+    color: var(--muted-strong, #a7aabc); background: rgba(255, 255, 255, .035);
+    border: 1px solid var(--border-soft); user-select: none;
+    transition: color .15s, border-color .15s, background .15s;
+  }
+  .mode-details > summary::-webkit-details-marker { display: none; }
+  .mode-details > summary::before {
+    content: '▸'; font-size: 11px; color: var(--accent-light, var(--accent));
+    transition: transform .18s ease; display: inline-block;
+  }
+  .mode-details[open] > summary::before { transform: rotate(90deg); }
+  .mode-details > summary:hover { color: var(--text); border-color: var(--border); }
+  .mode-details[open] > summary { margin-bottom: 2px; }
+  .mode-details > .result-box { margin-top: 8px; }
   table { width: 100%; border-collapse: separate; border-spacing: 0; margin-top: 10px; }
   th, td { text-align: left; padding: 11px 13px; border-bottom: 1px solid var(--border-soft); font-size: 13px; }
   th { color: var(--muted); font-weight: 800; text-transform: uppercase; font-size: 10.5px; letter-spacing: 1.1px; }
@@ -405,13 +423,6 @@
     root.dataset.glassIcons = s.icons === false ? 'off' : 'on';
     root.style.setProperty('--lg-blur', (Math.round(blur * 0.4 * 10) / 10) + 'px');
     root.style.setProperty('--lg-liquid', (liquid / 100).toFixed(2));
-
-    // Restore the right workspace state before the first paint.
-    try {
-      if (localStorage.getItem('rustcopilot.workspacePaneCollapsed') === '1') {
-        root.classList.add('workspace-pane-collapsed');
-      }
-    } catch (e) {}
   })();
 </script>
 </head>
@@ -479,7 +490,10 @@
           <button type="button" id="mode-btn-offline" class="secondary" onclick="setNetworkMode('offline')">✈ Offline</button>
         </div>
         <div id="mode-status" class="result-box" style="margin-bottom:8px;">Сетевой режим: Normal.</div>
-        <div id="mode-details" class="result-box" style="margin-bottom:12px;"></div>
+        <details class="mode-details" id="mode-details-box">
+          <summary>Что разрешено и что запрещено в этом режиме</summary>
+          <div id="mode-details" class="result-box" style="margin-bottom:12px;"></div>
+        </details>
         <label class="switch-item" for="auto_connect" style="margin:12px 0;">
           <input type="checkbox" id="auto_connect" checked onchange="autoConnectChanged()">
           <span class="sw"></span>
@@ -1008,21 +1022,6 @@
     </div>
   </div>
 </div>
-
-<aside class="workspace-pane" id="workspace-pane" aria-label="Правая рабочая область">
-  <button
-    class="workspace-pane-toggle"
-    id="workspace-pane-toggle"
-    type="button"
-    onclick="toggleWorkspacePane()"
-    aria-label="Свернуть правую область"
-    aria-expanded="true"
-    title="Свернуть правую область">
-    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-      <path d="m14.5 5-7 7 7 7"/>
-    </svg>
-  </button>
-</aside>
 
 <div id="toast-stack" class="toast-stack"></div>
 <script src="liquid-glass.js"></script>

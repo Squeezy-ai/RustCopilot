@@ -40,44 +40,15 @@ let botRunning = false;
 // Текущий сетевой режим: normal | safe | offline.
 let NETWORK = { mode: 'normal' };
 
-// ---------- правая рабочая область: сворачивание ----------
-const WORKSPACE_PANE_KEY = 'rustcopilot.workspacePaneCollapsed';
-
-function setWorkspacePaneCollapsed(collapsed, persist = true) {
-  const isCollapsed = !!collapsed;
-  document.documentElement.classList.toggle('workspace-pane-collapsed', isCollapsed);
-
-  const button = $('workspace-pane-toggle');
-  if (button) {
-    const label = isCollapsed ? 'Развернуть правую область' : 'Свернуть правую область';
-    button.setAttribute('aria-expanded', String(!isCollapsed));
-    button.setAttribute('aria-label', label);
-    button.title = label;
-  }
-
-  if (persist) {
-    try { localStorage.setItem(WORKSPACE_PANE_KEY, isCollapsed ? '1' : '0'); }
-    catch (e) { console.error('Не удалось сохранить состояние правой области:', e); }
-  }
-}
-
-function toggleWorkspacePane() {
-  setWorkspacePaneCollapsed(!document.documentElement.classList.contains('workspace-pane-collapsed'));
-}
-
-// The script is loaded at the end of body, so the control already exists here.
-(function initWorkspacePane() {
-  let collapsed = false;
-  try { collapsed = localStorage.getItem(WORKSPACE_PANE_KEY) === '1'; } catch (e) {}
-  setWorkspacePaneCollapsed(collapsed, false);
-})();
-
 // ---------- навигация ----------
 function openTab(id, btn) {
   document.querySelectorAll('.tab').forEach((t) => t.classList.remove('active'));
   document.querySelectorAll('.nav-btn').forEach((b) => b.classList.remove('active'));
   $(id).classList.add('active');
   btn.classList.add('active');
+  // One shared scroll area: without this a tab can open in the middle.
+  const main = document.querySelector('.main');
+  if (main) main.scrollTop = 0;
 }
 
 // ---------- внешний вид: темы ----------
@@ -1342,10 +1313,18 @@ function renderMap(m) {
 }
 
 // ---------- живые данные: электрика ----------
+// Last payload drawn in the electric tab: the 4 s poll must not rebuild the
+// list while the answer stays the same.
+let entitiesSignature = null;
+
 async function loadEntities() {
   try {
     const res = await invoke('get_entities');
     const el = $('switches-list');
+    const signature = JSON.stringify(res.entities || []);
+    if (signature === entitiesSignature && el.dataset.rendered === '1') return;
+    entitiesSignature = signature;
+    el.dataset.rendered = '1';
     if (!res.entities || !res.entities.length) {
       el.textContent = 'Нет добавленных устройств.';
       el.classList.add('muted');
@@ -1392,6 +1371,7 @@ async function loadEntities() {
       }
     }
   } catch (e) {
+    entitiesSignature = null;
     $('switches-list').textContent = 'Ошибка: ' + e;
   }
 }
@@ -1411,10 +1391,17 @@ async function addSwitch() {
 }
 
 // ---------- живые данные: чат ----------
+// The 5 s poll redraws the chat only when the messages really changed.
+let chatSignature = null;
+
 async function loadChat() {
   try {
     const res = await invoke('get_chat');
     const box = $('chat-box');
+    const signature = JSON.stringify(res.messages || []);
+    if (signature === chatSignature && box.dataset.rendered === '1') return;
+    chatSignature = signature;
+    box.dataset.rendered = '1';
     if (!res.ok && (!res.messages || !res.messages.length)) {
       box.textContent = 'Подключитесь к серверу, чтобы видеть чат команды...';
       return;
@@ -1428,6 +1415,7 @@ async function loadChat() {
     ).join('');
     box.scrollTop = box.scrollHeight;
   } catch (e) {
+    chatSignature = null;
     $('chat-box').textContent = 'Ошибка: ' + e;
   }
 }

@@ -42,9 +42,22 @@
     if (typeof saved.icons === 'boolean') state.icons = saved.icons;
   }
 
+  var saveTimer = 0;
+
   function save() {
+    if (saveTimer) { clearTimeout(saveTimer); saveTimer = 0; }
     try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { console.error(e); }
   }
+
+  // Sliders fire on every pixel. Apply at once, write once after the drag
+  // settles, and flush before the page goes away so nothing is lost.
+  function saveSoon() {
+    if (saveTimer) return;
+    saveTimer = setTimeout(function () { saveTimer = 0; save(); }, 200);
+  }
+
+  window.addEventListener('pagehide', save);
+  window.addEventListener('beforeunload', save);
 
   function syncControls() {
     var toggle = document.getElementById('lg_toggle');
@@ -126,10 +139,10 @@
     });
   }
 
-  function setAndApply(patch) {
+  function setAndApply(patch, deferSave) {
     Object.keys(patch).forEach(function (key) { state[key] = patch[key]; });
     apply();
-    save();
+    if (deferSave) saveSoon(); else save();
   }
 
   // Inline handlers in index.html call these.
@@ -141,10 +154,10 @@
     setAndApply({ tint: tint });
   };
   window.liquidGlassSetLiquid = function (value) {
-    setAndApply({ liquid: clampInt(value, DEFAULTS.liquid) });
+    setAndApply({ liquid: clampInt(value, DEFAULTS.liquid) }, true);
   };
   window.liquidGlassSetBlur = function (value) {
-    setAndApply({ blur: clampInt(value, DEFAULTS.blur) });
+    setAndApply({ blur: clampInt(value, DEFAULTS.blur) }, true);
   };
   window.liquidGlassSetIcons = function (on) {
     setAndApply({ icons: !!on });

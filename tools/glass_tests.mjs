@@ -156,45 +156,38 @@ async function main() {
   await page.locator('#item_search').fill('');
   await openTab(page, 'appearance');
 
-  // ---- 0. collapsible right workspace ------------------------------------
-  const workspaceInitial = await page.evaluate(() => ({
-    exists: !!document.getElementById('workspace-pane'),
-    collapsed: document.documentElement.classList.contains('workspace-pane-collapsed'),
-    width: document.getElementById('workspace-pane')?.getBoundingClientRect().width || 0,
-    label: document.getElementById('workspace-pane-toggle')?.getAttribute('aria-label') || '',
-  }));
-  check('right workspace is present and expanded by default',
-    workspaceInitial.exists && !workspaceInitial.collapsed && workspaceInitial.width > 250 &&
-    workspaceInitial.label === 'Свернуть правую область', JSON.stringify(workspaceInitial));
+  // ---- 0. no empty right pane; network details are collapsible -----------
+  check('empty right workspace pane is removed',
+    await page.evaluate(() => !document.getElementById('workspace-pane') && !document.getElementById('workspace-pane-toggle')));
+  check('main content takes the full width beside the sidebar',
+    await page.locator('.main').evaluate((el) => el.getBoundingClientRect().width > 900));
 
-  const mainWidthBeforeCollapse = await page.locator('.main').evaluate((el) => el.getBoundingClientRect().width);
-  await page.click('#workspace-pane-toggle');
-  await page.waitForTimeout(350);
-  const workspaceCollapsed = await page.evaluate(() => ({
-    collapsed: document.documentElement.classList.contains('workspace-pane-collapsed'),
-    width: document.getElementById('workspace-pane').getBoundingClientRect().width,
-    label: document.getElementById('workspace-pane-toggle').getAttribute('aria-label'),
-    stored: localStorage.getItem('rustcopilot.workspacePaneCollapsed'),
-  }));
-  const mainWidthAfterCollapse = await page.locator('.main').evaluate((el) => el.getBoundingClientRect().width);
-  check('right workspace collapses to a narrow rail and saves its state',
-    workspaceCollapsed.collapsed && workspaceCollapsed.width <= 50 &&
-    workspaceCollapsed.label === 'Развернуть правую область' && workspaceCollapsed.stored === '1',
-    JSON.stringify(workspaceCollapsed));
-  check('main workspace expands when the right pane is collapsed',
-    mainWidthAfterCollapse > mainWidthBeforeCollapse + 200,
-    String(mainWidthBeforeCollapse) + ' -> ' + String(mainWidthAfterCollapse));
-
-  await page.click('#workspace-pane-toggle');
-  await page.waitForTimeout(350);
-  const workspaceExpanded = await page.evaluate(() => ({
-    collapsed: document.documentElement.classList.contains('workspace-pane-collapsed'),
-    width: document.getElementById('workspace-pane').getBoundingClientRect().width,
-    stored: localStorage.getItem('rustcopilot.workspacePaneCollapsed'),
-  }));
-  check('right workspace expands again and remembers the expanded state',
-    !workspaceExpanded.collapsed && workspaceExpanded.width > 250 && workspaceExpanded.stored === '0',
-    JSON.stringify(workspaceExpanded));
+  await openTab(page, 'connect');
+  const modeDetails = await page.evaluate(() => {
+    const box = document.getElementById('mode-details-box');
+    return {
+      exists: !!box,
+      tag: box ? box.tagName : '',
+      open: box ? box.open : null,
+      summary: box && box.querySelector('summary') ? box.querySelector('summary').textContent.trim() : '',
+    };
+  });
+  check('network-mode details are a closed <details> with a summary',
+    modeDetails.exists && modeDetails.tag === 'DETAILS' && modeDetails.open === false && modeDetails.summary.length > 0,
+    JSON.stringify(modeDetails));
+  check('collapsed network-mode details hide the long list', await page.locator('#mode-details').isHidden());
+  await page.click('#mode-details-box > summary');
+  await page.waitForTimeout(150);
+  const detailsOpen = await page.evaluate(() => {
+    const box = document.getElementById('mode-details-box');
+    return { open: box.open, height: Math.round(box.getBoundingClientRect().height) };
+  });
+  check('network-mode details open on click', detailsOpen.open === true && detailsOpen.height > 40, JSON.stringify(detailsOpen));
+  await page.click('#mode-details-box > summary');
+  await page.waitForTimeout(150);
+  check('network-mode details close again',
+    (await page.evaluate(() => document.getElementById('mode-details-box').open)) === false);
+  await openTab(page, 'appearance');
 
   // ---- 1. default state: glass is off -------------------------------------
   check('mode is off by default', !(await page.evaluate(() => document.documentElement.classList.contains('lg-on'))));
