@@ -42,6 +42,9 @@
     },
     "icon": [
       "icons/icon.ico"
-    ]
+    ],
+    "resources": {
+      "resources/RustCopilot.RustPlusSetup.exe": "RustCopilot.RustPlusSetup.exe"
+    }
   }
 }

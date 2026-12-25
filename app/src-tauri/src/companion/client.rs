@@ -573,6 +573,8 @@ mod companion_auth_tests {
             steam_id: 76561198000000000,
             ip: None,
             port: None,
+            pairing_ip: None,
+            pairing_port: None,
             companion_auth_token: None,
             demo: false,
             enabled: true,
