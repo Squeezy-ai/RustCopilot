@@ -1,6 +1,8 @@
 # RustCopilot 1.0.0 — Dark Liquid Glass
 
-Status: design layer committed, **not merged**, **not verified in the running app**.
+Status: design layer plus the optional Liquid Glass mode committed, **not merged**,
+checked in headless Chromium only, **not verified in the running Tauri app**.
+The Liquid Glass mode is described in [LIQUID_GLASS.md](LIQUID_GLASS.md).
 The user's computer was off; all work went through the GitHub API.
 
 ## How the layer is built
@@ -52,6 +54,14 @@ and get the same surface treatment.
 | `appearance` | Themes, UI scale, animations | Theme tiles |
 | `about` | Hero, developers, tips, repo | Hero card, chip |
 | shell | Sidebar, status | Glass sidebar, active marker, topbar |
+
+## Liquid Glass mode (optional)
+
+A second layer, `app/ui/liquid-glass.css` + `app/ui/liquid-glass.js`, adds a switchable
+glassmorphism mode: three tints (dark / light / clear), a liquid distortion slider,
+a blur slider and glass icon tiles. Everything is scoped to `html.lg-on`, so the plain
+themes above stay untouched while the mode is off. Details and test list:
+[LIQUID_GLASS.md](LIQUID_GLASS.md).
 
 ## Checks done
 
