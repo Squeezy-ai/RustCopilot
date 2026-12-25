@@ -40,6 +40,38 @@ let botRunning = false;
 // Текущий сетевой режим: normal | safe | offline.
 let NETWORK = { mode: 'normal' };
 
+// ---------- правая рабочая область: сворачивание ----------
+const WORKSPACE_PANE_KEY = 'rustcopilot.workspacePaneCollapsed';
+
+function setWorkspacePaneCollapsed(collapsed, persist = true) {
+  const isCollapsed = !!collapsed;
+  document.documentElement.classList.toggle('workspace-pane-collapsed', isCollapsed);
+
+  const button = $('workspace-pane-toggle');
+  if (button) {
+    const label = isCollapsed ? 'Развернуть правую область' : 'Свернуть правую область';
+    button.setAttribute('aria-expanded', String(!isCollapsed));
+    button.setAttribute('aria-label', label);
+    button.title = label;
+  }
+
+  if (persist) {
+    try { localStorage.setItem(WORKSPACE_PANE_KEY, isCollapsed ? '1' : '0'); }
+    catch (e) { console.error('Не удалось сохранить состояние правой области:', e); }
+  }
+}
+
+function toggleWorkspacePane() {
+  setWorkspacePaneCollapsed(!document.documentElement.classList.contains('workspace-pane-collapsed'));
+}
+
+// The script is loaded at the end of body, so the control already exists here.
+(function initWorkspacePane() {
+  let collapsed = false;
+  try { collapsed = localStorage.getItem(WORKSPACE_PANE_KEY) === '1'; } catch (e) {}
+  setWorkspacePaneCollapsed(collapsed, false);
+})();
+
 // ---------- навигация ----------
 function openTab(id, btn) {
   document.querySelectorAll('.tab').forEach((t) => t.classList.remove('active'));
@@ -48,7 +80,7 @@ function openTab(id, btn) {
   btn.classList.add('active');
 }
 
-// ---------- внешний вид: темы, масштаб, анимации ----------
+// ---------- внешний вид: темы ----------
 function applyTheme(theme, save = true) {
   const known = ['pro', 'acid', 'steel', 'amethyst'];
   const t = known.includes(theme) ? theme : 'pro';
@@ -61,36 +93,12 @@ function applyTheme(theme, save = true) {
   }
 }
 
-function fontScaleChanged() {
-  const v = parseInt($('font_scale').value) || 100;
-  $('font_scale_v').textContent = v + '%';
-  document.documentElement.style.fontSize = v + '%';
-  document.documentElement.style.zoom = v / 100;
-  try { localStorage.setItem('font_scale', String(v)); } catch (e) { console.error(e); }
-}
-
-function animationsChanged() {
-  const on = $('anim_toggle').checked;
-  document.body.classList.toggle('no-anim', !on);
-  try { localStorage.setItem('animations', on ? 'on' : 'off'); } catch (e) { console.error(e); }
-}
-
 // применяется сразу при загрузке (скрипт подключён в конце body)
 (function initAppearance() {
   let savedTheme = 'pro';
   try { savedTheme = localStorage.getItem('theme') || 'pro'; } catch (e) {}
   applyTheme(savedTheme, false);
 
-  let scale = 100;
-  try { scale = parseInt(localStorage.getItem('font_scale')) || 100; } catch (e) {}
-  scale = Math.min(125, Math.max(85, Math.round(scale / 5) * 5));
-  $('font_scale').value = scale;
-  fontScaleChanged();
-
-  let animOn = true;
-  try { animOn = (localStorage.getItem('animations') || 'on') !== 'off'; } catch (e) {}
-  $('anim_toggle').checked = animOn;
-  document.body.classList.toggle('no-anim', !animOn);
 })();
 
 // ---------- автоматическая настройка Rust+ ----------
@@ -772,20 +780,29 @@ listen('status', (ev) => {
   const list = ev.payload || [];
   const dot = $('status-dot');
   const text = $('status-text');
-  if (list.some((s) => s.connected)) {
+  const connected = list.filter((s) => s.connected);
+  const failed = list.find((s) => !s.connected && s.last_error);
+
+  const summary = list.map((s) => {
+    if (s.connected) return `${s.name} (${s.players}/${s.max_players})`;
+    return s.last_error ? `${s.name}: ошибка` : `${s.name}: отключено`;
+  }).join(' · ');
+
+  if (connected.length) {
     dot.classList.add('online');
-    text.textContent = list
-      .map((s) => (s.connected ? `${s.name} (${s.players}/${s.max_players})` : `${s.name}: отключено`))
-      .join(' · ');
+    text.textContent = summary;
   } else {
     dot.classList.remove('online');
-    text.textContent =
-      NETWORK.mode === 'offline'
+    text.textContent = failed
+      ? `${failed.name}: ${failed.last_error}`
+      : summary || (NETWORK.mode === 'offline'
         ? 'Offline Mode: сеть запрещена'
         : NETWORK.mode === 'safe'
           ? 'Safe Mode: соединение отключено'
-          : 'Отключено от Rust+';
+          : 'Отключено от Rust+');
   }
+
+  text.title = failed ? `${failed.name}: ${failed.last_error}` : '';
 });
 
 // Всплывающие уведомления (AlertBus -> событие toast).
@@ -1082,35 +1099,86 @@ async function scanGenesScreenshot() {
 
 // ---------- справочник ----------
 let PLACES = [];
+let KNOWLEDGE_ROWS = null;
+let itemFilterFrame = 0;
+
+const ITEM_ICON_ASSETS = Object.freeze({
+  'Штурмовая винтовка (AK-47)': 'rifle-ak.webp',
+  'Полуавтоматическая винтовка (SAR)': 'rifle-sar.webp',
+  'Томпсон (Thompson)': 'smg-thompson.webp',
+  'Пистолет-пулемёт (MP5A4)': 'smg-mp5.webp',
+  'Взрывчатка C4': 'explosive-c4.webp',
+  'Ракета (Rocket)': 'rocket-basic.webp',
+  'Разрывной патрон 5.56': 'ammo-explosive.webp',
+  'Сачель (Satchel Charge)': 'satchel.webp',
+  'Автоматическая турель': 'autoturret.webp',
+  'Каменная стена': 'wall-stone.svg',
+  'Железная стена': 'wall-metal.svg',
+  'HQM-стена': 'wall-hqm.svg',
+  'Гаражная дверь': 'garage-door.webp',
+  'HQM-дверь (Armored)': 'armored-door.webp',
+  'Металл высокого качества (HQM)': 'hqm.webp',
+  'Шестеренки (Gears)': 'gears.webp',
+  'Пружина (Spring)': 'spring.webp',
+  'Металлическая труба (Pipe)': 'pipe.webp',
+  'Микросхема (Tech Trash)': 'tech-trash.webp',
+  'Листовой металл (Sheet Metal)': 'sheet-metal.webp',
+  'Корпус полуавтомата (Semi Body)': 'semi-body.webp',
+  'Корпус винтовки (Rifle Body)': 'rifle-body.webp',
+  'Корпус СМГ (SMG Body)': 'smg-body.webp',
+  'Металлические лезвия (Blades)': 'metal-blade.webp',
+  'Дорожные знаки (Road Signs)': 'road-signs.webp',
+  'Швейный набор (Sewing Kit)': 'sewing-kit.webp',
+  'Камера видеонаблюдения (CCTV)': 'cctv-camera.webp',
+  'Ноутбук (Targeting Computer)': 'targeting-computer.webp',
+});
+
+function buildKnowledgeRows() {
+  const rows = [];
+  for (const craft of KNOWLEDGE.crafts || []) {
+    const info = 'Крафт: ' + (craft.craft || craft.info || '') + '. ' + (craft.extra || '');
+    const where = String(craft.where || '');
+    rows.push({ name: craft.name, category: craft.category, info, where, search: (craft.name + ' ' + craft.category + ' ' + info + ' ' + where).toLowerCase() });
+  }
+  for (const building of KNOWLEDGE.buildings || []) {
+    const info = building.hp + ' HP. Рейд: ' + building.raid + '.';
+    const where = building.decay_hours ? 'Гниение без шкалы: ' + building.decay_hours + ' ч' : 'Гниение: нет данных';
+    rows.push({ name: building.name, category: 'Постройки', info, where, search: (building.name + ' Постройки ' + info + ' ' + where).toLowerCase() });
+  }
+  for (const component of KNOWLEDGE.components || []) {
+    const info = (component.verified ? '✓' : '≈') + ' ' + component.used_for;
+    const where = component.where + '. Перераб: ' + component.recycle;
+    rows.push({ name: component.name, category: 'Компоненты', info, where, search: (component.name + ' Компоненты ' + info + ' ' + where).toLowerCase() });
+  }
+  KNOWLEDGE_ROWS = rows;
+}
+
 function filterItems() {
-  renderKnowledge();
+  if (itemFilterFrame) cancelAnimationFrame(itemFilterFrame);
+  itemFilterFrame = requestAnimationFrame(() => {
+    itemFilterFrame = 0;
+    renderKnowledge();
+  });
 }
 
 function renderKnowledge() {
   if (!KNOWLEDGE) return;
-  const q = ($('item_search').value || '').toLowerCase();
-  const cat = $('item_cat').value;
-  const rows = [];
-  for (const c of KNOWLEDGE.crafts) {
-    rows.push([c.name, c.category, `Крафт: ${c.craft}. ${c.extra || ''}`, c.where]);
-  }
-  for (const b of KNOWLEDGE.buildings) {
-    rows.push([b.name, 'Постройки', `${b.hp} HP. Рейд: ${b.raid}.`, b.decay_hours ? `Гниение без шкалы: ${b.decay_hours} ч` : 'Гниение: нет данных']);
-  }
-  for (const c of KNOWLEDGE.components) {
-    rows.push([c.name, 'Компоненты', `${c.verified ? '✓' : '≈'} ${c.used_for}`, `${c.where}. Перераб: ${c.recycle}`]);
-  }
-  const filtered = rows.filter(
-    ([name, category, info, where]) =>
-      (cat === 'ALL' || category === cat) &&
-      (!q || name.toLowerCase().includes(q) || info.toLowerCase().includes(q) || where.toLowerCase().includes(q))
+  if (!KNOWLEDGE_ROWS) buildKnowledgeRows();
+  const query = ($('item_search').value || '').trim().toLowerCase();
+  const category = $('item_cat').value;
+  const filtered = KNOWLEDGE_ROWS.filter((row) =>
+    (category === 'ALL' || row.category === category) && (!query || row.search.includes(query))
   );
   $('items-list').innerHTML =
-    '<table><tr><th>Предмет</th><th>Категория</th><th>Крафт / Рейд / Характеристики</th><th>Где падает / Переработка</th></tr>' +
-    filtered
-      .map(([name, category, info, where]) => `<tr><td><b>${escapeHtml(name)}</b></td><td>${escapeHtml(category)}</td><td>${escapeHtml(info)}</td><td class="muted">${escapeHtml(where)}</td></tr>`)
-      .join('') +
-    '</table>';
+    '<table class="items-table"><thead><tr><th>Предмет</th><th>Категория</th><th>Крафт / Рейд / Характеристики</th><th>Где падает / Переработка</th></tr></thead><tbody>' +
+    filtered.map((row) => {
+      const file = ITEM_ICON_ASSETS[row.name];
+      const icon = file
+        ? '<span class="item-icon" aria-hidden="true"><img class="item-icon-img" src="assets/items/' + escapeHtml(file) + '" alt="" width="44" height="44" loading="lazy" decoding="async" onerror="this.hidden=true;this.parentElement.classList.add(\'item-icon-failed\')"></span>'
+        : '<span class="item-icon item-icon-fallback" aria-hidden="true"></span>';
+      return '<tr class="knowledge-row"><td class="knowledge-item-cell"><div class="knowledge-item">' + icon + '<b>' + escapeHtml(row.name) + '</b></div></td><td><span class="item-category">' + escapeHtml(row.category) + '</span></td><td>' + escapeHtml(row.info) + '</td><td class="muted">' + escapeHtml(row.where) + '</td></tr>';
+    }).join('') +
+    '</tbody></table>';
 }
 
 function renderCctv() {

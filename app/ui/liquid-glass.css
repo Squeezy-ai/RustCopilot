@@ -1,0 +1,594 @@
+/* =============================================================
+   RustCopilot 1.0.0 — Liquid Glass (optional mode)
+   Loaded after glass.css. Every rule is scoped to html.lg-on, so
+   the normal themes stay exactly as they are when the mode is off.
+
+   State lives on <html>:
+     html.lg-on                          mode is on
+     html[data-glass-tint=dark|light|clear]
+     html[data-glass-icons=on|off]
+   Runtime values set by liquid-glass.js:
+     --lg-blur   0..40px   (backdrop blur radius)
+     --lg-liquid 0..1      (drives refraction, sheen, edge light)
+   ============================================================= */
+
+/* ---------- defaults ---------- */
+html.lg-on {
+  --lg-blur: 18px;
+  --lg-liquid: .55;
+  --lg-sat: 168%;
+  --lg-bright: 1.06;
+  --lg-tint-rgb: 14, 14, 24;
+  --lg-alpha: .52;
+  --lg-card-top: rgba(255, 255, 255, .17);
+  --lg-card-bottom: rgba(255, 255, 255, .035);
+  --lg-edge: rgba(255, 255, 255, .22);
+  --lg-edge-soft: rgba(255, 255, 255, .11);
+  --lg-field: rgba(8, 8, 16, .55);
+  --lg-shadow: 0 24px 60px rgba(2, 2, 10, .55);
+  --lg-inner:
+    inset 0 1px 0 rgba(255, 255, 255, .30),
+    inset 0 -1px 0 rgba(255, 255, 255, .06),
+    inset 1px 0 0 rgba(255, 255, 255, .05);
+  --lg-radius: 18px;
+  --lg-ico-bg: rgba(255, 255, 255, .10);
+  --lg-ico-edge: rgba(255, 255, 255, .22);
+}
+
+/* ---------- glass tints ---------- */
+html.lg-on[data-glass-tint="dark"] {
+  --lg-tint-rgb: 13, 13, 22;
+  --lg-alpha: .46;
+  --lg-card-top: rgba(255, 255, 255, .26);
+  --lg-edge: rgba(255, 255, 255, .34);
+  --lg-edge-soft: rgba(255, 255, 255, .24);
+  --lg-inner:
+    inset 0 1px 0 rgba(255, 255, 255, .40),
+    inset 0 0 24px rgba(255, 255, 255, .05),
+    inset 0 -1px 0 rgba(255, 255, 255, .08);
+}
+
+html.lg-on[data-glass-tint="light"] {
+  --lg-tint-rgb: 238, 242, 255;
+  --lg-alpha: .42;
+  --lg-card-top: rgba(255, 255, 255, .60);
+  --lg-card-bottom: rgba(255, 255, 255, .16);
+  --lg-edge: rgba(255, 255, 255, .70);
+  --lg-edge-soft: rgba(255, 255, 255, .48);
+  --lg-field: rgba(255, 255, 255, .46);
+  --lg-shadow: 0 22px 50px rgba(18, 22, 38, .28);
+  --lg-sat: 150%;
+  --lg-bright: 1.12;
+  --lg-ico-bg: rgba(20, 24, 40, .07);
+  --lg-ico-edge: rgba(20, 24, 40, .14);
+  --text: #0d0f18;
+  --muted: #2f3546;
+  --muted-strong: #20253a;
+  --border: rgba(12, 14, 24, .16);
+  --border-soft: rgba(12, 14, 24, .10);
+  --border-strong: rgba(12, 14, 24, .26);
+  --surface-1: rgba(12, 14, 24, .05);
+  --surface-2: rgba(12, 14, 24, .08);
+  --surface-3: rgba(12, 14, 24, .12);
+  --accent-light: #4c1d95;
+  --sel-text: #2b1058;
+  color-scheme: light;
+}
+
+/* light glass sits on a bright surface: darker secondary text keeps contrast */
+html.lg-on[data-glass-tint="light"] .muted,
+html.lg-on[data-glass-tint="light"] p.muted,
+html.lg-on[data-glass-tint="light"] .sw-hint,
+html.lg-on[data-glass-tint="light"] .st-label,
+html.lg-on[data-glass-tint="light"] .result-box { color: #2c3244; }
+html.lg-on[data-glass-tint="light"] input::placeholder,
+html.lg-on[data-glass-tint="light"] textarea::placeholder { color: #4a5164; }
+html.lg-on[data-glass-tint="light"] .raid-economy { background: linear-gradient(100deg, rgba(16, 143, 106, .14), transparent); }
+
+html.lg-on[data-glass-tint="clear"] {
+  --lg-tint-rgb: 170, 195, 255;
+  --lg-alpha: .07;
+  --lg-card-top: rgba(255, 255, 255, .11);
+  --lg-card-bottom: rgba(255, 255, 255, .02);
+  --lg-edge: rgba(255, 255, 255, .26);
+  --lg-edge-soft: rgba(255, 255, 255, .15);
+  --lg-field: rgba(255, 255, 255, .07);
+  --lg-shadow: 0 24px 60px rgba(2, 2, 10, .42);
+}
+
+/* Clear glass shows more of the background, so it gets extra blur. */
+html.lg-on[data-glass-tint="clear"] .card,
+html.lg-on[data-glass-tint="clear"] .sidebar,
+html.lg-on[data-glass-tint="clear"] .topbar,
+html.lg-on[data-glass-tint="clear"] .hsel-panel,
+html.lg-on[data-glass-tint="clear"] .toast {
+  backdrop-filter: blur(calc(var(--lg-blur) + 8px)) saturate(var(--lg-sat)) brightness(var(--lg-bright));
+  -webkit-backdrop-filter: blur(calc(var(--lg-blur) + 8px)) saturate(var(--lg-sat)) brightness(var(--lg-bright));
+}
+
+/* ---------- ambient background (what the glass blurs) ---------- */
+.lg-ambient {
+  position: fixed;
+  inset: -22%;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 0;
+  contain: strict;
+  transition: opacity .45s cubic-bezier(.22, .75, .3, 1);
+}
+html.lg-on .lg-ambient { opacity: 1; }
+
+.lg-orb {
+  position: absolute;
+  border-radius: 50%;
+  will-change: transform;
+  animation: lg-drift 68s linear infinite;
+}
+.lg-orb-a {
+  width: 64%; height: 64%; left: 4%; top: 0%;
+  background: radial-gradient(circle at 50% 50%, rgba(137, 74, 255, .85), rgba(124, 58, 237, .26) 46%, rgba(124, 58, 237, 0) 72%);
+}
+.lg-orb-b {
+  width: 60%; height: 60%; right: -2%; top: 14%;
+  background: radial-gradient(circle at 50% 50%, rgba(64, 132, 255, .78), rgba(56, 116, 255, .22) 48%, rgba(56, 116, 255, 0) 74%);
+  animation-duration: 84s;
+  animation-direction: reverse;
+}
+.lg-orb-c {
+  width: 66%; height: 66%; left: 20%; bottom: -14%;
+  background: radial-gradient(circle at 50% 50%, rgba(190, 92, 255, .58), rgba(168, 85, 247, .18) 50%, rgba(168, 85, 247, 0) 76%);
+  animation-duration: 96s;
+}
+.lg-orb-d {
+  width: 44%; height: 44%; right: 22%; bottom: 2%;
+  background: radial-gradient(circle at 50% 50%, rgba(45, 212, 191, .40), rgba(45, 212, 191, 0) 70%);
+  animation-duration: 74s;
+  animation-direction: reverse;
+}
+.lg-sheen {
+  position: absolute;
+  inset: -30%;
+  background:
+    conic-gradient(from 0deg at 50% 50%,
+      rgba(255, 255, 255, 0) 0deg,
+      rgba(160, 130, 255, .20) 52deg,
+      rgba(255, 255, 255, 0) 130deg,
+      rgba(90, 140, 255, .14) 220deg,
+      rgba(255, 255, 255, 0) 320deg);
+  opacity: calc(.25 + var(--lg-liquid) * .55);
+  animation: lg-spin 120s linear infinite;
+}
+
+@keyframes lg-drift {
+  0%   { transform: translate3d(0, 0, 0) scale(1); }
+  25%  { transform: translate3d(6%, -4%, 0) scale(1.06); }
+  50%  { transform: translate3d(-3%, 5%, 0) scale(.97); }
+  75%  { transform: translate3d(-6%, -2%, 0) scale(1.04); }
+  100% { transform: translate3d(0, 0, 0) scale(1); }
+}
+@keyframes lg-spin {
+  from { transform: rotate(0deg); }
+  to   { transform: rotate(360deg); }
+}
+
+/* Real geometric distortion of the backdrop layer. Chromium/WebView2 does not
+   support backdrop-filter: url(...), so the displacement filter runs on the
+   ambient layer that sits behind the glass. */
+html.lg-on.lg-flow .lg-orb,
+html.lg-on.lg-flow .lg-sheen { filter: url(#lg-liquid); }
+
+.lg-filter-defs { position: absolute; width: 0; height: 0; overflow: hidden; }
+
+/* ---------- shell ---------- */
+html.lg-on body {
+  background:
+    radial-gradient(1100px 620px at 88% -8%, var(--glow-a), transparent 62%),
+    radial-gradient(900px 600px at -10% 108%, var(--glow-b), transparent 60%),
+    var(--bg);
+  background-attachment: fixed;
+}
+
+html.lg-on .sidebar {
+  background:
+    linear-gradient(185deg, rgba(255, 255, 255, .14), rgba(255, 255, 255, .01) 40%),
+    rgba(var(--lg-tint-rgb), calc(var(--lg-alpha) + .12));
+  border-right: 1px solid var(--lg-edge-soft);
+  box-shadow: inset -1px 0 0 var(--lg-edge-soft), 18px 0 44px rgba(0, 0, 0, .35);
+  backdrop-filter: blur(calc(var(--lg-blur) + 6px)) saturate(var(--lg-sat)) brightness(var(--lg-bright));
+  -webkit-backdrop-filter: blur(calc(var(--lg-blur) + 6px)) saturate(var(--lg-sat)) brightness(var(--lg-bright));
+}
+
+html.lg-on .logo { border-bottom-color: var(--lg-edge-soft); }
+
+html.lg-on .nav-btn {
+  border-radius: 13px;
+  border: 1px solid transparent;
+}
+html.lg-on .nav-btn:hover {
+  background: linear-gradient(100deg, rgba(255, 255, 255, .12), rgba(255, 255, 255, .03));
+  border-color: var(--lg-edge-soft);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .16);
+}
+html.lg-on .nav-btn.active {
+  background: linear-gradient(100deg, var(--nav-grad-1), var(--nav-grad-2)) padding-box,
+              linear-gradient(150deg, rgba(255, 255, 255, .38), rgba(255, 255, 255, .04)) border-box;
+  border: 1px solid transparent;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .26),
+    0 10px 26px rgba(0, 0, 0, .38),
+    0 0 26px var(--accent-glow-soft);
+}
+html.lg-on .status-box {
+  background: rgba(var(--lg-tint-rgb), var(--lg-alpha));
+  border-color: var(--lg-edge-soft);
+  box-shadow: var(--lg-inner);
+}
+
+html.lg-on .topbar {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, .12), rgba(255, 255, 255, .02)),
+    rgba(var(--lg-tint-rgb), calc(var(--lg-alpha) + .16));
+  border-bottom: 1px solid var(--lg-edge-soft);
+  box-shadow: 0 14px 40px rgba(0, 0, 0, .34), inset 0 1px 0 rgba(255, 255, 255, .22);
+  backdrop-filter: blur(calc(var(--lg-blur) + 8px)) saturate(var(--lg-sat)) brightness(var(--lg-bright));
+  -webkit-backdrop-filter: blur(calc(var(--lg-blur) + 8px)) saturate(var(--lg-sat)) brightness(var(--lg-bright));
+}
+html.lg-on .topbar-chip {
+  background: rgba(var(--lg-tint-rgb), calc(var(--lg-alpha) + .10));
+  border-color: var(--lg-edge-soft);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .20);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+/* ---------- cards: multi-layer glass ---------- */
+html.lg-on .card {
+  position: relative;
+  border-radius: var(--lg-radius);
+  border: 1px solid var(--lg-edge-soft);
+  background:
+    linear-gradient(158deg, var(--lg-card-top) 0%, rgba(255, 255, 255, .04) 30%, rgba(255, 255, 255, 0) 58%),
+    radial-gradient(120% 90% at 108% -10%, rgba(139, 92, 246, .22), transparent 62%),
+    radial-gradient(120% 90% at -12% 112%, rgba(56, 116, 255, .16), transparent 64%),
+    linear-gradient(320deg, rgba(255, 255, 255, .05), rgba(255, 255, 255, 0) 45%),
+    rgba(var(--lg-tint-rgb), var(--lg-alpha));
+  box-shadow: var(--lg-shadow), var(--lg-inner), 0 0 0 1px rgba(255, 255, 255, .04);
+  backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-sat)) brightness(var(--lg-bright));
+  -webkit-backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-sat)) brightness(var(--lg-bright));
+  transition: border-color .2s cubic-bezier(.22, .75, .3, 1), box-shadow .2s cubic-bezier(.22, .75, .3, 1), transform .2s cubic-bezier(.22, .75, .3, 1);
+}
+html.lg-on .card:hover {
+  border-color: var(--lg-edge);
+  box-shadow: 0 28px 68px rgba(2, 2, 10, .58), var(--lg-inner), 0 0 0 1px rgba(255, 255, 255, .04);
+}
+html.lg-on .card > h3:first-child {
+  border-bottom: 1px solid var(--lg-edge-soft);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, .05);
+}
+html.lg-on h2 { border-bottom-color: var(--lg-edge-soft); }
+
+/* ---------- controls ---------- */
+html.lg-on input,
+html.lg-on select,
+html.lg-on textarea {
+  background: var(--lg-field);
+  border: 1px solid var(--lg-edge-soft);
+  border-radius: 12px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .10), 0 1px 0 rgba(0, 0, 0, .18);
+  backdrop-filter: blur(calc(var(--lg-blur) * .6));
+  -webkit-backdrop-filter: blur(calc(var(--lg-blur) * .6));
+}
+html.lg-on input:hover:not(:focus),
+html.lg-on select:hover:not(:focus),
+html.lg-on textarea:hover:not(:focus) { border-color: var(--lg-edge); }
+html.lg-on input:focus,
+html.lg-on select:focus,
+html.lg-on textarea:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft), inset 0 1px 0 rgba(255, 255, 255, .16);
+  background: var(--lg-field);
+}
+html.lg-on select option { background: #12121c; color: #ececf3; }
+html.lg-on[data-glass-tint="light"] select option { background: #f2f4ff; color: #0d0f18; }
+html.lg-on input::placeholder,
+html.lg-on textarea::placeholder { color: var(--muted); opacity: .8; }
+
+html.lg-on button {
+  border-radius: 12px;
+}
+html.lg-on button.primary {
+  background: linear-gradient(135deg, var(--accent-hover) 0%, var(--accent) 45%, var(--accent-2) 100%);
+  border: 1px solid rgba(255, 255, 255, .28);
+  box-shadow:
+    0 12px 28px var(--accent-glow),
+    inset 0 1px 0 rgba(255, 255, 255, .50),
+    inset 0 -2px 6px rgba(0, 0, 0, .22);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, .28);
+}
+html.lg-on button.primary:hover {
+  transform: translateY(-1px);
+  box-shadow:
+    0 16px 34px var(--accent-glow),
+    inset 0 1px 0 rgba(255, 255, 255, .58),
+    inset 0 -2px 6px rgba(0, 0, 0, .20);
+}
+html.lg-on button.primary:active { transform: translateY(1px) scale(.99); }
+html.lg-on button.secondary {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, .16), rgba(255, 255, 255, .03)),
+    rgba(var(--lg-tint-rgb), var(--lg-alpha));
+  border: 1px solid var(--lg-edge-soft);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .20), 0 6px 16px rgba(0, 0, 0, .24);
+  backdrop-filter: blur(calc(var(--lg-blur) * .7));
+  -webkit-backdrop-filter: blur(calc(var(--lg-blur) * .7));
+}
+html.lg-on button.secondary:hover {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, .22), rgba(255, 255, 255, .05)),
+    var(--accent-soft);
+  border-color: var(--hover-border);
+}
+
+html.lg-on .switch-item {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, .10), rgba(255, 255, 255, .02)),
+    rgba(var(--lg-tint-rgb), calc(var(--lg-alpha) * .8));
+  border: 1px solid var(--lg-edge-soft);
+  border-radius: 14px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .14);
+  backdrop-filter: blur(calc(var(--lg-blur) * .7));
+  -webkit-backdrop-filter: blur(calc(var(--lg-blur) * .7));
+}
+html.lg-on .switch-item:hover { border-color: var(--lg-edge); }
+html.lg-on .switch-item:has(input:checked) {
+  border-color: var(--nav-border);
+  background:
+    linear-gradient(100deg, var(--accent-soft), rgba(255, 255, 255, .03) 70%),
+    rgba(var(--lg-tint-rgb), calc(var(--lg-alpha) * .8));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .22), 0 0 22px var(--accent-glow-soft);
+}
+html.lg-on .sw {
+  background: rgba(255, 255, 255, .14);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, .35);
+}
+html.lg-on .switch-item input:checked ~ .sw {
+  box-shadow: 0 0 16px var(--accent-glow), inset 0 1px 0 rgba(255, 255, 255, .45);
+}
+html.lg-on .switch-item input:checked ~ .sw::after { box-shadow: 0 1px 3px rgba(0, 0, 0, .35); }
+
+html.lg-on input[type="range"] {
+  height: 6px;
+  border-radius: 999px;
+  background-color: rgba(255, 255, 255, .14);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, .40);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+html.lg-on input[type="range"]::-webkit-slider-thumb {
+  width: 17px; height: 17px;
+  background: linear-gradient(180deg, #fff, #d7d9e6);
+  border: 1px solid rgba(255, 255, 255, .8);
+  box-shadow: 0 0 0 3px rgba(139, 92, 246, .24), 0 4px 10px rgba(0, 0, 0, .45);
+}
+
+/* ---------- tiles, panels, dropdowns ---------- */
+html.lg-on .theme-tile,
+html.lg-on .raid-tile,
+html.lg-on .raid-target,
+html.lg-on .stat-tile,
+html.lg-on .about-dev,
+html.lg-on .cctv-item,
+html.lg-on .device-item,
+html.lg-on .result-box,
+html.lg-on .raid-resources .rr,
+html.lg-on .dossier-panel {
+  background:
+    linear-gradient(170deg, rgba(255, 255, 255, .13), rgba(255, 255, 255, .015) 62%),
+    rgba(var(--lg-tint-rgb), calc(var(--lg-alpha) * .9));
+  border: 1px solid var(--lg-edge-soft);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .16), 0 8px 22px rgba(0, 0, 0, .22);
+  backdrop-filter: blur(calc(var(--lg-blur) * .8)) saturate(var(--lg-sat));
+  -webkit-backdrop-filter: blur(calc(var(--lg-blur) * .8)) saturate(var(--lg-sat));
+}
+html.lg-on .theme-tile:hover,
+html.lg-on .raid-tile:hover { border-color: var(--lg-edge); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .22), 0 14px 30px rgba(0, 0, 0, .30); }
+html.lg-on .theme-tile.active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft), 0 12px 28px rgba(0, 0, 0, .30), inset 0 1px 0 rgba(255, 255, 255, .24);
+}
+html.lg-on .theme-dot {
+  box-shadow: 0 0 20px var(--tile-accent), inset 0 -6px 10px rgba(0, 0, 0, .45), 0 0 0 1px rgba(255, 255, 255, .30);
+}
+
+html.lg-on .hsel-btn {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, .12), rgba(255, 255, 255, .02)),
+    var(--lg-field);
+  border: 1px solid var(--lg-edge-soft);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .14);
+  backdrop-filter: blur(calc(var(--lg-blur) * .7));
+  -webkit-backdrop-filter: blur(calc(var(--lg-blur) * .7));
+}
+html.lg-on .hsel-panel {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, .14), rgba(255, 255, 255, .02) 40%),
+    rgba(var(--lg-tint-rgb), calc(var(--lg-alpha) + .34));
+  border: 1px solid var(--lg-edge);
+  box-shadow: 0 26px 60px rgba(0, 0, 0, .55), inset 0 1px 0 rgba(255, 255, 255, .24);
+  backdrop-filter: blur(calc(var(--lg-blur) + 10px)) saturate(var(--lg-sat));
+  -webkit-backdrop-filter: blur(calc(var(--lg-blur) + 10px)) saturate(var(--lg-sat));
+}
+html.lg-on .hsel-opt:hover { background: rgba(255, 255, 255, .12); }
+
+html.lg-on .chat-box {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, .10), rgba(255, 255, 255, .01)),
+    rgba(var(--lg-tint-rgb), calc(var(--lg-alpha) * .85));
+  border: 1px solid var(--lg-edge-soft);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .14);
+  backdrop-filter: blur(calc(var(--lg-blur) * .8));
+  -webkit-backdrop-filter: blur(calc(var(--lg-blur) * .8));
+}
+
+html.lg-on .toast {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, .16), rgba(255, 255, 255, .02)),
+    rgba(var(--lg-tint-rgb), calc(var(--lg-alpha) + .32));
+  border: 1px solid var(--lg-edge);
+  box-shadow: 0 24px 54px rgba(0, 0, 0, .55), inset 0 1px 0 rgba(255, 255, 255, .26);
+  backdrop-filter: blur(calc(var(--lg-blur) + 8px));
+  -webkit-backdrop-filter: blur(calc(var(--lg-blur) + 8px));
+}
+
+html.lg-on table { border-radius: 12px; }
+html.lg-on th { border-bottom-color: var(--lg-edge-soft); }
+html.lg-on td { border-bottom-color: var(--border-soft); }
+html.lg-on tbody tr:hover { background: rgba(255, 255, 255, .07); }
+
+/* ---------- glass icons ---------- */
+.lg-ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  font-size: 14px;
+  line-height: 1;
+  transition: background .18s ease, box-shadow .18s ease, border-color .18s ease;
+}
+html.lg-on[data-glass-icons="on"] .lg-ico {
+  width: 26px; height: 26px; border-radius: 9px;
+  margin-right: 2px;
+  background: linear-gradient(170deg, rgba(255, 255, 255, .22), rgba(255, 255, 255, .05));
+  border: 1px solid var(--lg-edge-soft);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .30), 0 3px 8px rgba(0, 0, 0, .24);
+}
+html.lg-on[data-glass-icons="on"] .nav-btn:hover .lg-ico { border-color: var(--lg-edge); }
+html.lg-on[data-glass-icons="on"] .nav-btn.active .lg-ico {
+  background: linear-gradient(170deg, rgba(255, 255, 255, .34), rgba(255, 255, 255, .10));
+  border-color: var(--lg-edge);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .45), 0 0 14px var(--accent-glow-soft);
+}
+
+/* ---------- settings panel ---------- */
+.lg-panel .lg-settings[hidden] { display: none; }
+.lg-panel .lg-settings {
+  margin-top: 14px;
+  display: block;
+  animation: lg-fade .2s ease;
+}
+@keyframes lg-fade { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+.lg-panel h4 { margin: 16px 0 8px; font-size: 10.5px; letter-spacing: 1.4px; text-transform: uppercase; color: var(--muted); }
+.lg-panel h4:first-child { margin-top: 6px; }
+.lg-panel > p { margin: 6px 0 12px; }
+.lg-tint-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 9px;
+  margin-bottom: 4px;
+}
+.lg-tint-btn {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 10px 11px;
+  border-radius: 12px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  text-align: left;
+  transition: color .18s ease, background-color .18s ease, border-color .18s ease, box-shadow .18s ease, transform .18s ease;
+  min-width: 0;
+}
+.lg-tint-btn:hover { background: var(--surface-2); border-color: var(--border-strong); }
+.lg-tint-btn.active {
+  border-color: var(--accent);
+  background: linear-gradient(100deg, var(--accent-soft), transparent 80%);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.lg-tint-swatch {
+  width: 22px; height: 22px; border-radius: 8px; flex-shrink: 0;
+  border: 1px solid rgba(255, 255, 255, .28);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .45);
+}
+.lg-tint-swatch.dark { background: linear-gradient(160deg, rgba(46, 46, 70, .95), rgba(10, 10, 18, .95)); }
+.lg-tint-swatch.light { background: linear-gradient(160deg, rgba(255, 255, 255, .95), rgba(206, 216, 240, .95)); }
+.lg-tint-swatch.clear {
+  background:
+    linear-gradient(160deg, rgba(255, 255, 255, .30), rgba(255, 255, 255, .06)),
+    repeating-conic-gradient(rgba(255, 255, 255, .16) 0deg 90deg, rgba(255, 255, 255, .04) 90deg 180deg) 0 0 / 8px 8px;
+}
+.lg-panel label[for="lg_liquid"],
+.lg-panel label[for="lg_blur"] {
+  display: flex; justify-content: space-between; align-items: baseline;
+  text-transform: none; letter-spacing: 0; font-size: 12px; margin-bottom: 0;
+}
+.lg-panel label[for="lg_liquid"] b,
+.lg-panel label[for="lg_blur"] b { color: var(--accent-light); font-variant-numeric: tabular-nums; }
+.lg-panel input[type="range"] { width: 100%; margin: 8px 0 6px; }
+.lg-panel .switch-item { margin-top: 8px; }
+
+@media (max-width: 720px) {
+  .lg-tint-grid { grid-template-columns: 1fr; }
+}
+
+/* ---------- reduced motion / animations off ---------- */
+@media (prefers-reduced-motion: reduce) {
+  .lg-orb, .lg-sheen { animation: none !important; }
+}
+body.no-anim .lg-orb, body.no-anim .lg-sheen { animation: none !important; }
+
+
+/* ---------- true desktop transparency (Windows/Tauri window is transparent) ---------- */
+html.lg-on[data-glass-tint="clear"],
+html.lg-on[data-glass-tint="clear"] body {
+  background: transparent !important;
+  background-color: transparent !important;
+  background-image: none !important;
+}
+html.lg-on[data-glass-tint="clear"] .lg-ambient {
+  /* Do not paint a fake wallpaper over the real desktop behind the native window. */
+  opacity: 0 !important;
+}
+html.lg-on[data-glass-tint="clear"] .sidebar {
+  background:
+    linear-gradient(185deg, rgba(255, 255, 255, .045), rgba(255, 255, 255, .008) 42%),
+    rgba(var(--lg-tint-rgb), .035);
+  box-shadow: inset -1px 0 0 var(--lg-edge-soft), 12px 0 30px rgba(0, 0, 0, .13);
+}
+html.lg-on[data-glass-tint="clear"] .card {
+  background:
+    linear-gradient(158deg, rgba(255, 255, 255, .065) 0%, rgba(255, 255, 255, .018) 34%, rgba(255, 255, 255, 0) 62%),
+    linear-gradient(320deg, rgba(255, 255, 255, .025), rgba(255, 255, 255, 0) 45%),
+    rgba(var(--lg-tint-rgb), .035);
+  box-shadow: 0 18px 42px rgba(0, 0, 0, .20), var(--lg-inner);
+}
+html.lg-on[data-glass-tint="clear"] .status-box,
+html.lg-on[data-glass-tint="clear"] .switch-item,
+html.lg-on[data-glass-tint="clear"] .theme-tile,
+html.lg-on[data-glass-tint="clear"] .raid-tile,
+html.lg-on[data-glass-tint="clear"] .raid-target,
+html.lg-on[data-glass-tint="clear"] .stat-tile,
+html.lg-on[data-glass-tint="clear"] .about-dev,
+html.lg-on[data-glass-tint="clear"] .cctv-item,
+html.lg-on[data-glass-tint="clear"] .device-item,
+html.lg-on[data-glass-tint="clear"] .result-box,
+html.lg-on[data-glass-tint="clear"] .chat-box {
+  background-color: rgba(var(--lg-tint-rgb), .035);
+}
+html.lg-on[data-glass-tint="clear"] button.secondary,
+html.lg-on[data-glass-tint="clear"] input,
+html.lg-on[data-glass-tint="clear"] select,
+html.lg-on[data-glass-tint="clear"] textarea {
+  background-color: rgba(var(--lg-tint-rgb), .045);
+}
+
+
+/* Clear mode: completely remove the simulated wallpaper layer.
+   The native transparent Tauri window then shows the real desktop behind it. */
+html.lg-clear-no-wallpaper .lg-ambient {
+  display: none !important;
+  opacity: 0 !important;
+}

@@ -2,21 +2,22 @@
 <html lang="ru">
 <head>
 <meta charset="UTF-8">
+<meta name="color-scheme" content="dark">
 <title>RustCopilotPro</title>
 <style>
   :root {
     --bg: #07080b; --bg-soft: #0d1017; --panel: #10141d; --card: rgba(22, 27, 38, .82);
-    --accent: #ff5a3c; --accent-hover: #ff6d52; --accent-soft: rgba(255, 90, 60, .14);
+    --accent: #ef4444; --accent-hover: #f87171; --accent-soft: rgba(239, 68, 68, .14);
     --teal: #2ee59d;
     --text: #eaecf3; --muted: #8a93a8; --border: rgba(255, 255, 255, .07); --border-soft: rgba(255, 255, 255, .05);
     --radius: 14px;
     /* производные акцентные цвета — перекрываются темами ниже */
-    --accent-2: #e8422a; --accent-light: #ffb08c;
-    --glow-a: rgba(255, 90, 60, .09); --glow-b: rgba(46, 229, 157, .06); --glow-c: rgba(90, 120, 255, .04);
-    --nav-grad-1: rgba(255, 90, 60, .18); --nav-grad-2: rgba(255, 90, 60, .05); --nav-border: rgba(255, 90, 60, .25);
-    --accent-glow: rgba(255, 90, 60, .3); --accent-glow-soft: rgba(255, 90, 60, .12);
-    --hover-border: rgba(255, 90, 60, .5);
-    --sel-bg: rgba(255, 90, 60, .16); --sel-text: #ffb49f;
+    --accent-2: #b91c1c; --accent-light: #fecaca;
+    --glow-a: rgba(239, 68, 68, .10); --glow-b: rgba(127, 29, 29, .06); --glow-c: rgba(239, 68, 68, .04);
+    --nav-grad-1: rgba(239, 68, 68, .18); --nav-grad-2: rgba(239, 68, 68, .05); --nav-border: rgba(239, 68, 68, .25);
+    --accent-glow: rgba(239, 68, 68, .3); --accent-glow-soft: rgba(239, 68, 68, .12);
+    --hover-border: rgba(239, 68, 68, .5);
+    --sel-bg: rgba(239, 68, 68, .16); --sel-text: #fecaca;
   }
 
   /* ================= темы оформления ================= */
@@ -50,8 +51,6 @@
     --hover-border: rgba(176, 108, 255, .5);
     --sel-bg: rgba(176, 108, 255, .16); --sel-text: #dcbaff;
   }
-  /* отключение анимаций (вкладка «Внешний вид») */
-  body.no-anim *, body.no-anim *::before, body.no-anim *::after { transition: none !important; animation: none !important; }
   * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Inter', 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif; }
   body {
     background:
@@ -95,7 +94,7 @@
     display: flex; align-items: center; gap: 10px;
     background: transparent; border: 1px solid transparent; color: var(--muted); text-align: left;
     padding: 10px 13px; border-radius: 11px; cursor: pointer; font-size: 13px; font-weight: 600;
-    margin-bottom: 2px; transition: all .18s cubic-bezier(.2, .7, .3, 1);
+    margin-bottom: 2px; transition: background-color .18s ease, color .18s ease, border-color .18s ease, transform .18s cubic-bezier(.2, .7, .3, 1), box-shadow .18s ease;
   }
   .nav-btn:hover { background: rgba(255, 255, 255, .045); color: #fff; transform: translateX(3px); }
   .nav-btn.active {
@@ -107,7 +106,7 @@
     background: var(--card); padding: 12px 14px; border-radius: 12px; border: 1px solid var(--border-soft);
     font-size: 12px; display: flex; align-items: center; backdrop-filter: blur(10px);
   }
-  .dot { height: 9px; width: 9px; border-radius: 50%; display: inline-block; margin-right: 9px; background: #e74c3c; flex-shrink: 0; transition: all .3s; }
+  .dot { height: 9px; width: 9px; border-radius: 50%; display: inline-block; margin-right: 9px; background: #e74c3c; flex-shrink: 0; transition: background-color .24s ease, box-shadow .24s ease, opacity .24s ease; }
   .dot.online { background: var(--teal); box-shadow: 0 0 12px var(--teal), 0 0 4px var(--teal); animation: pulse 2.2s infinite; }
   @keyframes pulse { 50% { opacity: .55; } }
 
@@ -146,7 +145,7 @@
   button.primary {
     background: linear-gradient(135deg, var(--accent) 0%, var(--accent-2) 100%); color: #fff; border: none;
     padding: 11px 22px; border-radius: 10px; font-weight: 700; cursor: pointer; font-size: 13px;
-    letter-spacing: .2px; transition: all .18s cubic-bezier(.2, .7, .3, 1);
+    letter-spacing: .2px; transition: background-color .18s ease, color .18s ease, transform .18s cubic-bezier(.2, .7, .3, 1), box-shadow .18s ease, filter .18s ease;
     box-shadow: 0 6px 18px var(--accent-glow), inset 0 1px 0 rgba(255, 255, 255, .18);
   }
   button.primary:hover { transform: translateY(-2px); box-shadow: 0 10px 26px var(--accent-glow), inset 0 1px 0 rgba(255, 255, 255, .18); }
@@ -155,7 +154,7 @@
   button.secondary {
     background: rgba(255, 255, 255, .04); color: var(--text); border: 1px solid var(--border);
     padding: 9px 15px; border-radius: 10px; cursor: pointer; font-size: 12px; font-weight: 600;
-    transition: all .18s ease; backdrop-filter: blur(8px);
+    transition: color .18s ease, background-color .18s ease, border-color .18s ease, transform .18s ease, box-shadow .18s ease; backdrop-filter: blur(8px);
   }
   button.secondary:hover { border-color: var(--hover-border); color: #fff; background: var(--accent-soft); transform: translateY(-1px); }
 
@@ -183,7 +182,7 @@
   .num-btn {
     width: 38px; flex-shrink: 0; padding: 0; font-size: 16px; font-weight: 800;
     background: rgba(7, 8, 11, .6); border: 1px solid var(--border); border-radius: 10px;
-    color: var(--text); cursor: pointer; transition: all .15s ease; outline: none;
+    color: var(--text); cursor: pointer; transition: color .15s ease, background-color .15s ease, border-color .15s ease, transform .15s ease, box-shadow .15s ease; outline: none;
   }
   .num-btn:hover { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
   .num-btn:active { transform: scale(.94); }
@@ -197,14 +196,14 @@
   .switch-item {
     display: flex; align-items: center; gap: 11px; background: rgba(7, 8, 11, .5);
     border: 1px solid var(--border-soft); border-radius: 11px; padding: 11px 13px;
-    cursor: pointer; margin: 0 !important; text-align: left; transition: all .18s ease;
+    cursor: pointer; margin: 0 !important; text-align: left; transition: background-color .18s ease, border-color .18s ease, transform .18s ease, box-shadow .18s ease;
   }
   .switch-item:hover { border-color: var(--hover-border); background: var(--accent-soft); transform: translateY(-1px); }
   .switch-item input { display: none; width: auto; }
   .sw { width: 36px; height: 20px; background: #2c3245; border-radius: 11px; position: relative; flex-shrink: 0; transition: background .2s; }
-  .sw::after { content: ''; position: absolute; left: 2px; top: 2px; width: 16px; height: 16px; background: #aab2c5; border-radius: 50%; transition: all .2s cubic-bezier(.2, .7, .3, 1); box-shadow: 0 1px 4px rgba(0, 0, 0, .5); }
+  .sw::after { content: ''; position: absolute; left: 2px; top: 2px; width: 16px; height: 16px; background: #aab2c5; border-radius: 50%; transition: transform .2s cubic-bezier(.2, .7, .3, 1), background-color .2s ease; box-shadow: 0 1px 4px rgba(0, 0, 0, .5); }
   .switch-item input:checked ~ .sw { background: linear-gradient(135deg, var(--accent), var(--accent-2)); box-shadow: 0 0 12px var(--accent-glow); }
-  .switch-item input:checked ~ .sw::after { left: 18px; background: #fff; }
+  .switch-item input:checked ~ .sw::after { left: 2px; transform: translateX(16px); background: #fff; }
   .switch-item .sw-label { font-size: 12px; line-height: 1.45; }
   .switch-item .sw-title { display: block; font-size: 12.5px; font-weight: 600; color: var(--text); }
   .switch-item .sw-hint { display: block; font-size: 11px; color: var(--muted); margin-top: 2px; }
@@ -214,7 +213,7 @@
   .raid-tile {
     background: rgba(7, 8, 11, .5); border: 1px solid var(--border-soft); border-radius: 12px;
     padding: 12px 13px; cursor: pointer; text-align: left; color: var(--text);
-    transition: all .16s cubic-bezier(.2, .7, .3, 1);
+    transition: background-color .16s ease, border-color .16s ease, transform .16s cubic-bezier(.2, .7, .3, 1), box-shadow .16s ease;
   }
   .raid-tile:hover { border-color: var(--hover-border); background: var(--accent-soft); transform: translateY(-2px); box-shadow: 0 6px 18px var(--accent-glow-soft); }
   .raid-tile:active { transform: translateY(0); }
@@ -266,13 +265,13 @@
   .hsel-btn {
     width: 100%; text-align: left; color: var(--text); font-size: 13px;
     background: rgba(7, 8, 11, .6); border: 1px solid var(--border); border-radius: 10px;
-    padding: 11px 34px 11px 13px; cursor: pointer; transition: all .15s ease;
+    padding: 11px 34px 11px 13px; cursor: pointer; transition: color .15s ease, background-color .15s ease, border-color .15s ease, box-shadow .15s ease;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
   .hsel-btn::after {
     content: ''; position: absolute; right: 14px; top: 50%; width: 8px; height: 8px; margin-top: -6px;
     border-right: 2px solid var(--accent); border-bottom: 2px solid var(--accent);
-    transform: rotate(45deg); transition: all .2s ease;
+    transform: rotate(45deg); transition: transform .2s ease, margin-top .2s ease;
   }
   .hsel-wrap.open .hsel-btn::after { margin-top: -3px; transform: rotate(-135deg); }
   .hsel-btn:hover, .hsel-wrap.open .hsel-btn { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
@@ -336,7 +335,7 @@
     background: rgba(7, 8, 11, .5); border: 1px solid var(--border-soft); border-radius: 12px;
     padding: 18px 12px 14px; cursor: pointer; color: var(--text);
     display: flex; flex-direction: column; align-items: center; gap: 11px;
-    transition: all .18s cubic-bezier(.2, .7, .3, 1);
+    transition: background-color .18s ease, border-color .18s ease, transform .18s cubic-bezier(.2, .7, .3, 1), box-shadow .18s ease;
   }
   .theme-tile:hover { border-color: var(--hover-border); background: var(--accent-soft); transform: translateY(-2px); }
   .theme-tile.active {
@@ -386,31 +385,75 @@
   .toast-title { font-weight: 700; margin-bottom: 2px; color: var(--accent-light); }
 
 </style>
+<link rel="stylesheet" href="glass.css">
+<link rel="stylesheet" href="liquid-glass.css">
+<script>
+  /* Liquid Glass: apply the saved state before the first paint, so the window
+     never flashes the plain theme when the mode is on. */
+  (function () {
+    var root = document.documentElement;
+    var s = null;
+    try { s = JSON.parse(localStorage.getItem('liquid_glass') || 'null'); } catch (e) { s = null; }
+    if (!s || typeof s !== 'object') s = {};
+    var tint = (s.tint === 'light' || s.tint === 'clear') ? s.tint : 'dark';
+    var liquid = (s.liquid == null) ? 55 : Math.min(100, Math.max(0, parseInt(s.liquid, 10) || 0));
+    var blur = (s.blur == null) ? 45 : Math.min(100, Math.max(0, parseInt(s.blur, 10) || 0));
+    var on = s.on === true;
+    root.classList.toggle('lg-on', on);
+    root.classList.toggle('lg-flow', on && liquid > 0);
+    root.dataset.glassTint = tint;
+    root.dataset.glassIcons = s.icons === false ? 'off' : 'on';
+    root.style.setProperty('--lg-blur', (Math.round(blur * 0.4 * 10) / 10) + 'px');
+    root.style.setProperty('--lg-liquid', (liquid / 100).toFixed(2));
+
+    // Restore the right workspace state before the first paint.
+    try {
+      if (localStorage.getItem('rustcopilot.workspacePaneCollapsed') === '1') {
+        root.classList.add('workspace-pane-collapsed');
+      }
+    } catch (e) {}
+  })();
+</script>
 </head>
 <body>
 
+<div class="lg-ambient" aria-hidden="true">
+  <span class="lg-orb lg-orb-a"></span>
+  <span class="lg-orb lg-orb-b"></span>
+  <span class="lg-orb lg-orb-c"></span>
+  <span class="lg-orb lg-orb-d"></span>
+  <span class="lg-sheen"></span>
+</div>
+<svg class="lg-filter-defs" width="0" height="0" aria-hidden="true" focusable="false">
+  <filter id="lg-liquid" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+    <feTurbulence type="fractalNoise" baseFrequency="0.008 0.013" numOctaves="2" seed="7" result="lg-noise"></feTurbulence>
+    <feDisplacementMap id="lg-disp" in="SourceGraphic" in2="lg-noise" scale="0" xChannelSelector="R" yChannelSelector="G"></feDisplacementMap>
+  </filter>
+</svg>
+
 <div class="sidebar">
   <div class="logo"><span class="logo-mark"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><circle cx="16" cy="16" r="10"/><line x1="16" y1="1.5" x2="16" y2="7.5"/><line x1="16" y1="24.5" x2="16" y2="30.5"/><line x1="1.5" y1="16" x2="7.5" y2="16"/><line x1="24.5" y1="16" x2="30.5" y2="16"/><circle cx="16" cy="16" r="3.2" fill="currentColor" stroke="none"/></svg></span> RUST<span>COPILOT</span></div>
-  <button class="nav-btn active" onclick="openTab('connect', this)">🔌 Подключение и Бот</button>
-  <button class="nav-btn" onclick="openTab('map', this)">🗺️ Интерактивная карта</button>
-  <button class="nav-btn" onclick="openTab('electric', this)">⚡ Умная электрика</button>
-  <button class="nav-btn" onclick="openTab('chat', this)">💬 Командный чат</button>
-  <button class="nav-btn" onclick="openTab('tracker', this)">🕵️ Трекер игроков</button>
-  <button class="nav-btn" onclick="openTab('cctv', this)">📹 Камеры наблюдения</button>
-  <button class="nav-btn" onclick="openTab('breeder', this)">🌱 Скрещивание генов</button>
-  <button class="nav-btn" onclick="openTab('decay', this)">⏳ Калькулятор гниения</button>
-  <button class="nav-btn" onclick="openTab('recycler', this)">⚙️ Переработчик</button>
-  <button class="nav-btn" onclick="openTab('raid', this)">💥 Рейд-калькулятор</button>
-  <button class="nav-btn" onclick="openTab('items', this)">📖 Справочник предметов</button>
-  <button class="nav-btn" onclick="openTab('audio', this)">🔊 Аудио бустер</button>
-  <button class="nav-btn" onclick="openTab('vision', this)">👁 V-Vision</button>
-  <button class="nav-btn" onclick="openTab('profiles', this)">💾 Профили настроек</button>
-  <button class="nav-btn" onclick="openTab('appearance', this)">🎨 Внешний вид</button>
-  <button class="nav-btn" onclick="openTab('about', this)">ℹ️ О программе</button>
+  <button class="nav-btn active" onclick="openTab('connect', this)" aria-label="Подключение и Бот"><svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v4a6 6 0 0 1-12 0V8z"/></svg><span class="nav-label">Подключение и Бот</span></button>
+  <button class="nav-btn" onclick="openTab('map', this)" aria-label="Интерактивная карта"><svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3z"/><path d="M9 3v15"/><path d="M15 6v15"/></svg><span class="nav-label">Интерактивная карта</span></button>
+  <button class="nav-btn" onclick="openTab('electric', this)" aria-label="Умная электрика"><svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 14.5 14 2l-1 8h7L10 22l1-7.5z"/></svg><span class="nav-label">Умная электрика</span></button>
+  <button class="nav-btn" onclick="openTab('chat', this)" aria-label="Командный чат"><svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8A8.5 8.5 0 0 1 8.7 3.9a8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8z"/></svg><span class="nav-label">Командный чат</span></button>
+  <button class="nav-btn" onclick="openTab('tracker', this)" aria-label="Трекер игроков"><svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="10" cy="7" r="4"/><path d="M20 21v-2a4 4 0 0 0-3-3.9"/><path d="M16 3.1a4 4 0 0 1 0 7.8"/></svg><span class="nav-label">Трекер игроков</span></button>
+  <button class="nav-btn" onclick="openTab('cctv', this)" aria-label="Камеры наблюдения"><svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h-4l-2 3H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-4z"/><circle cx="12" cy="13" r="3"/></svg><span class="nav-label">Камеры наблюдения</span></button>
+  <button class="nav-btn" onclick="openTab('breeder', this)" aria-label="Скрещивание генов"><svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 20h10"/><path d="M12 20v-8"/><path d="M12 12C12 6 7 4 3 5c0 5 3 8 9 7Z"/><path d="M12 15c0-5 4-8 9-8 0 5-3 8-9 8Z"/></svg><span class="nav-label">Скрещивание генов</span></button>
+  <button class="nav-btn" onclick="openTab('decay', this)" aria-label="Калькулятор гниения"><svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3h14"/><path d="M5 21h14"/><path d="M7 3v4a5 5 0 0 0 2 4l3 1 3-1a5 5 0 0 0 2-4V3"/><path d="M7 21v-4a5 5 0 0 1 2-4l3-1 3 1a5 5 0 0 1 2 4v4"/></svg><span class="nav-label">Калькулятор гниения</span></button>
+  <button class="nav-btn" onclick="openTab('recycler', this)" aria-label="Переработчик"><svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4.5h16l-2 5H6z"/><path d="M7 9.5v7M12 9.5v7M17 9.5v7"/><path d="M4 16.5h16l-2 3H6z"/><path d="m9 13 3 3 3-3"/></svg><span class="nav-label">Переработчик</span></button>
+  <button class="nav-btn" onclick="openTab('raid', this)" aria-label="Рейд-калькулятор"><svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="13" r="8"/><path d="m18 6 3-3"/><path d="m17 3 4 4"/><path d="M11 9v4l2 2"/></svg><span class="nav-label">Рейд-калькулятор</span></button>
+  <button class="nav-btn" onclick="openTab('items', this)" aria-label="Справочник предметов"><svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 7v14"/><path d="M3 18V5a2 2 0 0 1 2-2h4a3 3 0 0 1 3 3 3 3 0 0 1 3-3h4a2 2 0 0 1 2 2v13"/></svg><span class="nav-label">Справочник предметов</span></button>
+  <button class="nav-btn" onclick="openTab('audio', this)" aria-label="Аудио бустер"><svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a10 10 0 0 1 0 14"/></svg><span class="nav-label">Аудио бустер</span></button>
+  <button class="nav-btn" onclick="openTab('vision', this)" aria-label="V-Vision"><svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg><span class="nav-label">V-Vision</span></button>
+  <button class="nav-btn" onclick="openTab('appearance', this)" aria-label="Внешний вид"><svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22a10 10 0 1 1 10-10c0 2-1.5 3-3 3h-1.5a2.5 2.5 0 0 0-2 4 1.8 1.8 0 0 1-1.5 3Z"/><circle cx="7.5" cy="10" r="1"/><circle cx="11" cy="6.5" r="1"/><circle cx="16" cy="7.5" r="1"/></svg><span class="nav-label">Внешний вид</span></button>
+  <button class="nav-btn" onclick="openTab('about', this)" aria-label="О программе"><svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg><span class="nav-label">О программе</span></button>
   <div class="status-box"><span id="status-dot" class="dot"></span><span id="status-text">Отключено от Rust+</span></div>
 </div>
 
 <div class="main">
+
+
   <div id="connect" class="tab active">
     <h2>Подключение к серверу (Rust+, Discord и Telegram-бот)</h2>
     <div class="grid-2">
@@ -882,13 +925,54 @@
 
   <div id="appearance" class="tab">
     <h2>Внешний вид</h2>
+    <div class="card lg-panel" id="lg_panel">
+      <h3>🧊 Liquid Glass</h3>
+      <p class="muted">Полупрозрачные панели и нативное стекло Windows. В режиме «Прозрачное» видно окна и рабочий стол за RustCopilot.</p>
+      <label class="switch-item">
+        <input type="checkbox" id="lg_toggle" onchange="liquidGlassToggle(this.checked)">
+        <span class="sw"></span>
+        <span class="sw-label">
+          <span class="sw-title">Liquid Glass</span>
+          <span class="sw-hint">Включить стеклянное оформление всего приложения</span>
+        </span>
+      </label>
+      <div class="lg-settings" id="lg_settings" hidden>
+        <h4>Цвет стекла</h4>
+        <div class="lg-tint-grid" role="group" aria-label="Цвет стекла">
+          <button type="button" class="lg-tint-btn" data-lg-tint="dark" aria-pressed="true" onclick="liquidGlassSetTint('dark')">
+            <span class="lg-tint-swatch dark"></span><span>Тёмное</span>
+          </button>
+          <button type="button" class="lg-tint-btn" data-lg-tint="light" aria-pressed="false" onclick="liquidGlassSetTint('light')">
+            <span class="lg-tint-swatch light"></span><span>Светлое</span>
+          </button>
+          <button type="button" class="lg-tint-btn" data-lg-tint="clear" aria-pressed="false" onclick="liquidGlassSetTint('clear')">
+            <span class="lg-tint-swatch clear"></span><span>Прозрачное</span>
+          </button>
+        </div>
+        <h4>Жидкий эффект</h4>
+        <label for="lg_liquid">Сила бликов и жидкого эффекта <b id="lg_liquid_v">55%</b></label>
+        <input type="range" id="lg_liquid" min="0" max="100" step="1" value="55" oninput="liquidGlassSetLiquid(this.value)">
+        <h4>Размытие</h4>
+        <label for="lg_blur">Мутность стекла <b id="lg_blur_v">45%</b></label>
+        <input type="range" id="lg_blur" min="0" max="100" step="1" value="45" oninput="liquidGlassSetBlur(this.value)">
+        <h4>Стеклянные иконки</h4>
+        <label class="switch-item">
+          <input type="checkbox" id="lg_icons" checked onchange="liquidGlassSetIcons(this.checked)">
+          <span class="sw"></span>
+          <span class="sw-label">
+            <span class="sw-title">Иконки в стеклянных плитках</span>
+            <span class="sw-hint">Плитка вокруг иконки в боковом меню</span>
+          </span>
+        </label>
+      </div>
+    </div>
     <div class="card">
       <h3>🎨 Темы</h3>
       <p class="muted" style="margin:6px 0 0;">Выбор применяется мгновенно и запоминается.</p>
       <div class="theme-grid">
         <button class="theme-tile" data-theme-tile="pro" onclick="applyTheme('pro')">
-          <span class="theme-dot" style="--tile-accent:#ff5a3c;"></span>
-          <span class="theme-name">Оранжевая PRO</span>
+          <span class="theme-dot" style="--tile-accent:#ef4444;"></span>
+          <span class="theme-name">Красная</span>
         </button>
         <button class="theme-tile" data-theme-tile="acid" onclick="applyTheme('acid')">
           <span class="theme-dot" style="--tile-accent:#2ee59d;"></span>
@@ -904,30 +988,13 @@
         </button>
       </div>
     </div>
-    <div class="card">
-      <h3>🔍 Масштаб интерфейса</h3>
-      <label style="margin-top:8px;">Масштаб: <b id="font_scale_v">100%</b></label>
-      <input id="font_scale" type="range" min="85" max="125" step="5" value="100" oninput="fontScaleChanged()">
-      <p class="muted" style="font-size:11px; margin-bottom:0;">Меньше — больше места на экране, больше — крупнее текст и кнопки.</p>
-    </div>
-    <div class="card">
-      <h3>✨ Анимации</h3>
-      <label class="switch-item" style="margin-top:10px;">
-        <input type="checkbox" id="anim_toggle" checked onchange="animationsChanged()">
-        <span class="sw"></span>
-        <span class="sw-label">
-          <span class="sw-title">Плавные анимации</span>
-          <span class="sw-hint">Отключите на слабом ПК — интерфейс станет отзывчивее</span>
-        </span>
-      </label>
-    </div>
   </div>
 
   <div id="about" class="tab">
     <h2>О программе</h2>
     <div class="card about-hero">
       <div class="about-logo"><span class="logo-mark"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><circle cx="16" cy="16" r="10"/><line x1="16" y1="1.5" x2="16" y2="7.5"/><line x1="16" y1="24.5" x2="16" y2="30.5"/><line x1="1.5" y1="16" x2="7.5" y2="16"/><line x1="24.5" y1="16" x2="30.5" y2="16"/><circle cx="16" cy="16" r="3.2" fill="currentColor" stroke="none"/></svg></span> RUST<span>COPILOT</span></div>
-      <div class="about-version">v0.9.0</div>
+      <div class="about-version">v0.9.3</div>
       <p class="muted" style="margin:0 auto; max-width:480px;">Компаньон для Rust: Rust+, умная электрика, рейды, V-Vision</p>
     </div>
     <div class="card">
@@ -954,23 +1021,30 @@
       </div>
     </div>
     <div class="card">
-      <h3>💡 Советы новичку</h3>
-      <p class="muted" style="line-height:2;">
-        🔌 Подключение: заполни IP и Player Token на вкладке «Подключение и бот»<br>
-        ⚡ Электрика: добавь ID умных выключателей — управляй из приложения и Telegram<br>
-        👁 V-Vision: включи пресет «Ночное зрение» для тёмных баз<br>
-        💥 Рейд: кликай плитки целей — итог по C4 и сере посчитается сам<br>
-        🤖 Бот: укажи токен и Chat ID — уведомления о рейдах придут в Telegram
-      </p>
-    </div>
-    <div class="card">
       <h3>🔗 Репозиторий</h3>
       <p class="muted" style="margin-top:8px; user-select:text; -webkit-user-select:text;"><a href="https://github.com/Squeezy-ai/RustCopilot" target="_blank" rel="noopener noreferrer" style="color:var(--accent);">github.com/Squeezy-ai/RustCopilot</a></p>
     </div>
   </div>
+</div>
 
+<aside class="workspace-pane" id="workspace-pane" aria-label="Правая рабочая область">
+  <button
+    class="workspace-pane-toggle"
+    id="workspace-pane-toggle"
+    type="button"
+    onclick="toggleWorkspacePane()"
+    aria-label="Свернуть правую область"
+    aria-expanded="true"
+    title="Свернуть правую область">
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="m14.5 5-7 7 7 7"/>
+    </svg>
+  </button>
+</aside>
 
 <div id="toast-stack" class="toast-stack"></div>
+<script src="liquid-glass.js"></script>
 <script src="app.js"></script>
+<script src="glass.js"></script>
 </body>
 </html>
