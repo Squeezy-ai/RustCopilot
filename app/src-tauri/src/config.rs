@@ -562,7 +562,7 @@ theme = "PRO Dark"
     }
 
     #[test]
-    fn old_server_profile_keeps_defaults() {
+    fn old_server_profile_without_new_fields_keeps_saved_values() {
         // Настройки старой версии: в профиле нет steam_id, companion_auth_token,
         // demo и enabled. Файл должен читаться, а не сбрасываться в пустой.
         let raw = r#"
