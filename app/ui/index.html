@@ -7,17 +7,17 @@
 <style>
   :root {
     --bg: #07080b; --bg-soft: #0d1017; --panel: #10141d; --card: rgba(22, 27, 38, .82);
-    --accent: #ff5a3c; --accent-hover: #ff6d52; --accent-soft: rgba(255, 90, 60, .14);
+    --accent: #ef4444; --accent-hover: #f87171; --accent-soft: rgba(239, 68, 68, .14);
     --teal: #2ee59d;
     --text: #eaecf3; --muted: #8a93a8; --border: rgba(255, 255, 255, .07); --border-soft: rgba(255, 255, 255, .05);
     --radius: 14px;
     /* производные акцентные цвета — перекрываются темами ниже */
-    --accent-2: #e8422a; --accent-light: #ffb08c;
-    --glow-a: rgba(255, 90, 60, .09); --glow-b: rgba(46, 229, 157, .06); --glow-c: rgba(90, 120, 255, .04);
-    --nav-grad-1: rgba(255, 90, 60, .18); --nav-grad-2: rgba(255, 90, 60, .05); --nav-border: rgba(255, 90, 60, .25);
-    --accent-glow: rgba(255, 90, 60, .3); --accent-glow-soft: rgba(255, 90, 60, .12);
-    --hover-border: rgba(255, 90, 60, .5);
-    --sel-bg: rgba(255, 90, 60, .16); --sel-text: #ffb49f;
+    --accent-2: #b91c1c; --accent-light: #fecaca;
+    --glow-a: rgba(239, 68, 68, .10); --glow-b: rgba(127, 29, 29, .06); --glow-c: rgba(239, 68, 68, .04);
+    --nav-grad-1: rgba(239, 68, 68, .18); --nav-grad-2: rgba(239, 68, 68, .05); --nav-border: rgba(239, 68, 68, .25);
+    --accent-glow: rgba(239, 68, 68, .3); --accent-glow-soft: rgba(239, 68, 68, .12);
+    --hover-border: rgba(239, 68, 68, .5);
+    --sel-bg: rgba(239, 68, 68, .16); --sel-text: #fecaca;
   }
 
   /* ================= темы оформления ================= */
@@ -401,12 +401,11 @@
   <button class="nav-btn" onclick="openTab('cctv', this)" aria-label="Камеры наблюдения"><svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h-4l-2 3H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-4z"/><circle cx="12" cy="13" r="3"/></svg><span class="nav-label">Камеры наблюдения</span></button>
   <button class="nav-btn" onclick="openTab('breeder', this)" aria-label="Скрещивание генов"><svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 20h10"/><path d="M12 20v-8"/><path d="M12 12C12 6 7 4 3 5c0 5 3 8 9 7Z"/><path d="M12 15c0-5 4-8 9-8 0 5-3 8-9 8Z"/></svg><span class="nav-label">Скрещивание генов</span></button>
   <button class="nav-btn" onclick="openTab('decay', this)" aria-label="Калькулятор гниения"><svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3h14"/><path d="M5 21h14"/><path d="M7 3v4a5 5 0 0 0 2 4l3 1 3-1a5 5 0 0 0 2-4V3"/><path d="M7 21v-4a5 5 0 0 1 2-4l3-1 3 1a5 5 0 0 1 2 4v4"/></svg><span class="nav-label">Калькулятор гниения</span></button>
-  <button class="nav-btn" onclick="openTab('recycler', this)" aria-label="Переработчик"><svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 7 3-4 3 4"/><path d="M10 3v5h5"/><path d="m17 17 5-1-2-5"/><path d="m22 16-4-3-3 4"/><path d="m7 17-5-1 2-5"/><path d="m2 16 4-3 3 4"/></svg><span class="nav-label">Переработчик</span></button>
+  <button class="nav-btn" onclick="openTab('recycler', this)" aria-label="Переработчик"><svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4.5h16l-2 5H6z"/><path d="M7 9.5v7M12 9.5v7M17 9.5v7"/><path d="M4 16.5h16l-2 3H6z"/><path d="m9 13 3 3 3-3"/></svg><span class="nav-label">Переработчик</span></button>
   <button class="nav-btn" onclick="openTab('raid', this)" aria-label="Рейд-калькулятор"><svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="13" r="8"/><path d="m18 6 3-3"/><path d="m17 3 4 4"/><path d="M11 9v4l2 2"/></svg><span class="nav-label">Рейд-калькулятор</span></button>
   <button class="nav-btn" onclick="openTab('items', this)" aria-label="Справочник предметов"><svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 7v14"/><path d="M3 18V5a2 2 0 0 1 2-2h4a3 3 0 0 1 3 3 3 3 0 0 1 3-3h4a2 2 0 0 1 2 2v13"/></svg><span class="nav-label">Справочник предметов</span></button>
   <button class="nav-btn" onclick="openTab('audio', this)" aria-label="Аудио бустер"><svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a10 10 0 0 1 0 14"/></svg><span class="nav-label">Аудио бустер</span></button>
   <button class="nav-btn" onclick="openTab('vision', this)" aria-label="V-Vision"><svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg><span class="nav-label">V-Vision</span></button>
-  <button class="nav-btn" onclick="openTab('profiles', this)" aria-label="Профили настроек"><svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2Z"/><path d="M17 21v-8H7v8"/><path d="M7 3v5h8"/></svg><span class="nav-label">Профили настроек</span></button>
   <button class="nav-btn" onclick="openTab('appearance', this)" aria-label="Внешний вид"><svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22a10 10 0 1 1 10-10c0 2-1.5 3-3 3h-1.5a2.5 2.5 0 0 0-2 4 1.8 1.8 0 0 1-1.5 3Z"/><circle cx="7.5" cy="10" r="1"/><circle cx="11" cy="6.5" r="1"/><circle cx="16" cy="7.5" r="1"/></svg><span class="nav-label">Внешний вид</span></button>
   <button class="nav-btn" onclick="openTab('about', this)" aria-label="О программе"><svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg><span class="nav-label">О программе</span></button>
   <div class="status-box"><span id="status-dot" class="dot"></span><span id="status-text">Отключено от Rust+</span></div>
@@ -871,8 +870,8 @@
       <p class="muted" style="margin:6px 0 0;">Выбор применяется мгновенно и запоминается.</p>
       <div class="theme-grid">
         <button class="theme-tile" data-theme-tile="pro" onclick="applyTheme('pro')">
-          <span class="theme-dot" style="--tile-accent:#8b5cf6;"></span>
-          <span class="theme-name">Пурпурная PRO</span>
+          <span class="theme-dot" style="--tile-accent:#ef4444;"></span>
+          <span class="theme-name">Красная</span>
         </button>
         <button class="theme-tile" data-theme-tile="acid" onclick="applyTheme('acid')">
           <span class="theme-dot" style="--tile-accent:#2ee59d;"></span>
@@ -887,12 +886,6 @@
           <span class="theme-name">Аметист</span>
         </button>
       </div>
-    </div>
-    <div class="card">
-      <h3>🔍 Масштаб интерфейса</h3>
-      <label style="margin-top:8px;">Масштаб: <b id="font_scale_v">100%</b></label>
-      <input id="font_scale" type="range" min="85" max="125" step="5" value="100" oninput="fontScaleChanged()">
-      <p class="muted" style="font-size:11px; margin-bottom:0;">Меньше — больше места на экране, больше — крупнее текст и кнопки.</p>
     </div>
     <div class="card">
       <h3>✨ Анимации</h3>

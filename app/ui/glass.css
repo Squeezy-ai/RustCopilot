@@ -7,16 +7,16 @@
 
 :root {
   /* accent — deep violet */
-  --accent: #8b5cf6;
-  --accent-hover: #a78bfa;
-  --accent-2: #6d28d9;
-  --accent-light: #d8c7ff;
-  --accent-soft: rgba(139, 92, 246, .16);
-  --accent-glow: rgba(139, 92, 246, .34);
-  --accent-glow-soft: rgba(139, 92, 246, .14);
-  --sel-bg: rgba(139, 92, 246, .20);
-  --sel-text: #e6dbff;
-  --hover-border: rgba(139, 92, 246, .55);
+  --accent: #ef4444;
+  --accent-hover: #f87171;
+  --accent-2: #b91c1c;
+  --accent-light: #fecaca;
+  --accent-soft: rgba(239, 68, 68, .16);
+  --accent-glow: rgba(239, 68, 68, .34);
+  --accent-glow-soft: rgba(239, 68, 68, .14);
+  --sel-bg: rgba(239, 68, 68, .20);
+  --sel-text: #fee2e2;
+  --hover-border: rgba(239, 68, 68, .55);
 
   /* surfaces */
   --bg: #050507;
@@ -49,15 +49,24 @@
   --shadow-2: 0 14px 34px rgba(0, 0, 0, .48);
   --shadow-3: 0 26px 60px rgba(0, 0, 0, .58);
   --glass-blur: 18px;
-  --nav-grad-1: rgba(139, 92, 246, .22);
-  --nav-grad-2: rgba(139, 92, 246, .05);
-  --nav-border: rgba(139, 92, 246, .32);
-  --glow-a: rgba(139, 92, 246, .13);
+  --nav-grad-1: rgba(239, 68, 68, .22);
+  --nav-grad-2: rgba(239, 68, 68, .05);
+  --nav-border: rgba(239, 68, 68, .32);
+  --glow-a: rgba(239, 68, 68, .13);
   --glow-b: rgba(60, 80, 200, .08);
-  --glow-c: rgba(139, 92, 246, .05);
+  --glow-c: rgba(239, 68, 68, .05);
 }
 
-body[data-theme="pro"], body[data-theme="amethyst"] {
+body[data-theme="pro"] {
+  --accent: #ef4444; --accent-hover: #f87171; --accent-2: #b91c1c;
+  --accent-light: #fecaca; --accent-soft: rgba(239, 68, 68, .16);
+  --accent-glow: rgba(239, 68, 68, .34); --accent-glow-soft: rgba(239, 68, 68, .14);
+  --sel-bg: rgba(239, 68, 68, .20); --sel-text: #fee2e2; --hover-border: rgba(239, 68, 68, .55);
+  --nav-grad-1: rgba(239, 68, 68, .22); --nav-grad-2: rgba(239, 68, 68, .05);
+  --nav-border: rgba(239, 68, 68, .32);
+  --glow-a: rgba(239, 68, 68, .13); --glow-b: rgba(127, 29, 29, .08); --glow-c: rgba(239, 68, 68, .05);
+}
+body[data-theme="amethyst"] {
   --accent: #8b5cf6; --accent-hover: #a78bfa; --accent-2: #6d28d9;
   --accent-light: #d8c7ff; --accent-soft: rgba(139, 92, 246, .16);
   --accent-glow: rgba(139, 92, 246, .34); --accent-glow-soft: rgba(139, 92, 246, .14);
