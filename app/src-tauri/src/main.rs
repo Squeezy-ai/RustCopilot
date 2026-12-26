@@ -402,7 +402,17 @@ fn save_rustplus_pairing(app: &AppHandle, payload: &serde_json::Value) -> Result
 }
 
 fn handle_rustplus_setup_line(app: &AppHandle, line: &str) {
+    let line = line.trim();
+    if line.is_empty() {
+        return;
+    }
     let Ok(event) = serde_json::from_str::<serde_json::Value>(line) else {
+        // Surface unparseable helper output so a broken integration is visible
+        // instead of silently swallowing every event.
+        let _ = app.emit(
+            "rustplus-setup-error",
+            serde_json::json!({ "message": format!("Не удалось разобрать ответ helper'а: {}", line.chars().take(200).collect::<String>()) }),
+        );
         return;
     };
     let kind = event.get("type").and_then(|v| v.as_str()).unwrap_or_default();
