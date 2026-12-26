@@ -402,6 +402,12 @@ fn save_rustplus_pairing(app: &AppHandle, payload: &serde_json::Value) -> Result
 }
 
 fn handle_rustplus_setup_line(app: &AppHandle, line: &str) {
+    // Debug: record every line the helper sends, so a broken integration is
+    // observable even when events never reach the webview.
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("C:/RustCopilotDebug.txt") {
+        use std::io::Write;
+        let _ = writeln!(f, "{}", line);
+    }
     let line = line.trim();
     if line.is_empty() {
         return;
