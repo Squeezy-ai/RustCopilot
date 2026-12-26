@@ -65,8 +65,11 @@ internal static class Program
 
     private static void Emit(string type, object payload)
     {
-        // stdout is a machine-readable NDJSON channel. Never write secrets to stderr/logs.
-        Console.Out.WriteLine(JsonSerializer.Serialize(new { type, payload }, JsonOptions));
+        // stdout is a machine-readable NDJSON channel. Use LF only so the Rust
+        // side (BufReader::lines) does not keep a trailing CR that could break
+        // JSON parsing on some readers. Never write secrets to stderr/logs.
+        Console.Out.Write(JsonSerializer.Serialize(new { type, payload }, JsonOptions));
+        Console.Out.Write("\n");
         Console.Out.Flush();
     }
 

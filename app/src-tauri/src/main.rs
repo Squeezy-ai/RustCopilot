@@ -402,43 +402,49 @@ fn save_rustplus_pairing(app: &AppHandle, payload: &serde_json::Value) -> Result
 }
 
 fn handle_rustplus_setup_line(app: &AppHandle, line: &str) {
+    // Debug: record every line the helper sends, so a broken integration is
+    // observable even when events never reach the webview.
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("C:/RustCopilotDebug.txt") {
+        use std::io::Write;
+        let _ = writeln!(f, "{}", line);
+    }
+    let line = line.trim();
+    if line.is_empty() {
+        return;
+    }
     let Ok(event) = serde_json::from_str::<serde_json::Value>(line) else {
+        // Surface unparseable helper output so a broken integration is visible
+        // instead of silently swallowing every event.
+        let _ = app.emit(
+            "rustplus-setup-error",
+            serde_json::json!({ "message": format!("Не удалось разобрать ответ helper'а: {}", line.chars().take(200).collect::<String>()) }),
+        );
         return;
     };
     let kind = event.get("type").and_then(|v| v.as_str()).unwrap_or_default();
     let payload = event.get("payload").cloned().unwrap_or(serde_json::Value::Null);
 
-    match kind {
-        "status" => {
-            let _ = app.emit("rustplus-setup-progress", payload);
-        }
-        "diagnostic" | "diagnostics_complete" => {
-            let _ = app.emit("rustplus-setup-diagnostic", payload);
-        }
-        "fcm_diagnostic" => {
-            let _ = app.emit("rustplus-setup-fcm-diagnostic", payload);
-        }
-        "login_url" => {
-            let _ = app.emit("rustplus-setup-login-url", payload);
-        }
-        "manual_login_required" => {
-            let _ = app.emit("rustplus-setup-manual-login", payload);
-        }
+    let emit_outcome = match kind {
+        "status" => app.emit("rustplus-setup-progress", payload.clone()),
+        "diagnostic" | "diagnostics_complete" => app.emit("rustplus-setup-diagnostic", payload.clone()),
+        "fcm_diagnostic" => app.emit("rustplus-setup-fcm-diagnostic", payload.clone()),
+        "login_url" => app.emit("rustplus-setup-login-url", payload.clone()),
+        "manual_login_required" => app.emit("rustplus-setup-manual-login", payload.clone()),
         "paired" => match save_rustplus_pairing(app, &payload) {
-            Ok(summary) => {
-                let _ = app.emit("rustplus-setup-complete", summary);
-            }
-            Err(error) => {
-                let _ = app.emit("rustplus-setup-error", serde_json::json!({ "message": error }));
-            }
+            Ok(summary) => app.emit("rustplus-setup-complete", summary),
+            Err(error) => app.emit("rustplus-setup-error", serde_json::json!({ "message": error })),
         },
         "error" | "cancelled" => {
-            let _ = app.emit(
+            app.emit(
                 if kind == "error" { "rustplus-setup-error" } else { "rustplus-setup-cancelled" },
-                payload,
-            );
+                payload.clone(),
+            )
         }
-        _ => {}
+        _ => Ok(()),
+    };
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("C:/RustCopilotDebug.txt") {
+        use std::io::Write;
+        let _ = writeln!(f, "EMIT kind={} result={:?}", kind, emit_outcome);
     }
 }
 

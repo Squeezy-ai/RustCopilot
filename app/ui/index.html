@@ -387,6 +387,7 @@
 </style>
 <link rel="stylesheet" href="glass.css">
 <link rel="stylesheet" href="liquid-glass.css">
+<link rel="stylesheet" href="dashboard.css">
 <script>
   /* Liquid Glass: apply the saved state before the first paint, so the window
      never flashes the plain theme when the mode is on. */
@@ -433,7 +434,8 @@
 
 <div class="sidebar">
   <div class="logo"><span class="logo-mark"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><circle cx="16" cy="16" r="10"/><line x1="16" y1="1.5" x2="16" y2="7.5"/><line x1="16" y1="24.5" x2="16" y2="30.5"/><line x1="1.5" y1="16" x2="7.5" y2="16"/><line x1="24.5" y1="16" x2="30.5" y2="16"/><circle cx="16" cy="16" r="3.2" fill="currentColor" stroke="none"/></svg></span> RUST<span>COPILOT</span></div>
-  <button class="nav-btn active" onclick="openTab('connect', this)" aria-label="Подключение и Бот"><svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v4a6 6 0 0 1-12 0V8z"/></svg><span class="nav-label">Подключение и Бот</span></button>
+  <button class="nav-btn active" onclick="openTab('dashboard', this)" aria-label="Главная"><svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.6"/><rect x="14" y="3" width="7" height="7" rx="1.6"/><rect x="3" y="14" width="7" height="7" rx="1.6"/><rect x="14" y="14" width="7" height="7" rx="1.6"/></svg><span class="nav-label">Главная</span></button>
+  <button class="nav-btn" onclick="openTab('connect', this)" aria-label="Подключение и Бот"><svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v4a6 6 0 0 1-12 0V8z"/></svg><span class="nav-label">Подключение и Бот</span></button>
   <button class="nav-btn" onclick="openTab('map', this)" aria-label="Интерактивная карта"><svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3z"/><path d="M9 3v15"/><path d="M15 6v15"/></svg><span class="nav-label">Интерактивная карта</span></button>
   <button class="nav-btn" onclick="openTab('electric', this)" aria-label="Умная электрика"><svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 14.5 14 2l-1 8h7L10 22l1-7.5z"/></svg><span class="nav-label">Умная электрика</span></button>
   <button class="nav-btn" onclick="openTab('chat', this)" aria-label="Командный чат"><svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8A8.5 8.5 0 0 1 8.7 3.9a8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8z"/></svg><span class="nav-label">Командный чат</span></button>
@@ -454,7 +456,70 @@
 <div class="main">
 
 
-  <div id="connect" class="tab active">
+  <div id="dashboard" class="tab active">
+    <section class="card dash-hero">
+      <div class="dash-hero-top">
+        <div class="dash-hero-logo" aria-hidden="true">
+          <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><circle cx="16" cy="16" r="10"/><line x1="16" y1="1.5" x2="16" y2="7.5"/><line x1="16" y1="24.5" x2="16" y2="30.5"/><line x1="1.5" y1="16" x2="7.5" y2="16"/><line x1="24.5" y1="16" x2="30.5" y2="16"/><circle cx="16" cy="16" r="3.2" fill="currentColor" stroke="none"/></svg>
+        </div>
+        <div class="dash-hero-text">
+          <div class="dash-hero-title">RUST<span>COPILOT</span> <small>PRO 1.0.1</small></div>
+          <div class="dash-hero-sub">Компаньон для Rust: Rust+, карта, рейды и уведомления в одном окне.</div>
+        </div>
+        <div class="dash-hero-status" id="dash-hero-status" role="status" aria-live="polite">
+          <span class="dot" id="dash-hero-status-dot"></span>
+          <span id="dash-hero-status-text">Отключено от Rust+</span>
+        </div>
+      </div>
+    </section>
+
+    <div class="dash-grid">
+      <div class="dash-col">
+        <div class="card">
+          <div class="dash-server-head">
+            <div class="dash-server-name"><h3 id="dash-server-name">Сервер не настроен</h3></div>
+            <span class="dash-chip" id="dash-server-chip"><span class="dot"></span><span>Нет подключения</span></span>
+          </div>
+          <div class="dash-preview" id="dash-preview">Подключите сервер, чтобы увидеть данные Rust+.</div>
+          <div class="dash-rows" id="dash-server-rows"></div>
+        </div>
+
+        <div class="card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
+            <h3>📈 Активность игроков</h3>
+            <span class="muted" id="dash-updated" style="font-size:11px;"></span>
+          </div>
+          <div class="dash-stats">
+            <div class="dash-stat"><div class="ds-v" id="dash-stat-players">—</div><div class="ds-k">Сейчас</div></div>
+            <div class="dash-stat"><div class="ds-v" id="dash-stat-peak">—</div><div class="ds-k">Максимум</div></div>
+            <div class="dash-stat"><div class="ds-v" id="dash-stat-samples">—</div><div class="ds-k">Замеров</div></div>
+          </div>
+          <svg class="dash-chart" id="dash-chart" viewBox="0 0 300 96" preserveAspectRatio="none" role="img" aria-label="История онлайна"></svg>
+          <p class="muted" style="font-size:11.5px;margin-top:8px;">История онлайна собирается из живых ответов Rust+ (один замер в минуту, до 60 точек). Пока данных нет, график пуст.</p>
+        </div>
+      </div>
+
+      <div class="dash-col">
+        <div class="card">
+          <h3>🔔 Последние события</h3>
+          <ul class="dash-event-list" id="dash-events-list"></ul>
+        </div>
+        <div class="card">
+          <h3>⚡ Быстрые действия</h3>
+          <div class="dash-actions">
+            <button type="button" class="dash-action" onclick="dashboardGo('map')"><span class="da-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3z"/><path d="M9 3v15"/><path d="M15 6v15"/></svg></span><span class="da-label">Открыть карту</span></button>
+            <button type="button" class="dash-action" onclick="dashboardGo('tracker')"><span class="da-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="10" cy="7" r="4"/><path d="M20 21v-2a4 4 0 0 0-3-3.9"/></svg></span><span class="da-label">Игроки</span></button>
+            <button type="button" class="dash-action" onclick="dashboardGo('chat')"><span class="da-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8A8.5 8.5 0 0 1 8.7 3.9a8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8z"/></svg></span><span class="da-label">Командный чат</span></button>
+            <button type="button" class="dash-action" onclick="dashboardGo('raid')"><span class="da-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="13" r="8"/><path d="m18 6 3-3"/><path d="m17 3 4 4"/><path d="M11 9v4l2 2"/></svg></span><span class="da-label">Рейд-калькулятор</span></button>
+            <button type="button" class="dash-action" onclick="Dashboard.refresh()"><span class="da-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 3v6h-6"/></svg></span><span class="da-label">Обновить данные</span></button>
+            <button type="button" class="dash-action" onclick="dashboardGo('connect')"><span class="da-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v4a6 6 0 0 1-12 0V8z"/></svg></span><span class="da-label">Подключение и Бот</span></button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="connect" class="tab">
     <h2>Подключение к серверу (Rust+, Discord и Telegram-бот)</h2>
     <div class="grid-2">
       <div class="card">
@@ -994,7 +1059,7 @@
     <h2>О программе</h2>
     <div class="card about-hero">
       <div class="about-logo"><span class="logo-mark"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><circle cx="16" cy="16" r="10"/><line x1="16" y1="1.5" x2="16" y2="7.5"/><line x1="16" y1="24.5" x2="16" y2="30.5"/><line x1="1.5" y1="16" x2="7.5" y2="16"/><line x1="24.5" y1="16" x2="30.5" y2="16"/><circle cx="16" cy="16" r="3.2" fill="currentColor" stroke="none"/></svg></span> RUST<span>COPILOT</span></div>
-      <div class="about-version">v1.0.0</div>
+      <div class="about-version">v1.0.1</div>
       <p class="muted" style="margin:0 auto; max-width:480px;">Компаньон для Rust: Rust+, умная электрика, рейды, V-Vision</p>
     </div>
     <div class="card">
@@ -1045,6 +1110,7 @@
 <div id="toast-stack" class="toast-stack"></div>
 <script src="liquid-glass.js"></script>
 <script src="app.js"></script>
+<script src="dashboard.js"></script>
 <script src="glass.js"></script>
 </body>
 </html>
