@@ -17,12 +17,7 @@
         "minHeight": 640,
         "center": true,
         "transparent": true,
-        "noRedirectionBitmap": true,
-        "windowEffects": {
-          "effects": [
-            "acrylic"
-          ]
-        }
+        "noRedirectionBitmap": true
       }
     ],
     "security": {
