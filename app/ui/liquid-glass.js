@@ -13,7 +13,9 @@
   'use strict';
 
   var KEY = 'liquid_glass';
-  var DEFAULTS = { on: false, tint: 'dark', liquid: 55, blur: 45, icons: true };
+  // Liquid Glass is the default look; the dark glass is the one the app is
+  // designed around. "clear" shows the real desktop behind the window.
+  var DEFAULTS = { on: true, tint: 'dark', liquid: 55, blur: 45, icons: true };
   var TINTS = ['dark', 'light', 'clear'];
   var state = {
     on: DEFAULTS.on,

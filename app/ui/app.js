@@ -40,38 +40,6 @@ let botRunning = false;
 // Текущий сетевой режим: normal | safe | offline.
 let NETWORK = { mode: 'normal' };
 
-// ---------- правая рабочая область: сворачивание ----------
-const WORKSPACE_PANE_KEY = 'rustcopilot.workspacePaneCollapsed';
-
-function setWorkspacePaneCollapsed(collapsed, persist = true) {
-  const isCollapsed = !!collapsed;
-  document.documentElement.classList.toggle('workspace-pane-collapsed', isCollapsed);
-
-  const button = $('workspace-pane-toggle');
-  if (button) {
-    const label = isCollapsed ? 'Развернуть правую область' : 'Свернуть правую область';
-    button.setAttribute('aria-expanded', String(!isCollapsed));
-    button.setAttribute('aria-label', label);
-    button.title = label;
-  }
-
-  if (persist) {
-    try { localStorage.setItem(WORKSPACE_PANE_KEY, isCollapsed ? '1' : '0'); }
-    catch (e) { console.error('Не удалось сохранить состояние правой области:', e); }
-  }
-}
-
-function toggleWorkspacePane() {
-  setWorkspacePaneCollapsed(!document.documentElement.classList.contains('workspace-pane-collapsed'));
-}
-
-// The script is loaded at the end of body, so the control already exists here.
-(function initWorkspacePane() {
-  let collapsed = false;
-  try { collapsed = localStorage.getItem(WORKSPACE_PANE_KEY) === '1'; } catch (e) {}
-  setWorkspacePaneCollapsed(collapsed, false);
-})();
-
 // ---------- навигация ----------
 function openTab(id, btn) {
   document.querySelectorAll('.tab').forEach((t) => t.classList.remove('active'));
@@ -104,6 +72,20 @@ function applyTheme(theme, save = true) {
 // ---------- автоматическая настройка Rust+ ----------
 let rustPlusSetupEventsReady = false;
 let rustPlusDiagnosticsRows = [];
+let rustPlusLastLoginUrl = '';
+
+function rustPlusShowLoginUrl(url) {
+  rustPlusLastLoginUrl = url || '';
+  const box = $('rustplus-login-url');
+  if (!box) return;
+  if (rustPlusLastLoginUrl) {
+    box.textContent = 'Ссылка для входа в Steam (открой в любом браузере): ' + rustPlusLastLoginUrl;
+    box.style.display = 'block';
+  } else {
+    box.textContent = '';
+    box.style.display = 'none';
+  }
+}
 
 function rustPlusSetupStatus(message) {
   const box = $('rustplus-setup-status');
@@ -121,16 +103,24 @@ function initRustPlusSetupEvents() {
 
   listen('rustplus-setup-login-url', (ev) => {
     const p = ev.payload || {};
-    if (p.url) rustPlusSetupStatus('Открыл окно входа Steam. Заверши авторизацию в браузере RustCopilot.');
+    if (p.url) {
+      rustPlusShowLoginUrl(p.url);
+      rustPlusSetupStatus('Шаг 2/3: открываю вход Steam в браузере по умолчанию. Если окно не открылось, скопируй ссылку ниже и открой её в любом браузере.');
+    }
   });
 
   listen('rustplus-setup-manual-login', (ev) => {
     const p = ev.payload || {};
+    if (p.loginUrl) rustPlusShowLoginUrl(p.loginUrl);
     const panel = $('rustplus-manual-login');
     const help = $('rustplus-manual-login-help');
-    if (help) help.textContent = [p.reason || '', p.instructions || ''].filter(Boolean).join('\n\n');
+    const parts = [p.reasonText || '', p.instructions || ''];
+    if (rustPlusLastLoginUrl) parts.push('Ссылка для входа в Steam (любой браузер):\n' + rustPlusLastLoginUrl);
+    if (help) help.textContent = parts.filter(Boolean).join('\n\n');
     if (panel) panel.style.display = 'block';
-    rustPlusSetupStatus('Браузер не смог автоматически передать результат Steam. Скопируй адрес rust-plus://rust-auth-session из Network и вставь его сюда.');
+    rustPlusSetupStatus(p.opened === false
+      ? 'Войди в Steam по ссылке ниже, затем вставь адрес rust-plus://rust-auth-session из Network.'
+      : 'Страница входа Steam открыта в браузере. Войди в аккаунт, затем вставь сюда адрес rust-plus://rust-auth-session.');
   });
 
   listen('rustplus-setup-diagnostic', (ev) => {
@@ -178,6 +168,9 @@ function initRustPlusSetupEvents() {
     if (panel) panel.style.display = 'none';
     rustPlusSetupStatus(p.message || `Данные сервера «${p.name || 'Rust'}» сохранены.`);
     $('rustplus-login-address').value = '';
+    // Сопряжённый сервер стал активным: карта и метки прошлого сервера
+    // больше не актуальны, запрашиваем данные нового.
+    await switchLiveDataToActiveServer();
   });
 
   listen('rustplus-setup-error', (ev) => {
@@ -242,8 +235,88 @@ async function cancelRustPlusSetup() {
   catch (e) { rustPlusSetupStatus(String(e)); }
 }
 // ---------- конфиг и подключение ----------
+// Заполняет список сохранённых серверов. Первый сервер в списке — активный:
+// только он подключается и его данные показывают все вкладки.
+function renderServerSelect(cfg) {
+  const sel = $('srv_select');
+  if (!sel) return;
+  const servers = (cfg && cfg.servers) || [];
+  sel.innerHTML = '';
+  if (!servers.length) {
+    const o = document.createElement('option');
+    o.value = '';
+    o.textContent = 'Нет сохранённых серверов';
+    sel.appendChild(o);
+    return;
+  }
+  for (const s of servers) {
+    const o = document.createElement('option');
+    o.value = s.id || '';
+    const name = s.name || 'Сервер';
+    const route = s.ip ? ` (${s.ip}:${s.port || 28082})` : '';
+    // Длинные имена обрезаем, полный текст — в подсказке.
+    o.textContent = name.length > 42 ? name.slice(0, 41) + '…' : name;
+    o.title = name + route;
+    sel.appendChild(o);
+  }
+  sel.value = servers[0].id || '';
+}
+
+// Переключение активного сервера: бэкенд ставит его первым и переподключается.
+// Все данные (карта, чат, электрика, трекер) берутся только от этого сервера.
+async function selectServer(id) {
+  const log = $('connect-log');
+  if (!id) return;
+  try {
+    const cfg = await invoke('set_active_server', { id });
+    fillConfig(cfg);
+    if (log) log.textContent = 'Активный сервер: ' + ((cfg.servers[0] && cfg.servers[0].name) || id) + '. Данные синхронизируются с ним.';
+    await switchLiveDataToActiveServer();
+  } catch (e) {
+    if (log) log.textContent = 'Не удалось переключить сервер: ' + String(e);
+    renderServerSelect(CFG);
+  }
+}
+
+// Новый активный сервер: убираем данные прошлого с экрана и просим сервер
+// прислать карту и метки. Работает после смены, удаления сервера и сопряжения.
+async function switchLiveDataToActiveServer() {
+  clearMapData();
+  await invoke('server_command', { cmd: 'refresh_map' }).catch(() => {});
+  await invoke('server_command', { cmd: 'refresh' }).catch(() => {});
+  const mapTab = $('map');
+  if (mapTab && mapTab.classList.contains('active')) autoLoadMap();
+}
+
+// Удаление сохранённого сервера вместе с его записью в config.toml.
+async function deleteActiveServer() {
+  const log = $('connect-log');
+  const sel = $('srv_select');
+  const id = sel && sel.value;
+  const profile = CFG && CFG.servers && CFG.servers.find((s) => s.id === id);
+  if (!id || !profile) {
+    if (log) log.textContent = 'Нет сохранённого сервера для удаления.';
+    return;
+  }
+  if (!confirm('Удалить сервер «' + (profile.name || id) + '» из списка? Это действие нельзя отменить.')) return;
+  try {
+    const cfg = await invoke('delete_server', { id });
+    fillConfig(cfg);
+    if (log) log.textContent = 'Сервер удалён. Осталось серверов: ' + ((cfg.servers || []).length) + '.';
+    // Следующий сохранённый сервер стал активным — показываем уже его данные.
+    await switchLiveDataToActiveServer();
+    if (!cfg.servers || !cfg.servers.length) {
+      const info = $('map-info');
+      if (info) info.textContent = 'Нет сохранённых серверов — добавьте сервер и подключитесь.';
+    }
+  } catch (e) {
+    if (log) log.textContent = 'Не удалось удалить сервер: ' + String(e);
+  }
+}
+
 function fillConfig(cfg) {
   CFG = cfg;
+  renderServerSelect(cfg);
   const s = cfg.servers && cfg.servers[0];
   $('srv_ip').value = (s && s.ip) || '';
   $('srv_port').value = (s && s.port) || 28082;
@@ -258,13 +331,24 @@ function fillConfig(cfg) {
       '. Адрес получен из уведомления Rust+ и сохранён отдельно; подключение использует современный Facepunch Companion Socket.';
   }
   $('srv_server_id').value = (s && s.server_id) || '';
-  $('steam_id').value = (s && s.steam_id) || '';
+  const steamRaw = s && s.steam_id != null ? String(s.steam_id) : '';
+  $('steam_id').value = steamRaw === '0' ? '' : steamRaw;
   $('player_token').value = (s && s.player_token) || '';
   // Protected tokens are opaque DPAPI values in Tauri IPC; do not show them
   // in the manual-entry field. collectConfig keeps the stored value intact.
   const storedAuthToken = (s && s.companion_auth_token) || '';
   $('companion_auth_token').value =
     storedAuthToken.startsWith('dpapi:v1:') ? '' : storedAuthToken;
+  const hint = $('companion-token-hint');
+  if (hint) {
+    if (storedAuthToken.startsWith('dpapi:v1:')) {
+      hint.textContent = 'Токен уже сохранён автоматически и скрыт из поля. Поле заполняйте только при ручной вставке нового токена.';
+    } else if (storedAuthToken) {
+      hint.textContent = 'Токен введён вручную. Он будет сохранён при подключении.';
+    } else {
+      hint.textContent = 'Токен не сохранён. Настройте Rust+ через Steam или вставьте его вручную.';
+    }
+  }
   $('discord_webhook').value = cfg.notifications.discord_webhook || '';
   $('tg_token').value = cfg.notifications.telegram.bot_token || '';
   $('tg_chat').value = cfg.notifications.telegram.chat_id || '';
@@ -285,7 +369,12 @@ function collectConfig() {
   const prevSrv = (CFG && CFG.servers && CFG.servers[0]) || {};
   const ip = $('srv_ip').value.trim();
   const port = parseInt($('srv_port').value) || 28082;
-  const steamId = BigInt($('steam_id').value.trim() || '0').toString();
+  const steamRaw = $('steam_id').value.trim();
+  if (steamRaw && !/^\d+$/.test(steamRaw)) {
+    throw new Error('SteamID64 должен состоять только из цифр (17 цифр, например 76561199504128391).');
+  }
+  // SteamID64 передаём строкой: число такого размера теряет точность в JS.
+  const steamId = steamRaw || '0';
   const token = parseInt($('player_token').value) || 0;
   const serverId = $('srv_server_id').value.trim();
   const enteredAuthToken = $('companion_auth_token').value.trim();
@@ -457,8 +546,12 @@ async function connectRust() {
       log.textContent = 'Для Facepunch relay нужны Server ID (GUID) из pairing notification и отдельный Steam Rust+ Auth Token. Player Token не подходит.';
       return;
     }
+    if (directIp && profile && (!profile.steam_id || Number(profile.steam_id) === 0 || !profile.player_token)) {
+      log.textContent = 'Для прямого подключения нужны SteamID64 и Player Token этого сервера. Без них подключение не начнётся.';
+      return;
+    }
     CFG = cfg;
-    log.textContent = 'Подключение выполняется...';
+    log.textContent = 'Подключение к серверу «' + (profile.name || 'Сервер') + '»...';
     $('status-text').textContent = 'Подключение...';
     await invoke('connect_server', { cfg });
   } catch (e) {
@@ -496,12 +589,12 @@ async function testTelegram() {
 }
 
 async function testDiscord() {
-  const cfg = collectConfig();
-  CFG = cfg;
-  await invoke('save_config', { cfg });
   const log = $('connect-log');
-  log.textContent = 'Отправляю тест в Discord...';
   try {
+    const cfg = collectConfig();
+    CFG = cfg;
+    await invoke('save_config', { cfg });
+    log.textContent = 'Отправляю тест в Discord...';
     log.textContent = await invoke('test_discord', { webhook: $('discord_webhook').value.trim() });
   } catch (e) {
     log.textContent = String(e);
@@ -784,7 +877,11 @@ listen('status', (ev) => {
   const failed = list.find((s) => !s.connected && s.last_error);
 
   const summary = list.map((s) => {
-    if (s.connected) return `${s.name} (${s.players}/${s.max_players})`;
+    if (s.connected) {
+      // Сведения о сервере приходят через мгновение после подключения.
+      if (!(s.max_players > 0)) return `${s.name}: подключено — жду данные сервера`;
+      return `${s.name} (${s.players}/${s.max_players})`;
+    }
     return s.last_error ? `${s.name}: ошибка` : `${s.name}: отключено`;
   }).join(' · ');
 
@@ -823,8 +920,17 @@ listen('toast', (ev) => {
   setTimeout(() => el.remove(), 8000);
 });
 
+// Служебные события не показываем сырым текстом вида "disconnected:Имя".
 listen('server-event', (ev) => {
-  $('connect-log').textContent = ev.payload;
+  const raw = String(ev.payload || '');
+  const box = $('connect-log');
+  if (!box) return;
+  if (raw.startsWith('connected:')) {
+    box.textContent = 'Подключено: ' + raw.slice('connected:'.length);
+  } else if (raw.startsWith('disconnected:')) {
+    box.textContent = 'Соединение потеряно: ' + raw.slice('disconnected:'.length) + '. Смотрите статус выше.';
+  }
+  // Остальные сообщения (чат, метки) остаются в своих вкладках.
 });
 
 // ---------- бот ----------
@@ -1421,18 +1527,66 @@ let mapPollTimer = null;
 let chatPollTimer = null;
 let entityPollTimer = null;
 
-async function refreshMap() {
-  $('map-info').textContent = 'Загружаю карту...';
+let mapAutoTimer = null;
+// Номер текущего автозапроса карты. Новый запуск или сброс карты
+// останавливает старый цикл, даже если он уже ждёт ответа get_map.
+let mapAutoSeq = 0;
+
+// Карта приходит от сервера через несколько секунд после подключения,
+// поэтому грузим её саму и повторяем, пока она не появится.
+async function autoLoadMap() {
+  clearTimeout(mapAutoTimer);
+  const seq = ++mapAutoSeq;
+  const gen = mapView.gen;
+  let tries = 0;
+  const step = async () => {
+    // Пока ждали карту, активный сервер сменили или удалили.
+    if (seq !== mapAutoSeq || gen !== mapView.gen) return;
+    tries += 1;
+    const ok = await refreshMap(true);
+    if (seq !== mapAutoSeq || gen !== mapView.gen) return;
+    if (ok) return;
+    if (tries < 15) {
+      mapAutoTimer = setTimeout(step, 2000);
+    } else {
+      $('map-info').textContent = 'Карта не пришла от сервера. Проверьте подключение и нажмите «Обновить карту и метки».';
+    }
+  };
+  await step();
+}
+
+// Кнопка «Обновить карту и метки»: сначала просим сервер прислать свежие
+// карту и метки, затем перерисовываем.
+async function refreshMapNow() {
+  if (NETWORK.mode === 'offline') {
+    $('map-info').textContent = 'Offline Mode: сетевые запросы запрещены. Переключите режим.';
+    return;
+  }
+  $('map-info').textContent = 'Запрашиваю свежую карту и метки у сервера...';
+  await invoke('server_command', { cmd: 'refresh_map' }).catch(() => {});
+  await invoke('server_command', { cmd: 'refresh' }).catch(() => {});
+  await new Promise((resolve) => setTimeout(resolve, 700));
+  const ok = await refreshMap(false);
+  if (!ok) await autoLoadMap();
+}
+
+async function refreshMap(quiet) {
+  if (!quiet) $('map-info').textContent = 'Загружаю карту...';
+  const gen = mapView.gen;
   try {
     const m = await invoke('get_map');
+    // Пока шёл запрос, сервер сменили или удалили — старые данные не рисуем.
+    if (gen !== mapView.gen) return false;
     if (!m.ok) {
-      $('map-info').textContent = m.error || 'Карта недоступна';
-      return;
+      if (!quiet) $('map-info').textContent = m.error || 'Карта недоступна';
+      return false;
     }
-    renderMap(m);
+    renderMap(m, gen);
     $('map-info').textContent = `Размер ${m.width}×${m.height}, время: ${formatGameTime(m.time)}`;
+    return true;
   } catch (e) {
-    $('map-info').textContent = 'Ошибка: ' + e;
+    if (gen === mapView.gen && !quiet) $('map-info').textContent = 'Ошибка: ' + e;
+    return false;
   }
 }
 
@@ -1443,25 +1597,206 @@ function formatGameTime(t) {
   return `${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}`;
 }
 
-function renderMap(m) {
+// Вид карты: сдвиг и масштаб (колесо мыши — зум, перетаскивание — сдвиг)
+const mapView = { data: null, img: null, scale: 1, ox: 0, oy: 0, drag: null, bound: false, gen: 0 };
+
+// Язык подписей карты: RU или EN.
+let mapLang = 'ru';
+try {
+  if (localStorage.getItem('rc_map_lang') === 'en') mapLang = 'en';
+} catch (_) {}
+function syncMapLang() {
+  const ru = $('map-lang-ru');
+  const en = $('map-lang-en');
+  if (ru) ru.className = mapLang === 'ru' ? 'primary' : 'secondary';
+  if (en) en.className = mapLang === 'en' ? 'primary' : 'secondary';
+}
+
+function setMapLang(lang) {
+  mapLang = lang === 'en' ? 'en' : 'ru';
+  try {
+    localStorage.setItem('rc_map_lang', mapLang);
+  } catch (_) {}
+  syncMapLang();
+  drawMap();
+}
+
+function mapClampView() {
+  const canvas = $('map-canvas');
+  const size = canvas.width;
+  mapView.scale = Math.min(8, Math.max(1, mapView.scale));
+  const minX = size - size * mapView.scale;
+  const minY = size - size * mapView.scale;
+  mapView.ox = Math.min(0, Math.max(minX, mapView.ox));
+  mapView.oy = Math.min(0, Math.max(minY, mapView.oy));
+}
+
+function mapZoomAt(cx, cy, factor) {
+  const before = mapView.scale;
+  mapView.scale = Math.min(8, Math.max(1, before * factor));
+  const k = mapView.scale / before;
+  mapView.ox = cx - (cx - mapView.ox) * k;
+  mapView.oy = cy - (cy - mapView.oy) * k;
+  mapClampView();
+  drawMap();
+}
+
+function mapResetView() {
+  mapView.scale = 1;
+  mapView.ox = 0;
+  mapView.oy = 0;
+  drawMap();
+}
+
+// Сбрасывает карту прошлого сервера: при смене или удалении сервера
+// старые метки и картинка не должны оставаться на экране.
+function clearMapData() {
+  clearTimeout(mapAutoTimer);
+  // Останавливаем прежний цикл автозагрузки, включая уже отправленный запрос.
+  mapAutoSeq += 1;
+  // Новое поколение карты: ответы и таймеры прошлого сервера больше не применятся.
+  mapView.gen += 1;
+  mapView.data = null;
+  mapView.img = null;
+  mapView.drag = null;
+  mapView.scale = 1;
+  mapView.ox = 0;
+  mapView.oy = 0;
+  const canvas = $('map-canvas');
+  if (canvas) {
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+  }
+  const info = $('map-info');
+  if (info) info.textContent = 'Карта загружается для активного сервера...';
+}
+
+function bindMapControls() {
+  if (mapView.bound) return;
+  mapView.bound = true;
+  const canvas = $('map-canvas');
+  canvas.style.cursor = 'grab';
+  canvas.style.touchAction = 'none';
+  canvas.addEventListener('wheel', (e) => {
+    if (!mapView.data) return;
+    e.preventDefault();
+    const r = canvas.getBoundingClientRect();
+    const cx = (e.clientX - r.left) * (canvas.width / r.width);
+    const cy = (e.clientY - r.top) * (canvas.height / r.height);
+    mapZoomAt(cx, cy, e.deltaY < 0 ? 1.2 : 1 / 1.2);
+  }, { passive: false });
+  canvas.addEventListener('pointerdown', (e) => {
+    if (!mapView.data) return;
+    mapView.drag = { x: e.clientX, y: e.clientY, ox: mapView.ox, oy: mapView.oy };
+    canvas.setPointerCapture(e.pointerId);
+    canvas.style.cursor = 'grabbing';
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    if (!mapView.drag) return;
+    const r = canvas.getBoundingClientRect();
+    const s = canvas.width / r.width;
+    mapView.ox = mapView.drag.ox + (e.clientX - mapView.drag.x) * s;
+    mapView.oy = mapView.drag.oy + (e.clientY - mapView.drag.y) * s;
+    mapClampView();
+    drawMap();
+  });
+  const endDrag = (e) => {
+    if (!mapView.drag) return;
+    mapView.drag = null;
+    canvas.style.cursor = 'grab';
+    try { canvas.releasePointerCapture(e.pointerId); } catch (_) {}
+  };
+  canvas.addEventListener('pointerup', endDrag);
+  canvas.addEventListener('pointercancel', endDrag);
+  canvas.addEventListener('dblclick', () => mapResetView());
+}
+
+function renderMap(m, gen) {
+  const token = gen == null ? mapView.gen : gen;
+  if (token !== mapView.gen) return;
+  mapView.data = m;
+  bindMapControls();
+  const img = new Image();
+  img.onload = () => {
+    // Карта могла смениться, пока изображение декодировалось.
+    if (token !== mapView.gen || mapView.data !== m) return;
+    mapView.img = img;
+    syncMapLang();
+    drawMap();
+  };
+  img.src = 'data:image/jpeg;base64,' + m.jpg;
+}
+
+function drawMap() {
   const canvas = $('map-canvas');
   const ctx = canvas.getContext('2d');
   const size = canvas.width;
-  const img = new Image();
-  img.onload = () => {
-    ctx.clearRect(0, 0, size, size);
+  const m = mapView.data;
+  const img = mapView.img;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, size, size);
+  if (!m || !img) return;
+  ctx.save();
+  ctx.translate(mapView.ox, mapView.oy);
+  ctx.scale(mapView.scale, mapView.scale);
+  {
     ctx.drawImage(img, 0, 0, size, size);
-    // Памятники
-    ctx.font = '11px sans-serif';
+    // Точки и подписи не растут вместе с картой — так их видно на любом масштабе
+    const k = 1 / mapView.scale;
+    ctx.lineWidth = k;
+    ctx.font = `${11 * k}px sans-serif`;
+    ctx.textBaseline = 'middle';
+    // Подпись ставим вокруг своей точки: справа, слева, сверху, снизу и по
+    // диагоналям. Подписи не наезжают друг на друга.
+    const placed = [];
+    const label = (text, x, y, color, off) => {
+      const w = ctx.measureText(text).width;
+      const h = 12 * k;
+      const gap = 6 * k;
+      const o = off || 0;
+      const spots = [
+        [x + o + gap, y - h / 2],
+        [x - o - gap - w, y - h / 2],
+        [x - w / 2, y - o - gap - h],
+        [x - w / 2, y + o + gap],
+        [x + o + gap, y - o - gap - h],
+        [x + o + gap, y + o + gap],
+        [x - o - gap - w, y - o - gap - h],
+        [x - o - gap - w, y + o + gap],
+      ];
+      for (const spot of spots) {
+        const bx = Math.max(2 * k, Math.min(spot[0], size - w - 2 * k));
+        const by = Math.max(2 * k, Math.min(spot[1], size - h - 2 * k));
+        const box = { x: bx, y: by, w, h };
+        const hit = placed.some((p) => box.x < p.x + p.w && box.x + box.w > p.x && box.y < p.y + p.h && box.y + box.h > p.y);
+        if (hit) continue;
+        placed.push(box);
+        const ty = by + h / 2;
+        ctx.lineWidth = 3 * k;
+        ctx.strokeStyle = 'rgba(0,0,0,0.85)';
+        ctx.strokeText(text, bx, ty);
+        ctx.lineWidth = k;
+        ctx.fillStyle = color;
+        ctx.fillText(text, bx, ty);
+        return box;
+      }
+      return null;
+    };
+    // Памятники: одна точка и одна подпись на монумент. Точку рисуем только
+    // вместе с подписью, чтобы не было пустых точек без имени.
     for (const mon of m.monuments) {
-      const x = (mon.x / m.width) * size;
-      const y = (mon.y / m.height) * size;
+      const fx = mon.x / m.width;
+      const fy = mon.y / m.height;
+      const x = fx * size;
+      const y = fy * size;
+      const name = mapLang === 'en' && mon.name_en ? mon.name_en : mon.name;
+      const box = name ? label(name, x, y, 'rgba(255,255,255,0.95)', 3 * k) : null;
+      if (!box) continue;
       ctx.fillStyle = '#ce422b';
       ctx.beginPath();
-      ctx.arc(x, y, 3, 0, Math.PI * 2);
+      ctx.arc(x, y, 3 * k, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = 'rgba(255,255,255,0.85)';
-      ctx.fillText(mon.name, x + 5, y + 3);
     }
     // Метки сервера (взрывы, грузы и т.д.)
     for (const mk of m.markers) {
@@ -1469,12 +1804,9 @@ function renderMap(m) {
       const y = (mk.y / m.height) * size;
       ctx.fillStyle = `rgba(250,200,60,${Math.min(1, mk.alpha + 0.2)})`;
       ctx.beginPath();
-      ctx.arc(x, y, 5, 0, Math.PI * 2);
+      ctx.arc(x, y, 5 * k, 0, Math.PI * 2);
       ctx.fill();
-      if (mk.name) {
-        ctx.fillStyle = 'rgba(250,200,60,0.95)';
-        ctx.fillText(mk.name, x + 7, y + 3);
-      }
+      if (mk.name) label(mk.name, x, y, 'rgba(250,200,60,0.95)', 6 * k);
     }
     // Члены команды
     for (const tm of m.team) {
@@ -1482,15 +1814,14 @@ function renderMap(m) {
       const y = (tm.y / m.height) * size;
       ctx.fillStyle = tm.online ? '#35c759' : '#8a8f98';
       ctx.beginPath();
-      ctx.arc(x, y, 4, 0, Math.PI * 2);
+      ctx.arc(x, y, 4 * k, 0, Math.PI * 2);
       ctx.fill();
       ctx.strokeStyle = '#111';
       ctx.stroke();
-      ctx.fillStyle = tm.online ? '#b6f0c3' : '#c9ccd1';
-      ctx.fillText(tm.name, x + 6, y - 4);
+      label(tm.name, x, y, tm.online ? '#b6f0c3' : '#c9ccd1', 5 * k);
     }
-  };
-  img.src = 'data:image/jpeg;base64,' + m.jpg;
+  }
+  ctx.restore();
 }
 
 // ---------- живые данные: электрика ----------
@@ -1754,16 +2085,21 @@ openTab = function (id, btn) {
   clearInterval(entityPollTimer);
   mapPollTimer = chatPollTimer = entityPollTimer = null;
   if (id === 'map') {
-    refreshMap();
-    mapPollTimer = setInterval(refreshMap, 30000);
-  } else if (id === 'chat') {
-    loadChat();
-    chatPollTimer = setInterval(loadChat, 5000);
-  } else if (id === 'electric') {
-    loadEntities();
-    entityPollTimer = setInterval(loadEntities, 4000);
-  } else if (id === 'tracker') {
-    refreshTracked();
+    autoLoadMap();
+    mapPollTimer = setInterval(() => refreshMap(true), 30000);
+  } else {
+    // Ушли с вкладки карты — не продолжаем её фоновую автозагрузку.
+    clearTimeout(mapAutoTimer);
+    mapAutoSeq += 1;
+    if (id === 'chat') {
+      loadChat();
+      chatPollTimer = setInterval(loadChat, 5000);
+    } else if (id === 'electric') {
+      loadEntities();
+      entityPollTimer = setInterval(loadEntities, 4000);
+    } else if (id === 'tracker') {
+      refreshTracked();
+    }
   }
 };
 
@@ -2244,4 +2580,5 @@ async function loadProfile(name) {
   loadColor();
   enhanceAllSelects();
   renderProfiles();
+  syncMapLang();
 })();

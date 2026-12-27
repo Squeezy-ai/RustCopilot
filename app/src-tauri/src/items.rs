@@ -34,30 +34,105 @@ pub fn item_name(item_id: i32) -> Option<&'static str> {
         .map(|&(_, name)| name)
 }
 
-/// Known companion map monument tokens and their readable names.
-const MONUMENT_NAMES: &[(&str, &str)] = &[
-    ("launch_site", "Launch Site"),
-    ("airfield_1", "Airfield"),
-    ("water_treatment_plant", "Water Treatment Plant"),
-    ("trainyard_1", "Train Yard"),
-    ("harbor_1", "Harbor"),
-    ("harbor_2", "Harbor"),
-    ("dome", "The Dome"),
-    ("power_plant", "Power Plant"),
-    ("warehouse", "Warehouse"),
-    ("gas_station_1", "Gas Station"),
-    ("supermarket_1", "Supermarket"),
-    ("lighthouse", "Lighthouse"),
-    ("radtown", "Radtown"),
-    ("junkyard", "Junkyard"),
-    ("excavator", "Giant Excavator Pit"),
-    ("oil_rig_small", "Small Oil Rig"),
-    ("large_oil_rig", "Large Oil Rig"),
-    ("military_tunnel_1", "Military Tunnel"),
-    ("bandit_camp", "Bandit Camp"),
-    ("outpost", "Outpost"),
-    ("compound", "Compound"),
+/// Известные токены монументов: (токен, русское имя, английское имя).
+const MONUMENT_NAMES: &[(&str, &str, &str)] = &[
+    ("launch_site", "Космодром", "Launch Site"),
+    ("launchsite", "Космодром", "Launch Site"),
+    ("airfield_1", "Аэропорт", "Airfield"),
+    ("water_treatment_plant", "Водоочистные", "Water Treatment Plant"),
+    ("trainyard_1", "Депо", "Train Yard"),
+    ("train_yard", "Депо", "Train Yard"),
+    ("harbor", "Порт", "Harbor"),
+    ("harbor_1", "Порт 1", "Harbor 1"),
+    ("harbor_2", "Порт", "Harbor"),
+    ("dome", "Сфера", "Dome"),
+    ("power_plant", "Электростанция", "Power Plant"),
+    ("warehouse", "Склад", "Warehouse"),
+    ("gas_station", "Заправка", "Gas Station"),
+    ("gas_station_1", "Заправка", "Gas Station"),
+    ("supermarket", "Супермаркет", "Supermarket"),
+    ("supermarket_1", "Супермаркет", "Supermarket"),
+    ("lighthouse", "Маяк", "Lighthouse"),
+    ("radtown", "Радиационный город", "Radtown"),
+    ("junkyard", "Свалка", "Junkyard"),
+    ("excavator", "Экскаватор", "Excavator"),
+    ("oil_rig_small", "Малая нефтевышка", "Small Oil Rig"),
+    ("small_oil_rig", "Малая нефтевышка", "Small Oil Rig"),
+    ("large_oil_rig", "Большая нефтевышка", "Large Oil Rig"),
+    ("oil_rig_large", "Большая нефтевышка", "Large Oil Rig"),
+    ("military_tunnel_1", "Военный тоннель", "Military Tunnel"),
+    ("military_tunnels", "Военный тоннель", "Military Tunnel"),
+    ("military_tunnel", "Военный тоннель", "Military Tunnel"),
+    ("bandit_camp", "Бандитский лагерь", "Bandit Camp"),
+    ("outpost", "Аванпост", "Outpost"),
+    ("compound", "Компаунд", "Compound"),
+    ("mining_outpost", "Шахтёрский аванпост", "Mining Outpost"),
+    ("mining_quarry_stone", "Каменный карьер", "Stone Quarry"),
+    ("mining_quarry_sulfur", "Серный карьер", "Sulfur Quarry"),
+    ("mining_quarry_hqm", "Карьер МВК", "HQM Quarry"),
+    ("satellite_dish", "Спутниковая тарелка", "Satellite Dish"),
+    ("sphere_tank", "Сфера", "Sphere Tank"),
+    ("swamp_c", "Болото", "Swamp"),
+    ("swamp_a", "Болото", "Swamp"),
+    ("stables_b", "Амбар", "Barn"),
+    ("stables_a", "Амбар", "Barn"),
+    ("stables", "Амбар", "Barn"),
+    ("ranch", "Ранчо", "Ranch"),
+    ("arctic_research_base", "Арктическая база", "Arctic Research Base"),
+    ("arctic_base_a", "Арктическая база", "Arctic Research Base"),
+    ("arctic_research_base_a", "Арктическая база", "Arctic Research Base"),
+    ("apartmentcomplex", "Апартаменты", "Apartment Complex"),
+    ("apartment_complex", "Апартаменты", "Apartment Complex"),
+    ("sewer", "Канализация", "Sewer Branch"),
+    ("ferryterminal", "Паромный терминал", "Ferry Terminal"),
+    ("ferry_terminal", "Паромный терминал", "Ferry Terminal"),
+    ("missile_silo", "Ракетная шахта", "Missile Silo"),
+    ("missile_silo_monument", "Ракетная шахта", "Missile Silo"),
+    ("sewer_branch", "Канализация", "Sewer Branch"),
+    ("fishing_village", "Рыбацкая деревня", "Fishing Village"),
+    ("large_fishing_village", "Большая рыбацкая деревня", "Large Fishing Village"),
+    ("jungle_ziggurat", "Зиккурат", "Ziggurat"),
+    ("underwater_lab", "Подводная лаборатория", "Underwater Lab"),
+    ("abandoned_military_base", "Заброшенная военная база", "Abandoned Military Base"),
+    ("abandonedmilitarybase", "Заброшенная военная база", "Abandoned Military Base"),
 ];
+
+/// Есть ли у токена нормальное имя. Неизвестные служебные токены
+/// (`monument`, `dungeonbase`, `undergroundbase`) на карту не попадают.
+pub fn is_known_monument(token: &str) -> bool {
+    let key = normalize_monument_token(token);
+    MONUMENT_NAMES.iter().any(|&(t, _, _)| t == key)
+}
+
+/// Английское имя монумента (для переключателя RU/EN).
+pub fn monument_label_en(token: &str) -> String {
+    let key = normalize_monument_token(token);
+    if let Some(&(_, _, name)) = MONUMENT_NAMES.iter().find(|&&(t, _, _)| t == key) {
+        return name.to_string();
+    }
+    prettify_token(&key)
+}
+
+/// Token без служебных суффиксов из companion-карты
+/// (`train_tunnel_display_name` -> `train_tunnel`).
+pub fn normalize_monument_token(token: &str) -> String {
+    let mut key = token.trim().to_ascii_lowercase();
+    for suffix in ["_monument_name", "_display_name"] {
+        if let Some(stripped) = key.strip_suffix(suffix) {
+            key = stripped.to_string();
+        }
+    }
+    key
+}
+
+/// Читаемое имя монумента как owned-строка (без утечек памяти на каждый вызов).
+pub fn monument_label(token: &str) -> String {
+    let key = normalize_monument_token(token);
+    if let Some(&(_, name, _)) = MONUMENT_NAMES.iter().find(|&&(t, _, _)| t == key) {
+        return name.to_string();
+    }
+    prettify_token(&key)
+}
 
 /// Readable name for a monument token from the companion map.
 ///
@@ -69,10 +144,11 @@ const MONUMENT_NAMES: &[(&str, &str)] = &[
 /// `&'static str` return type. This is bounded in practice: monument tokens
 /// come from the fixed set of monuments on the map.
 pub fn monument_name(token: &str) -> &'static str {
-    if let Some(&(_, name)) = MONUMENT_NAMES.iter().find(|&&(t, _)| t == token) {
+    let key = normalize_monument_token(token);
+    if let Some(&(_, name, _)) = MONUMENT_NAMES.iter().find(|&&(t, _, _)| t == key) {
         return name;
     }
-    Box::leak(prettify_token(token).into_boxed_str())
+    Box::leak(prettify_token(&key).into_boxed_str())
 }
 
 /// Category of a monument, used by the map to pick a colored icon per type.
@@ -156,11 +232,36 @@ mod tests {
 
     #[test]
     fn monument_names_known_tokens() {
-        assert_eq!(monument_name("launch_site"), "Launch Site");
-        assert_eq!(monument_name("water_treatment_plant"), "Water Treatment Plant");
-        assert_eq!(monument_name("large_oil_rig"), "Large Oil Rig");
-        assert_eq!(monument_name("outpost"), "Outpost");
-        assert_eq!(monument_name("bandit_camp"), "Bandit Camp");
+        assert_eq!(monument_name("launch_site"), "Космодром");
+        assert_eq!(monument_name("water_treatment_plant"), "Водоочистные");
+        assert_eq!(monument_name("large_oil_rig"), "Большая нефтевышка");
+        assert_eq!(monument_name("outpost"), "Аванпост");
+        assert_eq!(monument_name("bandit_camp"), "Бандитский лагерь");
+    }
+
+    #[test]
+    fn service_tokens_are_not_monuments() {
+        assert!(!is_known_monument("monument"));
+        assert!(!is_known_monument("dungeonbase"));
+        assert!(!is_known_monument("undergroundbase"));
+        assert!(is_known_monument("launch_site_display_name"));
+        assert!(is_known_monument("abandonedmilitarybase"));
+        assert!(is_known_monument("launchsite"));
+        assert!(is_known_monument("ferryterminal_display_name"));
+        assert_eq!(monument_name("launchsite"), "Космодром");
+        assert_eq!(monument_name("sewer_display_name"), "Канализация");
+    }
+
+    #[test]
+    fn monument_name_strips_display_name_suffix() {
+        assert!(!is_known_monument("train_tunnel"));
+        assert_eq!(monument_name("trainyard_1_display_name"), "Депо");
+        assert_eq!(monument_label("mining_quarry_sulfur_display_name"), "Серный карьер");
+        assert_eq!(monument_label("lighthouse_display_name"), "Маяк");
+        assert_eq!(monument_label("missile_silo_monument"), "Ракетная шахта");
+        assert_eq!(monument_label("dome_monument_name"), "Сфера");
+        // Неизвестный токен с суффиксом тоже без «display name».
+        assert_eq!(monument_label("new_cave_display_name"), "New Cave");
     }
 
     #[test]

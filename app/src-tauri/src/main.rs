@@ -34,6 +34,8 @@ use tokio::sync::mpsc::UnboundedSender;
 
 struct RustPlusSetupProcess {
     pid: u32,
+    /// Режим helper'а: `--setup`, `--pair-existing` или `--diagnose`.
+    mode: String,
     child: Child,
     stdin: Option<ChildStdin>,
 }
@@ -164,13 +166,104 @@ fn rustplus_setup_helper_path(app: &AppHandle) -> Result<std::path::PathBuf, Str
         })
 }
 
+/// Сохранённая регистрация FCM. Если она есть, ожидание сопряжения можно
+/// включить без повторного входа через Steam.
+fn rustplus_registration_exists() -> bool {
+    Config::data_dir().join("rustplus-fcm.dat").is_file()
+}
+
+/// Держит ожидание сопряжения включённым: после первого входа через Steam и
+/// после каждого нового сервера. Пользователю остаётся только нажать в Rust
+/// Esc → Rust+ → Pair with Server; данные приходят сами.
+fn arm_rustplus_pairing_listener(app: AppHandle, delay: std::time::Duration) {
+    if !rustplus_registration_exists() {
+        return;
+    }
+    std::thread::spawn(move || {
+        std::thread::sleep(delay);
+        {
+            let state = app.state::<AppState>();
+            if !state.policy.allow(Action::ManualRequest) {
+                return;
+            }
+            // Уже работает другой helper (например, полный вход через Steam):
+            // второй слушатель не запускаем и чужой процесс не заменяем.
+            if state.rustplus_setup.lock().unwrap().is_some() {
+                return;
+            }
+        }
+        let _ = launch_rustplus_setup_with_option(
+            app.clone(),
+            &app.state::<AppState>(),
+            "--pair-existing",
+            false,
+        );
+    });
+}
+
+/// После события `paired` helper завершается не мгновенно: дожидаемся, пока
+/// слот освободится, и только потом снова включаем ожидание следующего сервера.
+fn rearm_rustplus_pairing_listener(app: AppHandle, delay: std::time::Duration) {
+    if !rustplus_registration_exists() {
+        return;
+    }
+    std::thread::spawn(move || {
+        std::thread::sleep(delay);
+        for _ in 0..40 {
+            {
+                let state = app.state::<AppState>();
+                if !state.policy.allow(Action::ManualRequest) {
+                    return;
+                }
+                if state.rustplus_setup.lock().unwrap().is_none() {
+                    break;
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
+        {
+            let state = app.state::<AppState>();
+            if !state.policy.allow(Action::ManualRequest) {
+                return;
+            }
+            if state.rustplus_setup.lock().unwrap().is_some() {
+                return;
+            }
+        }
+        let _ = launch_rustplus_setup_with_option(
+            app.clone(),
+            &app.state::<AppState>(),
+            "--pair-existing",
+            false,
+        );
+    });
+}
+
 fn finish_rustplus_setup_process(app: &AppHandle, pid: u32) {
     let state = app.state::<AppState>();
-    let mut slot = state.rustplus_setup.lock().unwrap();
-    if slot.as_ref().map(|process| process.pid) == Some(pid) {
-        if let Some(mut process) = slot.take() {
-            let _ = process.child.wait();
+    let process = {
+        let mut slot = state.rustplus_setup.lock().unwrap();
+        if slot.as_ref().map(|process| process.pid) != Some(pid) {
+            // Another helper has taken the slot since (explicit setup): leave it alone.
+            return;
         }
+        slot.take().expect("checked above")
+    };
+    let mode = process.mode.clone();
+    let mut process = process;
+    // Outside the lock: a helper that closed its output but still runs must not
+    // hold the slot. Its real exit code is read after that.
+    let _ = process.child.kill();
+    let code = process.child.wait().ok().and_then(|status| status.code());
+    drop(process);
+    if mode == "--pair-existing" && code != Some(2) {
+        // The background listener ended without a pairing (network drop, helper
+        // failure). Without a new listener the next server would never be
+        // picked up. A failed helper is retried more slowly so a broken setup
+        // does not turn into a stream of error messages. Code 2 is a cancel by
+        // the user, which is respected.
+        let delay = if code == Some(1) { 60 } else { 5 };
+        rearm_rustplus_pairing_listener(app.clone(), std::time::Duration::from_secs(delay));
     }
 }
 
@@ -192,14 +285,14 @@ fn upsert_rustplus_server(
         .iter()
         .find(|profile| profile.steam_id == steam_id)
         .and_then(|profile| profile.companion_auth_token.clone());
-    let final_auth_token = auth_token.or(existing_auth_token).ok_or(
-        "Нет Steam Rust+ Auth Token. Выполни полную настройку Rust+ через Steam."
-    )?;
+    let final_auth_token = auth_token.or(existing_auth_token);
 
     // A token refresh should update every profile on this Steam account, not just
     // the server that happened to be paired during the refresh.
-    for profile in cfg.servers.iter_mut().filter(|profile| profile.steam_id == steam_id) {
-        profile.companion_auth_token = Some(final_auth_token.clone());
+    if let Some(token) = &final_auth_token {
+        for profile in cfg.servers.iter_mut().filter(|profile| profile.steam_id == steam_id) {
+            profile.companion_auth_token = Some(token.clone());
+        }
     }
 
     // Pairing a new server must not overwrite the user's current server profile.
@@ -221,11 +314,13 @@ fn upsert_rustplus_server(
     profile.steam_id = steam_id;
     // Keep the pairing endpoint for reference, but use the modern Facepunch relay by default.
     // `ip`/`port` are reserved for the explicitly selected legacy direct WebSocket path.
-    profile.pairing_ip = Some(pairing_ip.to_string());
-    profile.pairing_port = Some(pairing_port);
+    // A server may advertise no direct endpoint: the Facepunch relay needs only
+    // Server ID, SteamID64 and Player Token, so an empty endpoint is valid.
+    profile.pairing_ip = Some(pairing_ip.to_string()).filter(|value| !value.trim().is_empty());
+    profile.pairing_port = Some(pairing_port).filter(|value| *value > 0);
     profile.ip = None;
     profile.port = None;
-    profile.companion_auth_token = Some(final_auth_token);
+    profile.companion_auth_token = final_auth_token.clone();
     profile.demo = false;
     profile.enabled = true;
 
@@ -318,23 +413,99 @@ mod rustplus_setup_tests {
             profile.companion_auth_token.as_deref() == Some("refreshed-auth-token")
         }));
     }
+
+    #[test]
+    fn a_repeated_pairing_notification_is_recognised_as_already_saved() {
+        use super::pairing_is_already_saved;
+        let mut cfg = Config::default();
+        cfg.servers.push(existing_server());
+
+        let same = |token: Option<&str>| {
+            pairing_is_already_saved(
+                &cfg,
+                "AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA",
+                111,
+                76561198000000000,
+                "Old server",
+                token,
+            )
+        };
+
+        // Same server (other letter case), token, account and name.
+        assert!(same(None));
+        assert!(same(Some("old-auth-token")));
+        // A refreshed Steam token or a new player token is new information.
+        assert!(!same(Some("refreshed-auth-token")));
+        assert!(!pairing_is_already_saved(
+            &cfg,
+            "AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA",
+            222,
+            76561198000000000,
+            "Old server",
+            None
+        ));
+        // Another server or account is a new pairing.
+        assert!(!pairing_is_already_saved(
+            &cfg,
+            "BBBBBBBB-BBBB-BBBB-BBBB-BBBBBBBBBBBB",
+            111,
+            76561198000000000,
+            "Old server",
+            None
+        ));
+        assert!(!pairing_is_already_saved(
+            &cfg,
+            "AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA",
+            111,
+            76561198000000001,
+            "Old server",
+            None
+        ));
+    }
+}
+
+/// A pairing notification repeats a saved server when the server, the player
+/// token, the Steam account and the name are all the same, and it brings no new
+/// Steam auth token. Such a notification changes nothing and must not restart
+/// the connection.
+fn pairing_is_already_saved(
+    cfg: &Config,
+    server_id: &str,
+    player_token: i32,
+    steam_id: u64,
+    name: &str,
+    auth_token: Option<&str>,
+) -> bool {
+    cfg.servers.iter().any(|profile| {
+        profile.server_id.eq_ignore_ascii_case(server_id)
+            && profile.player_token == player_token
+            && profile.steam_id == steam_id
+            && profile.name == name
+            && auth_token.map_or(true, |token| {
+                profile.companion_auth_token.as_deref() == Some(token)
+            })
+    })
 }
 
 fn save_rustplus_pairing(app: &AppHandle, payload: &serde_json::Value) -> Result<serde_json::Value, String> {
+    // Not every pairing notification carries a direct Rust+ endpoint. The modern
+    // Facepunch Companion Socket works from Server ID + SteamID64 + Player Token,
+    // so a missing endpoint must not fail the whole pairing.
     let ip = payload
         .get("ip")
         .and_then(|v| v.as_str())
-        .filter(|v| !v.trim().is_empty())
-        .ok_or("Уведомление сопряжения не содержит IP Rust+ endpoint")?
+        .unwrap_or_default()
+        .trim()
         .to_string();
     let port = payload
         .get("port")
         .and_then(|v| v.as_u64())
         .and_then(|v| u16::try_from(v).ok())
-        .filter(|v| *v > 0)
-        .ok_or("Уведомление сопряжения не содержит корректный Rust+ port")?;
+        .unwrap_or(0);
     let steam_id_text = payload
         .get("playerId")
+        .or_else(|| payload.get("steamId"))
+        .or_else(|| payload.get("steam_id"))
         .and_then(|v| v.as_str())
         .ok_or("Уведомление сопряжения не содержит SteamID64")?;
     let steam_id = steam_id_text
@@ -359,13 +530,26 @@ fn save_rustplus_pairing(app: &AppHandle, payload: &serde_json::Value) -> Result
         .to_string();
     let auth_token = payload
         .get("steamAuthToken")
+        .or_else(|| payload.get("authToken"))
+        .or_else(|| payload.get("companionAuthToken"))
+        .or_else(|| payload.get("auth_token"))
         .and_then(|v| v.as_str())
         .filter(|v| !v.trim().is_empty())
         .map(str::to_string);
 
+    let had_token = auth_token.is_some();
     let state = app.state::<AppState>();
     let (profiles, saved_name) = {
         let mut cfg = state.cfg.lock().unwrap();
+        if pairing_is_already_saved(&cfg, &server_id, player_token, steam_id, &name, auth_token.as_deref()) {
+            // The same pairing delivered a second time. Saving it again would restart
+            // the Rust+ connection and clear the map for no change at all.
+            return Ok(serde_json::json!({
+                "name": name,
+                "duplicate": true,
+                "message": format!("Сервер «{name}» уже сохранён, новых данных нет."),
+            }));
+        }
         upsert_rustplus_server(
             &mut cfg,
             &name,
@@ -393,7 +577,9 @@ fn save_rustplus_pairing(app: &AppHandle, payload: &serde_json::Value) -> Result
         "ip": ip,
         "port": port,
         "steam_id": steam_id.to_string(),
-        "message": if restart_ok {
+        "message": if !had_token {
+            "Параметры получены, но Steam Rust+ Auth Token не пришёл. Сервер сохранён; Facepunch relay недоступен, используйте IP и порт из app.info или настройте Rust+ через Steam заново."
+        } else if restart_ok {
             "Параметры получены и сохранены. Подключение Rust+ перезапущено."
         } else {
             "Параметры получены и сохранены. Нажми «Подключиться», чтобы начать соединение."
@@ -402,12 +588,6 @@ fn save_rustplus_pairing(app: &AppHandle, payload: &serde_json::Value) -> Result
 }
 
 fn handle_rustplus_setup_line(app: &AppHandle, line: &str) {
-    // Debug: record every line the helper sends, so a broken integration is
-    // observable even when events never reach the webview.
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("C:/RustCopilotDebug.txt") {
-        use std::io::Write;
-        let _ = writeln!(f, "{}", line);
-    }
     let line = line.trim();
     if line.is_empty() {
         return;
@@ -431,7 +611,19 @@ fn handle_rustplus_setup_line(app: &AppHandle, line: &str) {
         "login_url" => app.emit("rustplus-setup-login-url", payload.clone()),
         "manual_login_required" => app.emit("rustplus-setup-manual-login", payload.clone()),
         "paired" => match save_rustplus_pairing(app, &payload) {
-            Ok(summary) => app.emit("rustplus-setup-complete", summary),
+            Ok(summary) => {
+                // A repeated notification is not a new pairing: the map and the
+                // connection stay as they are. Only the listener is armed again.
+                let outcome = if summary.get("duplicate").and_then(|v| v.as_bool()) == Some(true) {
+                    Ok(())
+                } else {
+                    app.emit("rustplus-setup-complete", summary)
+                };
+                // Helper завершается после первого сервера. Включаем ожидание
+                // снова, чтобы следующий сервер тоже подхватился сам.
+                rearm_rustplus_pairing_listener(app.clone(), std::time::Duration::from_secs(2));
+                outcome
+            }
             Err(error) => app.emit("rustplus-setup-error", serde_json::json!({ "message": error })),
         },
         "error" | "cancelled" => {
@@ -442,9 +634,16 @@ fn handle_rustplus_setup_line(app: &AppHandle, line: &str) {
         }
         _ => Ok(()),
     };
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("C:/RustCopilotDebug.txt") {
-        use std::io::Write;
-        let _ = writeln!(f, "EMIT kind={} result={:?}", kind, emit_outcome);
+    if let Err(error) = emit_outcome {
+        tracing::warn!(%error, "Rust+ setup event could not reach the UI");
+    }
+}
+
+fn rustplus_setup_started_message(mode: &str) -> String {
+    match mode {
+        "--diagnose" => "Проверка сетевой доступности запущена.".into(),
+        "--pair-existing" => "Ожидаю сопряжение. В Rust нажмите Esc → Rust+ → Pair with Server. Данные придут сами.".into(),
+        _ => "Запущена автоматическая настройка Rust+.".into(),
     }
 }
 
@@ -453,17 +652,47 @@ fn launch_rustplus_setup(
     state: &AppState,
     mode: &str,
 ) -> Result<String, String> {
+    launch_rustplus_setup_with_option(app, state, mode, true)
+}
+
+/// `replace_running = false` используется фоновым ожиданием: оно не должно
+/// прерывать явно запущенную пользователем настройку. Явный запуск (кнопки)
+/// заменяет фоновый `--pair-existing`, иначе полный вход через Steam был бы
+/// заблокирован вечным слушателем.
+fn launch_rustplus_setup_with_option(
+    app: AppHandle,
+    state: &AppState,
+    mode: &str,
+    replace_running: bool,
+) -> Result<String, String> {
     ensure_manual_rustplus_allowed(&state.policy)?;
 
     {
         let mut slot = state.rustplus_setup.lock().unwrap();
-        if let Some(process) = slot.as_mut() {
-            let still_running = process.child.try_wait()
-                .map_err(|error| format!("Не удалось проверить процесс настройки Rust+: {error}"))?
-                .is_none();
-            if still_running {
+        let running_mode = match slot.as_mut() {
+            Some(process) => {
+                let still_running = process
+                    .child
+                    .try_wait()
+                    .map_err(|error| format!("Не удалось проверить процесс настройки Rust+: {error}"))?
+                    .is_none();
+                still_running.then(|| process.mode.clone())
+            }
+            None => None,
+        };
+        if let Some(running_mode) = running_mode {
+            if running_mode == mode {
+                // Тот же режим уже выполняется (например, фоновое ожидание
+                // сопряжения): это не ошибка, просто сообщаем статус.
+                return Ok(rustplus_setup_started_message(mode));
+            }
+            if !replace_running {
                 return Err("Настройка Rust+ уже выполняется.".into());
             }
+        }
+        if slot.is_some() {
+            // Завершившийся helper или заменяемый фоновый слушатель:
+            // Drop структуры завершает дочерний процесс.
             slot.take();
         }
     }
@@ -495,7 +724,7 @@ fn launch_rustplus_setup(
 
     {
         let mut slot = state.rustplus_setup.lock().unwrap();
-        *slot = Some(RustPlusSetupProcess { pid, child, stdin });
+        *slot = Some(RustPlusSetupProcess { pid, mode: mode.to_string(), child, stdin });
     }
 
     if let Some(stderr) = stderr {
@@ -512,11 +741,7 @@ fn launch_rustplus_setup(
         finish_rustplus_setup_process(&app, pid);
     });
 
-    Ok(match mode {
-        "--diagnose" => "Проверка сетевой доступности запущена.".into(),
-        "--pair-existing" => "Ожидаю новое сопряжение на основе сохранённой регистрации.".into(),
-        _ => "Запущена автоматическая настройка Rust+.".into(),
-    })
+    Ok(rustplus_setup_started_message(mode))
 }
 
 #[tauri::command]
@@ -701,11 +926,77 @@ fn ensure_manual_rustplus_allowed(policy: &NetPolicy) -> Result<(), String> {
 fn connect_server(state: State<AppState>, cfg: Config) -> Result<(), String> {
     // Offline Mode forbids the manual connection too: no socket at all.
     ensure_manual_rustplus_allowed(&state.policy)?;
+    // The profile in the form is the server to connect. A half-filled profile
+    // must fail loudly, so an older saved server never takes its place.
+    match cfg.servers.first() {
+        Some(profile) if servers::profile_is_usable(profile) => {}
+        _ => return Err(
+            "Сервер не подключён: нужны SteamID64, Player Token и адрес (IP + порт или Server ID). Проверьте поля формы.".into()
+        ),
+    }
     cfg.save().map_err(|e| e.to_string())?;
     let profiles = cfg.servers.clone();
     apply_notifications(&state, &cfg.notifications);
     *state.cfg.lock().unwrap() = cfg;
     state.manager.lock().unwrap().restart(&profiles)
+}
+
+/// Убирает сохранённый сервер из списка. Ошибка, если такого id нет.
+fn remove_saved_server(cfg: &mut Config, id: &str) -> Result<(), String> {
+    let before = cfg.servers.len();
+    cfg.servers.retain(|profile| profile.id != id);
+    if cfg.servers.len() == before {
+        return Err("Сохранённый сервер не найден".into());
+    }
+    Ok(())
+}
+
+/// Делает сохранённый сервер активным: переносит его в начало списка.
+fn activate_saved_server(cfg: &mut Config, id: &str) -> Result<(), String> {
+    let index = cfg
+        .servers
+        .iter()
+        .position(|profile| profile.id == id)
+        .ok_or_else(|| "Сохранённый сервер не найден".to_string())?;
+    let mut profile = cfg.servers.remove(index);
+    profile.enabled = true;
+    cfg.servers.insert(0, profile);
+    Ok(())
+}
+
+/// Removes a saved server from config.toml and stops its connection.
+/// The next saved server (if any) becomes active.
+#[tauri::command]
+fn delete_server(state: State<AppState>, id: String) -> Result<Config, String> {
+    let cfg = {
+        let mut cfg = state.cfg.lock().unwrap();
+        remove_saved_server(&mut cfg, &id)?;
+        cfg.save().map_err(|e| e.to_string())?;
+        cfg.clone()
+    };
+    // Config is already saved; a blocked reconnect must not undo the delete.
+    if let Err(error) = state.manager.lock().unwrap().restart(&cfg.servers) {
+        tracing::warn!(%error, "server deleted, reconnect restarted later");
+    }
+    Ok(cfg)
+}
+
+/// Makes a saved server the active one: it moves to the front, so the form,
+/// auto-connect and every live tab use this server only.
+#[tauri::command]
+fn set_active_server(state: State<AppState>, id: String) -> Result<Config, String> {
+    let cfg = {
+        let mut cfg = state.cfg.lock().unwrap();
+        activate_saved_server(&mut cfg, &id)?;
+        cfg.save().map_err(|e| e.to_string())?;
+        cfg.clone()
+    };
+    // Выбор уже сохранён. В Offline Mode переподключение запрещено, но это не
+    // должно отменять выбор: иначе UI вернул бы в списке старый сервер.
+    if let Err(error) = state.manager.lock().unwrap().restart(&cfg.servers) {
+        tracing::warn!(%error, "active server saved, live reconnect not started");
+    }
+    Ok(cfg)
 }
 
 #[derive(serde::Serialize, Clone)]
@@ -718,6 +1009,18 @@ struct ServerStatus {
     queue: u32,
     time: Option<f32>,
     last_error: Option<String>,
+    /// The server description (GetInfo) has arrived: player counts are real.
+    info_known: bool,
+    /// Map name from the server, for example "Procedural Map".
+    map: Option<String>,
+    map_size: Option<u32>,
+    seed: Option<u32>,
+    wipe_time: Option<u64>,
+    /// The map image is loaded and can be shown as a preview.
+    has_map_image: bool,
+    team_online: u32,
+    team_total: u32,
+    marker_count: usize,
 }
 
 fn read_status(manager: &ServerManager) -> Vec<ServerStatus> {
@@ -725,20 +1028,99 @@ fn read_status(manager: &ServerManager) -> Vec<ServerStatus> {
         .servers
         .iter()
         .enumerate()
-        .map(|(i, h)| {
-            let st = h.state.read().unwrap();
-            ServerStatus {
-                index: i,
-                name: h.name().to_string(),
-                connected: st.connected,
-                players: st.info.as_ref().map(|i| i.players).unwrap_or(0),
-                max_players: st.info.as_ref().map(|i| i.max_players).unwrap_or(0),
-                queue: st.info.as_ref().map(|i| i.queued_players).unwrap_or(0),
-                time: st.time.as_ref().map(|t| t.time),
-                last_error: st.last_error.clone(),
-            }
-        })
+        .map(|(i, h)| server_status(i, h.name(), &h.state.read().unwrap()))
         .collect()
+}
+
+fn server_status(index: usize, name: &str, st: &companion::ServerState) -> ServerStatus {
+    let info = st.info.as_ref();
+    let (team_online, team_total) = st
+        .team
+        .as_ref()
+        .map(|t| {
+            (
+                t.members.iter().filter(|m| m.is_online).count() as u32,
+                t.members.len() as u32,
+            )
+        })
+        .unwrap_or((0, 0));
+    ServerStatus {
+        index,
+        name: name.to_string(),
+        connected: st.connected,
+        players: info.map(|i| i.players).unwrap_or(0),
+        max_players: info.map(|i| i.max_players).unwrap_or(0),
+        queue: info.map(|i| i.queued_players).unwrap_or(0),
+        time: st.time.as_ref().map(|t| t.time),
+        last_error: st.last_error.clone(),
+        info_known: info.is_some(),
+        map: info.map(|i| i.map.clone()),
+        map_size: info.map(|i| i.map_size),
+        seed: info.and_then(|i| i.seed),
+        wipe_time: info.map(|i| i.wipe_time as u64),
+        has_map_image: st.map.as_ref().is_some_and(|m| !m.jpg.is_empty()),
+        team_online,
+        team_total,
+        marker_count: st.markers.len(),
+    }
+}
+
+#[cfg(test)]
+mod server_status_tests {
+    use super::server_status;
+    use crate::companion::ServerState;
+    use crate::companion::proto::{
+        app_team_info::Member as AppTeamInfoMember, AppInfo, AppTeamInfo, AppTime,
+    };
+
+    #[test]
+    fn a_connected_server_without_description_reports_unknown_counts() {
+        let status = server_status(0, "CoolingLine", &ServerState::default());
+        assert!(!status.connected);
+        assert!(!status.info_known);
+        assert_eq!(status.max_players, 0);
+        assert!(!status.has_map_image);
+        assert_eq!(status.map, None);
+    }
+
+    #[test]
+    fn status_carries_the_server_description() {
+        let mut st = ServerState::default();
+        st.connected = true;
+        st.info = Some(AppInfo {
+            name: "CoolingLine".into(),
+            map: "Procedural Map".into(),
+            map_size: 4500,
+            wipe_time: 1_800_000_000,
+            players: 110,
+            max_players: 200,
+            queued_players: 5,
+            seed: Some(123456),
+            ..Default::default()
+        });
+        st.time = Some(AppTime::default());
+        st.team = Some(AppTeamInfo {
+            members: vec![
+                AppTeamInfoMember {
+                    is_online: true,
+                    ..Default::default()
+                },
+                AppTeamInfoMember::default(),
+            ],
+            ..Default::default()
+        });
+        let status = server_status(0, "CoolingLine", &st);
+        assert!(status.connected);
+        assert!(status.info_known);
+        assert_eq!(status.players, 110);
+        assert_eq!(status.max_players, 200);
+        assert_eq!(status.queue, 5);
+        assert_eq!(status.map.as_deref(), Some("Procedural Map"));
+        assert_eq!(status.map_size, Some(4500));
+        assert_eq!(status.seed, Some(123456));
+        assert_eq!(status.wipe_time, Some(1_800_000_000));
+        assert_eq!((status.team_online, status.team_total), (1, 2));
+    }
 }
 
 #[tauri::command]
@@ -1808,20 +2190,48 @@ fn get_map(state: State<AppState>) -> serde_json::Value {
         });
     };
     let to_px = |x: f32, y: f32| st.world_to_map_px(x, y).unwrap_or((x, y));
-    let monuments: Vec<serde_json::Value> = map
-        .monuments
-        .iter()
-        .map(|(name, x, y)| {
-            let (px, py) = to_px(*x, *y);
-            serde_json::json!({ "name": name, "x": px, "y": py })
-        })
-        .collect();
+
+    // Игроки без известной позиции приходят с координатами 0:0 и раньше
+    // сваливались в левый верхний угол карты.
+    let map_size = st.info.as_ref().map(|i| i.map_size as f32).unwrap_or(0.0);
+    let known_pos = |x: f32, y: f32| !(x == 0.0 && y == 0.0) && (map_size <= 0.0 || (x >= 0.0 && y >= 0.0 && x <= map_size && y <= map_size));
+    let mut monuments: Vec<serde_json::Value> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for (name, x, y) in map.monuments.iter() {
+        // `*_link` — служебные точки связи между входами, это не монументы.
+        if name.ends_with("_link") {
+            continue;
+        }
+        // Служебные токены без нормального имени (`monument`, `dungeonbase`)
+        // на карту не рисуем.
+        if !crate::items::is_known_monument(name) {
+            continue;
+        }
+        let (px, py) = to_px(*x, *y);
+        if px < 0.0 || py < 0.0 || px > map.width as f32 || py > map.height as f32 {
+            continue;
+        }
+        let label = crate::items::monument_label(name);
+        // Один монумент может прийти несколько раз (каждый вход в тоннель).
+        // Оставляем одну точку и одно имя на монумент.
+        if !seen.insert(label.clone()) {
+            continue;
+        }
+        monuments.push(serde_json::json!({
+            "name": label,
+            "name_en": crate::items::monument_label_en(name),
+            "token": name,
+            "x": px,
+            "y": py,
+        }));
+    }
     let team: Vec<serde_json::Value> = st
         .team
         .as_ref()
         .map(|t| {
             t.members
                 .iter()
+                .filter(|m| known_pos(m.x, m.y))
                 .map(|m| {
                     let (px, py) = to_px(m.x, m.y);
                     serde_json::json!({
@@ -1835,6 +2245,7 @@ fn get_map(state: State<AppState>) -> serde_json::Value {
     let markers: Vec<serde_json::Value> = st
         .markers
         .iter()
+        .filter(|m| known_pos(m.x, m.y))
         .map(|m| {
             let (px, py) = to_px(m.x, m.y);
             serde_json::json!({
@@ -2739,6 +3150,8 @@ fn main() {
             set_safe_mode,
             get_safe_mode,
             connect_server,
+            set_active_server,
+            delete_server,
             get_status,
             start_bot,
             stop_bot,
@@ -2785,6 +3198,8 @@ fn main() {
         ])
         .setup(|app| {
             spawn_background(app.handle().clone());
+            // Если Steam уже связан, ждём уведомление о сопряжении без нажатия кнопок.
+            arm_rustplus_pairing_listener(app.handle().clone(), std::time::Duration::from_secs(6));
             // Если прошлая сессия завершилась аварийно (например, процесс убили),
             // гамма-рамп или цветовая матрица могли остаться применёнными — сбрасываем.
             let _ = apply_color_ramp(&ColorCfg::default());

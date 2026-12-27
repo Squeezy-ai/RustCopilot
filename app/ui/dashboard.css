@@ -88,6 +88,11 @@
 .dash-row .dr-v.mono { font-family: 'Cascadia Code', 'Consolas', monospace; font-size: 13px; }
 .dash-row .dr-v.dim { color: var(--muted); font-weight: 600; }
 
+/* How to move the app to the server the player joined. */
+.dash-pair-hint {
+  margin-top: 12px; font-size: 12px; line-height: 1.5; color: var(--muted);
+}
+
 .dash-preview {
   margin-top: 14px; height: 92px; border-radius: 12px; position: relative; overflow: hidden;
   border: 1px solid var(--border-soft);
@@ -97,6 +102,24 @@
     rgba(7, 8, 11, .55);
   display: flex; align-items: center; justify-content: center;
   color: var(--muted); font-size: 12px; text-align: center; padding: 0 16px;
+}
+
+/* The map of the active server. Clicking it opens the map tab. */
+.dash-preview.map {
+  height: 210px; padding: 0; cursor: pointer; display: block;
+  background: rgba(7, 8, 11, .7);
+  transition: border-color .16s ease;
+}
+.dash-preview.map:hover { border-color: var(--hover-border); }
+.dash-preview.map img {
+  width: 100%; height: 100%; display: block; object-fit: contain; user-select: none;
+  -webkit-user-drag: none;
+}
+.dash-preview.map .dash-preview-caption {
+  position: absolute; left: 8px; bottom: 8px; max-width: calc(100% - 16px);
+  padding: 4px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 700; color: var(--text);
+  background: rgba(7, 8, 11, .74); border: 1px solid var(--border-soft);
+  pointer-events: none;
 }
 
 .dash-event-list { list-style: none; margin: 12px 0 0; padding: 0; max-height: 232px; overflow-y: auto; }

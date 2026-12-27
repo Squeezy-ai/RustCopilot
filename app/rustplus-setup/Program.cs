@@ -1,9 +1,11 @@
+using System.Diagnostics;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Channels;
 using Microsoft.Extensions.Logging;
+using Microsoft.Win32;
 using RustPlusApi.Fcm.Data;
 using RustPlusApi.Fcm.Registration;
 using RustPlusApi.Fcm.Registration.Steps;
@@ -62,6 +64,7 @@ internal static class Program
     private static readonly Channel<string> InputLines = Channel.CreateUnbounded<string>();
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
     private static string _stage = "Запуск";
+    private static string? _lastLoginUrl;
 
     private static void Emit(string type, object payload)
     {
@@ -71,6 +74,258 @@ internal static class Program
         Console.Out.Write(JsonSerializer.Serialize(new { type, payload }, JsonOptions));
         Console.Out.Write("\n");
         Console.Out.Flush();
+    }
+
+    private const string ProtocolKeyPath = @"Software\Classes\rust-plus";
+    private const string CaptureFileName = "rustplus-auth-address.dat";
+
+    /// <summary>Registry values replaced while the login runs, restored afterwards.</summary>
+    private sealed record ProtocolHandlerBackup(bool KeyExisted, string? DefaultValue, string? CommandValue);
+
+    private static string ResolveStateDir(string[] args)
+    {
+        var index = Array.IndexOf(args, "--state-dir");
+        return index >= 0 && index + 1 < args.Length
+            ? Path.GetFullPath(args[index + 1])
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "RustCopilotPro");
+    }
+
+    private static string CapturePath(string stateDir) => Path.Combine(stateDir, CaptureFileName);
+
+    /// <summary>
+    /// Lets Windows hand the rust-plus:// address to the helper. This is how the login
+    /// result comes back from the user's own browser window: no paste, no second window.
+    /// </summary>
+    private static ProtocolHandlerBackup? RegisterProtocolHandler(string stateDir)
+    {
+        try
+        {
+            var helper = Environment.ProcessPath ?? Process.GetCurrentProcess().MainModule?.FileName;
+            if (string.IsNullOrWhiteSpace(helper))
+                return null;
+
+            using var root = Registry.CurrentUser.CreateSubKey(ProtocolKeyPath, writable: true);
+            if (root is null)
+                return null;
+
+            var keyExisted = root.ValueCount > 0 || root.SubKeyCount > 0;
+            var previousDefault = root.GetValue(null) as string;
+
+            using var command = root.CreateSubKey(@"shell\open\command", writable: true);
+            if (command is null)
+                return null;
+            var previousCommand = command.GetValue(null) as string;
+
+            root.SetValue(null, "URL:Rust+ helper");
+            root.SetValue("URL Protocol", string.Empty);
+            command.SetValue(null, $"\"{helper}\" --capture-url \"%1\" --state-dir \"{stateDir}\"");
+            return new ProtocolHandlerBackup(keyExisted, previousDefault, previousCommand);
+        }
+        catch (Exception ex) when (ex is System.Security.SecurityException or UnauthorizedAccessException or IOException)
+        {
+            // Without the handler the field for the return address still works.
+            return null;
+        }
+    }
+
+    private static void RestoreProtocolHandler(ProtocolHandlerBackup? backup)
+    {
+        if (backup is null)
+            return;
+
+        try
+        {
+            if (backup.CommandValue is null && !backup.KeyExisted)
+            {
+                // The scheme was free before the login: leave nothing behind.
+                Registry.CurrentUser.DeleteSubKeyTree(ProtocolKeyPath, throwOnMissingSubKey: false);
+                return;
+            }
+
+            if (backup.CommandValue is not null)
+            {
+                using var command = Registry.CurrentUser.OpenSubKey(
+                    ProtocolKeyPath + @"\shell\open\command", writable: true);
+                command?.SetValue(null, backup.CommandValue);
+            }
+
+            using var root = Registry.CurrentUser.OpenSubKey(ProtocolKeyPath, writable: true);
+            if (backup.DefaultValue is not null)
+                root?.SetValue(null, backup.DefaultValue);
+        }
+        catch (Exception ex) when (ex is System.Security.SecurityException or UnauthorizedAccessException or IOException)
+        {
+            // Restoring is best-effort: the official Rust+ app writes its own handler.
+        }
+    }
+
+    /// <summary>Second helper instance: the browser asked Windows to open rust-plus://.</summary>
+    private static int CaptureAddress(string[] args)
+    {
+        var index = Array.IndexOf(args, "--capture-url");
+        if (index < 0 || index + 1 >= args.Length)
+            return 1;
+
+        var address = args[index + 1].Trim();
+        if (!address.StartsWith("rust-plus://rust-auth-session", StringComparison.OrdinalIgnoreCase))
+            return 1;
+
+        var stateDir = ResolveStateDir(args);
+        Directory.CreateDirectory(stateDir);
+        var path = CapturePath(stateDir);
+        var temporaryPath = path + ".tmp";
+        // No BOM: the address must start with "rust-plus://" byte for byte.
+        File.WriteAllText(temporaryPath, address, new UTF8Encoding(false));
+        File.Move(temporaryPath, path, overwrite: true);
+        return 0;
+    }
+
+    /// <summary>Waits for the browser hand-over, or for a pasted address from the UI.</summary>
+    private static async Task<string> WaitForBrowserAddressAsync(string stateDir, CancellationToken cancellationToken)
+    {
+        var capturePath = CapturePath(stateDir);
+        Task<string>? pendingInput = null;
+
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            pendingInput ??= InputLines.Reader.ReadAsync(cancellationToken).AsTask();
+
+            if (File.Exists(capturePath))
+            {
+                var address = string.Empty;
+                try
+                {
+                    address = File.ReadAllText(capturePath, Encoding.UTF8).Trim();
+                    File.Delete(capturePath);
+                }
+                catch (IOException)
+                {
+                    // The other instance is still finishing the write: try again.
+                }
+
+                if (address.Length > 0)
+                    return address;
+            }
+
+            var delay = Task.Delay(TimeSpan.FromMilliseconds(500), cancellationToken);
+            if (await Task.WhenAny(pendingInput, delay) == pendingInput)
+            {
+                var line = await pendingInput;
+                pendingInput = null;
+                if (!string.IsNullOrWhiteSpace(line))
+                    return line;
+            }
+        }
+    }
+
+    /// <summary>Chromium-family executables that can be driven over the DevTools protocol.</summary>
+    private static readonly string[] ChromiumExecutableNames =
+    [
+        "chrome.exe", "msedge.exe", "brave.exe", "chromium.exe", "thorium.exe", "vivaldi.exe",
+    ];
+
+    private const string DefaultBrowserUserChoicePath =
+        @"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\http\UserChoice";
+
+    /// <summary>
+    /// Finds a Chromium browser the registration library does not look for by itself (Thorium,
+    /// Chromium, Vivaldi), so it can drive the login and read the rust-plus:// answer itself. The
+    /// paste fallback is used only when there is no such browser.
+    /// </summary>
+    /// <param name="fileExists">File probe.</param>
+    /// <param name="getFolderPath">Well-known folder probe.</param>
+    /// <param name="defaultBrowserCommand">The command Windows runs for http links, if any.</param>
+    /// <returns>Absolute executable path, or null when nothing usable is installed.</returns>
+    internal static string? ResolveChromiumBrowserPath(
+        Func<string, bool> fileExists,
+        Func<Environment.SpecialFolder, string> getFolderPath,
+        string? defaultBrowserCommand)
+    {
+        var candidates = new List<string>();
+
+        // The browser Windows opens for links is the one the user actually has; use it when it
+        // is a Chromium build the library can drive (for example Thorium).
+        var defaultExecutable = ExtractExecutable(defaultBrowserCommand);
+        if (defaultExecutable is not null && IsChromiumExecutable(defaultExecutable))
+            candidates.Add(defaultExecutable);
+
+        var local = getFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        if (!string.IsNullOrEmpty(local))
+        {
+            candidates.Add(Path.Combine(local, @"Thorium\Application\thorium.exe"));
+            candidates.Add(Path.Combine(local, @"Chromium\Application\chrome.exe"));
+            candidates.Add(Path.Combine(local, @"Vivaldi\Application\vivaldi.exe"));
+        }
+
+        return candidates.FirstOrDefault(fileExists);
+    }
+
+    /// <summary>The executable named at the start of a registry command, or null.</summary>
+    internal static string? ExtractExecutable(string? command)
+    {
+        if (string.IsNullOrWhiteSpace(command))
+            return null;
+
+        var text = command.Trim();
+        if (text[0] == '"')
+        {
+            var end = text.IndexOf('"', 1);
+            return end > 1 ? text[1..end] : null;
+        }
+
+        var extension = text.IndexOf(".exe", StringComparison.OrdinalIgnoreCase);
+        return extension > 0 ? text[..(extension + 4)] : null;
+    }
+
+    internal static bool IsChromiumExecutable(string path) =>
+        ChromiumExecutableNames.Contains(Path.GetFileName(path), StringComparer.OrdinalIgnoreCase);
+
+    private static string? ReadDefaultBrowserCommand()
+    {
+        try
+        {
+            using var userChoice = Registry.CurrentUser.OpenSubKey(DefaultBrowserUserChoicePath);
+            if (userChoice?.GetValue("ProgId") is not string progId || string.IsNullOrWhiteSpace(progId))
+                return null;
+
+            foreach (var hive in new[] { Registry.CurrentUser, Registry.LocalMachine })
+            {
+                using var command = hive.OpenSubKey($@"Software\Classes\{progId}\shell\open\command");
+                if (command?.GetValue(null) is string value && !string.IsNullOrWhiteSpace(value))
+                    return value;
+            }
+        }
+        catch (Exception ex) when (ex is System.Security.SecurityException or UnauthorizedAccessException or IOException)
+        {
+            // The paste fallback still works without the default browser.
+        }
+
+        return null;
+    }
+
+    private static string? FindChromiumBrowserPath()
+    {
+        var configured = Environment.GetEnvironmentVariable("RUSTCOPILOT_BROWSER_PATH");
+        if (!string.IsNullOrWhiteSpace(configured) && File.Exists(configured))
+            return Path.GetFullPath(configured);
+
+        return ResolveChromiumBrowserPath(File.Exists, Environment.GetFolderPath, ReadDefaultBrowserCommand());
+    }
+
+    private static bool TryOpenInDefaultBrowser(string url)
+    {
+        try
+        {
+            // UseShellExecute opens the URL in whatever the user set as default browser.
+            var process = Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+            return process is not null;
+        }
+        catch
+        {
+            // Opening the browser is best-effort; the URL is also shown in the UI.
+            return false;
+        }
     }
 
     private static void Status(string stage, string message)
@@ -190,39 +445,91 @@ internal static class Program
         Credentials credentials,
         string steamId,
         string? authToken,
+        string stateDir,
         CancellationToken cancellationToken)
     {
         Status("pairing", "Ожидаю уведомление о сопряжении. Открой Rust, зайди на сервер и выбери «Pair with Server» в меню Rust+.");
         using var loggerFactory = new SetupLoggerFactory();
-        using var listener = new PairingListener(credentials, loggerFactory: loggerFactory);
+        // Every listener starts as a new process, and without the ids of the pushes
+        // it has already delivered Google replays them at each new connection: the
+        // same pairing would arrive forever, one process after another.
+        var persistentIds = LoadPersistentIds(stateDir);
+        using var listener = new PairingListener(credentials, persistentIds, loggerFactory: loggerFactory);
         listener.Listening += (_, _) =>
             Status("listening", "Канал уведомлений подключён. Теперь нажми «Pair with Server» в Rust.");
-        var pairing = await listener.WaitForServerPairingAsync(cancellationToken);
-
-        if (pairing.ServerId == Guid.Empty)
-            throw new InvalidOperationException("Уведомление получено, но Facepunch не передал Server ID. Повтори сопряжение.");
-        if (pairing.PlayerId.ToString() != steamId)
-            throw new InvalidOperationException("Сервер прислал другой SteamID. Проверь, что Rust запущен под тем же аккаунтом Steam.");
-
-        Emit("paired", new
+        listener.Stopped += (_, _) => SavePersistentIds(stateDir, persistentIds);
+        try
         {
-            ip = pairing.Ip,
-            port = pairing.Port,
-            playerId = pairing.PlayerId.ToString(),
-            playerToken = pairing.PlayerToken,
-            serverId = pairing.ServerId.ToString("D"),
-            name = pairing.Name,
-            steamAuthToken = authToken,
-        });
+            var pairing = await listener.WaitForServerPairingAsync(cancellationToken);
+
+            if (pairing.ServerId == Guid.Empty)
+                throw new InvalidOperationException("Уведомление получено, но Facepunch не передал Server ID. Повтори сопряжение.");
+            if (pairing.PlayerId.ToString() != steamId)
+                throw new InvalidOperationException("Сервер прислал другой SteamID. Проверь, что Rust запущен под тем же аккаунтом Steam.");
+
+            Emit("paired", new
+            {
+                ip = pairing.Ip,
+                port = pairing.Port,
+                playerId = pairing.PlayerId.ToString(),
+                playerToken = pairing.PlayerToken,
+                serverId = pairing.ServerId.ToString("D"),
+                name = pairing.Name,
+                steamAuthToken = authToken,
+            });
+        }
+        finally
+        {
+            SavePersistentIds(stateDir, persistentIds);
+        }
+    }
+
+    private const string PersistentIdsFileName = "rustplus-fcm-ids.json";
+    private const int MaxPersistentIds = 500;
+
+    private static string PersistentIdsPath(string stateDir) => Path.Combine(stateDir, PersistentIdsFileName);
+
+    /// <summary>Ids of the pushes that were already handed to the app, oldest first.</summary>
+    private static List<string> LoadPersistentIds(string stateDir)
+    {
+        try
+        {
+            var path = PersistentIdsPath(stateDir);
+            if (!File.Exists(path))
+                return [];
+            var ids = JsonSerializer.Deserialize<string[]>(File.ReadAllText(path)) ?? [];
+            return ids.Where(id => !string.IsNullOrWhiteSpace(id)).ToList();
+        }
+        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
+        {
+            return [];
+        }
+    }
+
+    private static void SavePersistentIds(string stateDir, List<string> ids)
+    {
+        try
+        {
+            var recent = ids.Skip(Math.Max(0, ids.Count - MaxPersistentIds)).ToArray();
+            var path = PersistentIdsPath(stateDir);
+            File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(recent));
+            File.Move(path + ".tmp", path, overwrite: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Without the saved ids the push is delivered again; the app ignores a
+            // pairing it already has, so this only costs one extra notification.
+        }
     }
 
     private static async Task<int> RunAsync(string[] args, CancellationToken cancellationToken)
     {
+        // Windows starts us with the rust-plus:// address when the browser hands it over.
+        if (Array.IndexOf(args, "--capture-url") >= 0)
+            return CaptureAddress(args);
+
         var mode = args.FirstOrDefault(x => x.StartsWith("--", StringComparison.Ordinal)) ?? "--setup";
-        var stateIndex = Array.IndexOf(args, "--state-dir");
-        var stateDir = stateIndex >= 0 && stateIndex + 1 < args.Length
-            ? Path.GetFullPath(args[stateIndex + 1])
-            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "RustCopilotPro");
+        var stateDir = ResolveStateDir(args);
 
         if (mode == "--diagnose")
             return await DiagnoseAsync(cancellationToken);
@@ -233,7 +540,7 @@ internal static class Program
             var stored = LoadRegistration(stateDir);
             if (IsExpiredAuthToken(stored.SteamAuthToken))
                 throw new SetupException("Steam Rust+ Auth Token истёк. Нажми «Настроить Rust+ через Steam», чтобы обновить авторизацию.");
-            await EmitPairingAsync(stored.Credentials, stored.SteamId, stored.SteamAuthToken, cancellationToken);
+            await EmitPairingAsync(stored.Credentials, stored.SteamId, stored.SteamAuthToken, stateDir, cancellationToken);
             return 0;
         }
 
@@ -241,42 +548,91 @@ internal static class Program
             throw new ArgumentException("Неизвестный режим помощника Rust+.");
 
         Status("gcm", "Шаг 1/3: регистрирую виртуальное Android-устройство в Google FCM…");
+        var capturePath = CapturePath(stateDir);
+        if (File.Exists(capturePath))
+            File.Delete(capturePath);
+
+        // Make the browser able to return the login result by itself.
+        var protocolBackup = RegisterProtocolHandler(stateDir);
+
         var registration = new FcmRegistration
         {
             SteamLoginOptions = new SteamLoginOptions
             {
+                // A Chromium browser the library can drive reads the rust-plus:// answer itself,
+                // so the login needs nothing from the user beyond signing in to Steam. Only when
+                // there is no such browser does the library call ReadPastedAddress below.
+                BrowserPath = FindChromiumBrowserPath(),
                 ReadPastedAddress = async (reason, ct) =>
                 {
+                    var opened = !string.IsNullOrWhiteSpace(_lastLoginUrl) &&
+                        TryOpenInDefaultBrowser(_lastLoginUrl!);
+
+                    var reasonText = opened
+                        ? "Открыл страницу входа Steam в твоём браузере. Если окно не появилось, открой ссылку выше вручную."
+                        : "Не смог открыть браузер сам. Открой ссылку выше в любом браузере.";
+
+                    var instructions =
+                        "1. Войди в аккаунт Steam и подтверди Steam Guard, если попросит.\n" +
+                        "2. После входа браузер спросит, открыть ли приложение RustCopilot. Нажми «Открыть» — дальше вход завершится сам.\n" +
+                        "3. Если вопроса не было: нажми F12, открой вкладку Network, включи «Keep log», повтори вход, найди запрос rust-auth-session, нажми на него правой кнопкой, выбери «Copy link address» и вставь адрес в поле ниже.";
+
                     Emit("manual_login_required", new
                     {
-                        reason,
-                        instructions = SteamLoginService.PasteInstructions,
+                        opened,
+                        loginUrl = _lastLoginUrl,
+                        instructions,
+                        reasonText,
+                        automaticReturn = protocolBackup is not null,
                     });
-                    try
+
+                    // Hint for the case when the site never asks for the app.
+                    var stageAtStart = _stage;
+                    _ = Task.Run(async () =>
                     {
-                        return await InputLines.Reader.ReadAsync(ct);
-                    }
-                    catch (ChannelClosedException)
-                    {
-                        return string.Empty;
-                    }
+                        try
+                        {
+                            await Task.Delay(TimeSpan.FromSeconds(60), ct);
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            return;
+                        }
+
+                        if (_stage == stageAtStart)
+                            Status("steam-wait", "Всё ещё жду ответа браузера. Если после входа открылся только сайт Rust+ без вопроса про приложение — вставь адрес из F12 в поле «Адрес возврата Steam».");
+                    });
+
+                    return await WaitForBrowserAddressAsync(stateDir, ct);
                 },
             },
         };
 
         var credentials = await registration.AcquireCredentialsAsync(cancellationToken);
 
-        Status("steam", "Шаг 2/3: открываю окно Steam. Войди в нужный аккаунт и подтверди Steam Guard, если потребуется.");
-        var steamLogin = await registration.RegisterWithRustPlusAsync(
-            credentials,
-            onLoginUrl: url => Emit("login_url", new { url }),
-            cancellationToken: cancellationToken);
+        Status("steam", "Шаг 2/3: открываю вход в Steam в твоём браузере. Войди в аккаунт и подтверди Steam Guard, если потребуется.");
+        try
+        {
+            var steamLogin = await registration.RegisterWithRustPlusAsync(
+                credentials,
+                onLoginUrl: url =>
+                {
+                    _lastLoginUrl = url;
+                    Emit("login_url", new { url });
+                },
+                cancellationToken: cancellationToken);
 
-        SaveRegistration(stateDir, credentials, steamLogin.SteamId, steamLogin.Token);
-        Status("registered", "Устройство Rust+ зарегистрировано. Сохранил FCM-данные с защитой Windows DPAPI.");
+            SaveRegistration(stateDir, credentials, steamLogin.SteamId, steamLogin.Token);
+            Status("registered", "Устройство Rust+ зарегистрировано. Сохранил FCM-данные с защитой Windows DPAPI.");
 
-        await EmitPairingAsync(credentials, steamLogin.SteamId.ToString(), steamLogin.Token, cancellationToken);
-        return 0;
+            await EmitPairingAsync(credentials, steamLogin.SteamId.ToString(), steamLogin.Token, stateDir, cancellationToken);
+            return 0;
+        }
+        finally
+        {
+            // Put back the handler the user had before (for example the official Rust+ app).
+            RestoreProtocolHandler(protocolBackup);
+        }
     }
 
     private static async Task PumpInputAsync(CancellationTokenSource cancellation)
@@ -287,7 +643,13 @@ internal static class Program
             {
                 var line = await Console.In.ReadLineAsync();
                 if (line is null)
+                {
+                    // The app that started us is gone: its end of the pipe is closed.
+                    // A listener left behind would keep receiving pairing pushes
+                    // meant for the next instance of the app.
+                    cancellation.Cancel();
                     break;
+                }
                 if (string.Equals(line, CancelCommand, StringComparison.Ordinal))
                 {
                     cancellation.Cancel();

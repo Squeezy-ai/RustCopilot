@@ -30,14 +30,6 @@
     return pad(d.getDate()) + '.' + pad(d.getMonth() + 1) + ' ' + clockText(ms);
   }
 
-  function gameTime(seconds) {
-    if (typeof seconds !== 'number' || !isFinite(seconds)) return '';
-    var total = Math.floor(seconds) % 86400;
-    var h = Math.floor(total / 3600);
-    var m = Math.floor((total % 3600) / 60);
-    return pad(h) + ':' + pad(m);
-  }
-
   function addEvent(kind, text) {
     if (!text) return;
     events.unshift({ t: Date.now(), kind: kind || '', text: String(text) });
@@ -91,11 +83,100 @@
     if (chip) chip.title = text;
   }
 
+  // The server description (GetInfo) arrives a moment after the connection.
+  // Until then the counts are not known and must not be shown as zero.
+  function playersKnown(s) {
+    return !!(s && s.max_players > 0);
+  }
+  function playersText(s) {
+    return playersKnown(s) ? (s.players + ' / ' + s.max_players) : '';
+  }
+  function connectedText(s) {
+    var count = playersText(s);
+    return s.name + ': подключено' + (count ? ', ' + count : ' — запрашиваю данные сервера');
+  }
+
+  // Game time counts from the wipe. Shown only when wipe time plus game time
+  // matches the clock: otherwise the two values are not related.
+  function sinceWipeText(s) {
+    if (!s || typeof s.time !== 'number' || !isFinite(s.time) || s.time < 0) return '';
+    if (!s.wipe_time) return '';
+    var expected = s.wipe_time * 1000 + s.time * 1000;
+    if (Math.abs(expected - Date.now()) > 6 * 3600 * 1000) return '';
+    var total = Math.floor(s.time);
+    var days = Math.floor(total / 86400);
+    var h = Math.floor((total % 86400) / 3600);
+    var m = Math.floor((total % 3600) / 60);
+    return (days ? days + ' дн ' : '') + pad(h) + ':' + pad(m);
+  }
+
+  function mapTitle(s) {
+    if (!s) return '';
+    var name = String(s.map || '').trim();
+    if (name && /^procedural\s*map$/i.test(name)) name = 'Процедурная';
+    return name;
+  }
+
+  function mapValue(s) {
+    var title = mapTitle(s);
+    if (!title && !(s && s.map_size)) return '';
+    var parts = [];
+    if (title) parts.push(title);
+    if (s.map_size) parts.push(s.map_size + ' × ' + s.map_size);
+    return parts.join(', ');
+  }
+
+  var mapPreview = { key: '', src: '' };
+
+  function renderMapPreview() {
+    var box = $('dash-preview');
+    if (!box || !mapPreview.src) return;
+    box.textContent = '';
+    box.classList.add('map');
+    var img = document.createElement('img');
+    img.alt = 'Карта сервера';
+    img.src = mapPreview.src;
+    img.title = 'Открыть карту';
+    var caption = document.createElement('span');
+    caption.className = 'dash-preview-caption';
+    caption.textContent = 'Карта сервера — нажмите, чтобы открыть';
+    box.appendChild(img);
+    box.appendChild(caption);
+    box.onclick = function () { go('map'); };
+    box.setAttribute('role', 'link');
+  }
+
+  async function loadMapPreview(s) {
+    var key = s.name + '|' + (s.wipe_time || 0);
+    if (mapPreview.key === key) return;
+    // Another server or wipe: the old picture must not stay on screen.
+    mapPreview.key = key;
+    mapPreview.src = '';
+    try {
+      var m = await invoke('get_map');
+      if (mapPreview.key !== key) return;
+      mapPreview.src = m && m.ok && m.jpg ? 'data:image/jpeg;base64,' + m.jpg : '';
+      renderMapPreview();
+    } catch (e) {
+      if (mapPreview.key === key) mapPreview.src = '';
+    }
+  }
+
+  function showPreviewText(text) {
+    var preview = $('dash-preview');
+    if (!preview) return;
+    preview.classList.remove('map');
+    preview.onclick = null;
+    preview.removeAttribute('role');
+    preview.textContent = text;
+  }
+
   function serverRows(items) {
     var box = $('dash-server-rows');
     if (!box) return;
     box.textContent = '';
-    items.forEach(function (item) {
+    // Rows without a value (no seed, no team) are not drawn at all.
+    items.filter(function (item) { return item && item.v !== ''; }).forEach(function (item) {
       var row = document.createElement('div');
       row.className = 'dash-row';
       var k = document.createElement('div');
@@ -114,7 +195,6 @@
   function renderServer(statuses, cfg) {
     var nameEl = $('dash-server-name');
     var chip = $('dash-server-chip');
-    var preview = $('dash-preview');
     var profiles = (cfg && Array.isArray(cfg.servers)) ? cfg.servers : [];
     var profile = profiles[0] || null;
     var connected = statuses.filter(function (s) { return s && s.connected; })[0] || null;
@@ -134,9 +214,11 @@
     }
 
     var endpoint = '';
+    var serverId = '';
     if (profile) {
       var ip = (profile.ip || '').trim();
       endpoint = ip ? ip + (profile.port ? ':' + profile.port : '') : 'Facepunch relay';
+      serverId = String(profile.server_id || '').trim();
     }
 
     if (!profile && !statuses.length) {
@@ -146,26 +228,39 @@
         { k: 'Игроки', v: '—', dim: true },
         { k: 'Очередь', v: '—', dim: true }
       ]);
-      if (preview) preview.textContent = 'Подключите сервер, чтобы увидеть данные Rust+.';
+      showPreviewText('Подключите сервер, чтобы увидеть данные Rust+.');
       return;
     }
 
+    var countsKnown = playersKnown(first);
+    var map = mapValue(first);
     serverRows([
-      { k: 'Адрес', v: endpoint || '—', mono: true, dim: !endpoint },
-      { k: 'Игроки', v: connected ? (first.players + ' / ' + (first.max_players || '?')) : '—', dim: !connected },
-      { k: 'Очередь', v: connected ? String(first.queue || 0) : '—', dim: !connected },
-      { k: 'Игровое время', v: connected && gameTime(first.time) ? gameTime(first.time) : '—', dim: !(connected && gameTime(first.time)) }
+      { k: 'Адрес', v: endpoint || '—', mono: true, dim: !endpoint, title: serverId ? 'Server ID: ' + serverId : '' },
+      { k: 'Карта', v: map, dim: !map },
+      { k: 'Seed', v: first && first.seed != null ? String(first.seed) : '', dim: true, mono: true },
+      { k: 'Вайп', v: first && first.wipe_time ? dayTime(first.wipe_time * 1000) : '', dim: true },
+      { k: 'Игроки', v: countsKnown && connected ? playersText(first) : '—', dim: !countsKnown },
+      { k: 'Очередь', v: countsKnown && connected ? String(first.queue || 0) : '—', dim: !countsKnown },
+      { k: 'Тиммейты', v: first && first.team_total ? (first.team_online + ' из ' + first.team_total + ' в сети') : '', dim: true },
+      { k: 'Метки на карте', v: first && first.marker_count ? String(first.marker_count) : '', dim: true },
+      { k: 'С момента вайпа', v: connected ? sinceWipeText(first) : '', dim: true }
     ]);
 
-    if (preview) {
-      if (!connected) {
-        preview.textContent = first && first.last_error
-          ? 'Нет связи: ' + first.last_error
-          : 'Нет подключения к Rust+. Данные появятся после подключения.';
-      } else {
-        preview.textContent = 'Rust+ подключён. Превью сервера Rust+ не передаёт.';
-      }
+    if (connected && first.has_map_image) {
+      loadMapPreview(first);
+      if (mapPreview.src) renderMapPreview();
+      else showPreviewText('Загружаю карту сервера…');
+      return;
     }
+    mapPreview.key = '';
+    mapPreview.src = '';
+    showPreviewText(!connected
+      ? (first && first.last_error
+        ? 'Нет связи: ' + first.last_error
+        : 'Нет подключения к Rust+. Данные появятся после подключения.')
+      : (countsKnown
+        ? 'Данные сервера получены. Карта появится, когда сервер её пришлёт.'
+        : 'Подключено. Жду от сервера название карты, число игроков и время вайпа.'));
   }
 
   function renderEvents() {
@@ -285,7 +380,7 @@
 
       var connected = statuses.filter(function (s) { return s && s.connected; })[0];
       if (connected) {
-        renderStatus(connected.name + ': ' + connected.players + ' / ' + (connected.max_players || '?'), true);
+        renderStatus(connectedText(connected), true);
       } else if (statuses.length) {
         var failed = statuses.filter(function (s) { return s.last_error; })[0];
         renderStatus(failed ? (failed.name + ': ' + failed.last_error) : 'Сервер не в сети', false);
@@ -311,11 +406,12 @@
       var prev = lastStatuses[key];
       if (!prev) return;
       if (prev.connected !== !!s.connected) {
-        if (s.connected) addEvent('ok', key + ': подключено, ' + s.players + ' / ' + (s.max_players || '?'));
+        if (s.connected) addEvent('ok', connectedText(s));
         else addEvent('err', key + ': отключено' + (s.last_error ? ' — ' + s.last_error : ''));
       } else if (s.connected && prev.players !== s.players) {
+        if (!playersKnown(s)) return;
         var diff = (s.players || 0) - (prev.players || 0);
-        addEvent('', key + ': игроков ' + s.players + (diff > 0 ? ' (+' + diff + ')' : ' (' + diff + ')'));
+        addEvent('', key + ': игроков ' + s.players + ' / ' + s.max_players + (diff > 0 ? ' (+' + diff + ')' : ' (' + diff + ')'));
       }
     });
     lastStatuses = next;
@@ -369,12 +465,14 @@
         renderStats(statuses);
         record(statuses);
         var connected = statuses.filter(function (s) { return s && s.connected; })[0];
-        renderStatus(connected
-          ? connected.name + ': ' + connected.players + ' / ' + (connected.max_players || '?')
-          : 'Отключено от Rust+', !!connected);
+        renderStatus(connected ? connectedText(connected) : 'Отключено от Rust+', !!connected);
       });
+      // Connections are already written as "подключено/отключено" above; the
+      // raw service lines (connected:Имя, chat, markers) are not shown here.
       listen('server-event', function (ev) {
-        if (ev && ev.payload) addEvent('', String(ev.payload));
+        var text = ev && ev.payload ? String(ev.payload) : '';
+        if (/^(connected|disconnected):/.test(text)) return;
+        addEvent('', text);
       });
       listen('toast', function (ev) {
         var p = (ev && ev.payload) || {};

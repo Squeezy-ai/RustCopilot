@@ -176,9 +176,32 @@ pub fn should_start_on_launch(auto_connect: bool, policy_allows_auto_connect: bo
     auto_connect && policy_allows_auto_connect
 }
 
-/// Enabled profiles to start now.
+/// Enabled profiles to start now: only the first usable one.
+/// The app shows one server, so starting an older saved profile would show
+/// its data instead of the server the user entered.
 fn profiles_to_start(profiles: &[ServerProfile]) -> Vec<ServerProfile> {
-    profiles.iter().filter(|p| p.enabled).cloned().collect()
+    profiles
+        .iter()
+        .filter(|p| p.enabled && profile_is_usable(p))
+        .take(1)
+        .cloned()
+        .collect()
+}
+
+/// A saved profile can connect only with a Steam account and a route: the
+/// Facepunch Server ID or a direct endpoint. A half-filled entry would retry a
+/// dead address and fill the event log with disconnects.
+pub fn profile_is_usable(profile: &ServerProfile) -> bool {
+    if profile.demo {
+        return true;
+    }
+    let has_route = !profile.server_id.trim().is_empty()
+        || profile
+            .ip
+            .as_deref()
+            .map(|ip| !ip.trim().is_empty())
+            .unwrap_or(false);
+    profile.steam_id != 0 && has_route
 }
 
 #[cfg(test)]
@@ -214,6 +237,33 @@ mod tests {
         let started = profiles_to_start(&profiles);
         assert_eq!(started.len(), 1);
         assert_eq!(started[0].name, "Enabled");
+    }
+
+    #[test]
+    fn only_the_first_usable_profile_connects() {
+        // Two saved servers would fight for the one UI page; the first wins.
+        let started = profiles_to_start(&[profile("Active", true), profile("Old", true)]);
+        assert_eq!(started.len(), 1);
+        assert_eq!(started[0].name, "Active");
+    }
+
+    #[test]
+    fn half_filled_profile_is_not_started() {
+        let mut incomplete = profile("Сервер 1", true);
+        incomplete.steam_id = 0;
+        incomplete.server_id.clear();
+        let started = profiles_to_start(&[incomplete, profile("Real", true)]);
+        assert_eq!(started.len(), 1, "only the usable profile connects");
+        assert_eq!(started[0].name, "Real");
+    }
+
+    #[test]
+    fn direct_endpoint_profile_without_server_id_is_started() {
+        let mut direct = profile("Direct", true);
+        direct.server_id.clear();
+        direct.ip = Some("192.0.2.10".into());
+        direct.port = Some(28082);
+        assert_eq!(profiles_to_start(&[direct]).len(), 1);
     }
 
     #[test]

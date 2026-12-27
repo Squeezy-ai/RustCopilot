@@ -54,11 +54,23 @@ fn should_retry_connection_error(message: &str) -> bool {
     ![
         "Steam Rust+ Auth Token",
         "Server ID",
+        "HTTP 401",
         "HTTP 403",
         "HTTP 404",
     ]
     .iter()
     .any(|permanent| message.contains(*permanent))
+}
+
+/// Only a refused/unreachable direct endpoint (`os error 10061` on Windows,
+/// `os error 111` on Unix) means the direct route is closed. Any other failure
+/// (a protocol or auth error, or a drop of a working direct session) must not
+/// silently switch the profile to the relay.
+fn direct_endpoint_is_closed(message: &str) -> bool {
+    message.contains("os error 10061")
+        || message.contains("os error 111")
+        || message.contains("Connection refused")
+        || message.contains("connection refused")
 }
 
 const MAX_AUTOMATIC_RECONNECT_ATTEMPTS: u8 = 5;
@@ -105,6 +117,9 @@ pub async fn run_connection(
     policy: Arc<NetPolicy>,
 ) {
     let mut reconnect = ReconnectBackoff::default();
+    // A closed direct app.port (os error 10061) falls back to the Facepunch
+    // relay once, if the profile has a Server ID and a Steam auth token.
+    let mut force_relay = false;
     loop {
         // Offline Mode: no socket at all. The manager aborts this task, this is
         // the safety net for a task that was already running.
@@ -115,7 +130,7 @@ pub async fn run_connection(
         let session_started = std::time::Instant::now();
         let mut connection_was_established = false;
         let mut retryable_error = true;
-        match session(&profile, &state, &mut rx, &event_tx, &policy).await {
+        match session(&profile, &state, &mut rx, &event_tx, &policy, force_relay).await {
             Ok(()) => {
                 // graceful exit only when command channel closed
                 if rx.is_closed() {
@@ -125,6 +140,8 @@ pub async fn run_connection(
             Err(e) => {
                 let message = e.to_string();
                 retryable_error = should_retry_connection_error(&message);
+                // Evaluate before `message` is moved into the shared state.
+                let direct_closed = direct_endpoint_is_closed(&message);
                 tracing::warn!(server = %profile.name, error = %message, "connection lost");
                 {
                     let mut s = state.write().unwrap();
@@ -135,6 +152,19 @@ pub async fn run_connection(
                     s.last_error = Some(message);
                 }
                 let _ = event_tx.send(client_events::Event::Disconnected(profile.name.clone()));
+                if !force_relay
+                    && direct_closed
+                    && profile.ip.as_deref().map(str::trim).is_some_and(|ip| !ip.is_empty())
+                    && companion_socket_auth(&profile).is_ok()
+                    && policy.allow(Action::ManualRequest)
+                {
+                    tracing::warn!(
+                        server = %profile.name,
+                        "direct Rust+ endpoint is closed, switching to the Facepunch relay"
+                    );
+                    force_relay = true;
+                    continue;
+                }
             }
         }
         if rx.is_closed() {
@@ -187,12 +217,18 @@ async fn session(
     rx: &mut mpsc::UnboundedReceiver<Command>,
     event_tx: &mpsc::UnboundedSender<client_events::Event>,
     policy: &NetPolicy,
+    force_relay: bool,
 ) -> anyhow::Result<()> {
     // Direct app.port connections remain available for servers that still
     // accept them. Current Facepunch companion sockets require a separate
     // Steam Rust+ Auth Token; PlayerToken is not a substitute.
+    let direct_ip = if force_relay {
+        None
+    } else {
+        profile.ip.as_deref().map(str::trim).filter(|s| !s.is_empty())
+    };
     let (url, direct, relay_auth) =
-        match profile.ip.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        match direct_ip {
             Some(ip) => {
                 let port = profile.port.unwrap_or(28082);
                 (format!("ws://{ip}:{port}"), true, None)
@@ -208,11 +244,13 @@ async fn session(
             "Origin",
             HeaderValue::from_static("https://app.playrust.com"),
         );
-        // Facepunch expects the raw Steam login token as the second subprotocol.
+        // Facepunch takes the Steam login token as the second subprotocol, base64url
+        // encoded: the raw token has `=`, `+` and `/`, which are not valid protocol
+        // tokens, and the socket then refuses the handshake with HTTP 401.
         let auth = relay_auth.as_deref().expect("relay auth was validated");
         req.headers_mut().insert(
             "Sec-WebSocket-Protocol",
-            HeaderValue::from_str(&format!("rustplus.auth.v1, {auth}"))?,
+            HeaderValue::from_str(&format!("rustplus.auth.v1, {}", base64_url(auth)))?,
         );
     }
 
@@ -230,7 +268,9 @@ async fn session(
     })?
     .map_err(|error| {
         let detail = error.to_string();
-        if !direct && detail.contains("403") {
+        if !direct && detail.contains("401") {
+            anyhow::anyhow!("Facepunch отверг Steam Rust+ Auth Token (HTTP 401). Токен истёк или относится к другому аккаунту; нажми «Настроить Rust+ через Steam», чтобы войти заново.")
+        } else if !direct && detail.contains("403") {
             anyhow::anyhow!("Facepunch отверг Steam Rust+ Auth Token (HTTP 403). Токен неверный или истёк; выполните новый вход через Steam и вставьте свежий токен.")
         } else if !direct && detail.contains("404") {
             anyhow::anyhow!("Facepunch не нашёл Server ID (HTTP 404). Проверьте GUID из pairing notification или выполните повторное спаривание сервера.")
@@ -289,6 +329,9 @@ async fn session(
     loop {
         tokio::select! {
             _ = tick.tick(), if policy.allow(Action::BackgroundPoll) => {
+                // Player counts, map and wipe info change during the day, so the
+                // server description is refreshed with the other live values.
+                send_req!(get_info, AppEmpty {}, "getInfo");
                 send_req!(get_map_markers, AppEmpty {}, "getMapMarkers");
                 send_req!(get_team_info, AppEmpty {}, "getTeamInfo");
                 send_req!(get_time, AppEmpty {}, "getTime");
@@ -545,6 +588,13 @@ fn companion_socket_auth(profile: &ServerProfile) -> Result<(String, String), St
     ))
 }
 
+/// Unpadded base64url (RFC 4648 §5) of the token bytes: the companion socket
+/// accepts the auth token only as a valid WebSocket subprotocol token.
+fn base64_url(value: &str) -> String {
+    use base64::Engine as _;
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(value.as_bytes())
+}
+
 /// Reads the JWT exp claim without treating an undecodable/non-JWT token as
 /// expired. Facepunch currently issues a JWT-like Steam login token.
 fn companion_auth_token_expiry(token: &str) -> Option<u64> {
@@ -614,6 +664,13 @@ mod companion_auth_tests {
     }
 
     #[test]
+    fn auth_token_is_sent_as_base64url_subprotocol() {
+        // `=` and `/` are not valid WebSocket protocol tokens; the socket answers 401.
+        assert_eq!(super::base64_url("a+b/c="), "YStiL2M9");
+        assert_eq!(super::base64_url("abc"), "YWJj");
+    }
+
+    #[test]
     fn jwt_expiration_is_read_from_payload() {
         assert_eq!(
             super::companion_auth_token_expiry("header.eyJleHAiOjEwMDAwMDB9.signature"),
@@ -625,8 +682,8 @@ mod companion_auth_tests {
 #[cfg(test)]
 mod safe_mode_tests {
     use super::{
-        background_polling_enabled, may_retry, should_reconnect, should_retry_connection_error,
-        ReconnectBackoff, MAX_AUTOMATIC_RECONNECT_ATTEMPTS,
+        background_polling_enabled, direct_endpoint_is_closed, may_retry, should_reconnect,
+        should_retry_connection_error, ReconnectBackoff, MAX_AUTOMATIC_RECONNECT_ATTEMPTS,
     };
     use crate::net_policy::{NetPolicy, NetworkMode};
     use std::time::Duration;
@@ -680,8 +737,21 @@ mod safe_mode_tests {
     fn permanent_auth_and_profile_errors_skip_retries() {
         assert!(!should_retry_connection_error("Steam Rust+ Auth Token истёк"));
         assert!(!should_retry_connection_error("Server ID (GUID) некорректен"));
+        assert!(!should_retry_connection_error("Facepunch HTTP 401"));
         assert!(!should_retry_connection_error("Facepunch HTTP 403"));
         assert!(!should_retry_connection_error("Facepunch HTTP 404"));
+    }
+
+    #[test]
+    fn only_a_closed_direct_endpoint_falls_back_to_the_relay() {
+        assert!(direct_endpoint_is_closed(
+            "Не удалось открыть прямое Rust+ соединение. Детали: IO error: No connection could be made because the target machine actively refused it. (os error 10061)"
+        ));
+        assert!(direct_endpoint_is_closed("Connection refused (os error 111)"));
+        // A working direct session that dropped, or a protocol error, stays direct.
+        assert!(!direct_endpoint_is_closed("connection reset by peer"));
+        assert!(!direct_endpoint_is_closed("Истекло время ожидания подключения Rust+"));
+        assert!(!direct_endpoint_is_closed("WebSocket protocol error"));
     }
 
     #[test]

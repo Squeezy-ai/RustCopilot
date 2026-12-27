@@ -10,3 +10,9 @@ RustCopilot.exe_extracted/
 app/src-tauri/WebView2Runtime/
 app/src-tauri/gen/
 app/src-tauri/webview2.cab
+
+# Build output of the Rust+ setup helper (dotnet publish).
+/app/rustplus-setup/bin/
+/app/rustplus-setup/obj/
+/app/src-tauri/resources/*.exe
+/app/src-tauri/resources/*.pdb
