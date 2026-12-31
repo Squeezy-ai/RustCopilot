@@ -12,7 +12,16 @@
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="RustPlusApi.Fcm.Registration" Version="2.0.0-beta.12" />
+    <!-- Vendored projects live under this folder and compile on their own. -->
+    <Compile Remove="vendor\**" />
+    <EmbeddedResource Remove="vendor\**" />
+    <None Remove="vendor\**" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Vendored from HandyS11/RustPlusApi (MIT) at 2.0.0-beta.12 (commit 1bc4556) and patched:
+         the Steam login reuses one persistent browser profile (RUSTCOPILOT_STEAM_PROFILE_DIR),
+         so the login browser opens already signed in to Steam. -->
+    <ProjectReference Include="vendor\RustPlusApi.Fcm.Registration\RustPlusApi.Fcm.Registration.csproj" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.0" />
   </ItemGroup>
 </Project>

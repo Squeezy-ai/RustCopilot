@@ -4,6 +4,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod alerts;
+mod audio_booster;
 mod bot;
 mod cameras;
 mod chat_commands;
@@ -72,6 +73,8 @@ pub struct AppState {
     pub seen_explosions: Mutex<std::collections::HashSet<(String, u32)>>,
     /// Последнее состояние сигнализаций: (сервер, entity id).
     pub alarm_states: Mutex<std::collections::HashMap<(String, u32), bool>>,
+    /// Аудио-бустер: усиление звука системы.
+    pub audio_booster: audio_booster::AudioBooster,
 }
 
 fn data_file(name: &str) -> std::path::PathBuf {
@@ -130,6 +133,7 @@ impl AppState {
             enemy_states: Mutex::new(std::collections::HashMap::new()),
             seen_explosions: Mutex::new(std::collections::HashSet::new()),
             alarm_states: Mutex::new(std::collections::HashMap::new()),
+            audio_booster: audio_booster::AudioBooster::new(),
         }
     }
 }
@@ -256,12 +260,14 @@ fn finish_rustplus_setup_process(app: &AppHandle, pid: u32) {
     let _ = process.child.kill();
     let code = process.child.wait().ok().and_then(|status| status.code());
     drop(process);
-    if mode == "--pair-existing" && code != Some(2) {
-        // The background listener ended without a pairing (network drop, helper
-        // failure). Without a new listener the next server would never be
-        // picked up. A failed helper is retried more slowly so a broken setup
-        // does not turn into a stream of error messages. Code 2 is a cancel by
-        // the user, which is respected.
+    // Успешный явный `--setup` (код 0) сам перевзводит слушатель событием
+    // `paired`; код 2 — отмена пользователем, её уважаем. Во всех остальных
+    // случаях (обрыв сети, ошибка helper'а, неудачный явный вход через Steam)
+    // фоновое ожидание нужно вернуть, иначе следующий сервер уже не поймается.
+    let paired_ok = code == Some(0) && mode != "--pair-existing";
+    if code != Some(2) && !paired_ok {
+        // A failed helper is retried more slowly so a broken setup does not
+        // turn into a stream of error messages.
         let delay = if code == Some(1) { 60 } else { 5 };
         rearm_rustplus_pairing_listener(app.clone(), std::time::Duration::from_secs(delay));
     }
@@ -751,6 +757,43 @@ fn start_rustplus_setup(
     reuse_registration: bool,
 ) -> Result<String, String> {
     let mode = if reuse_registration { "--pair-existing" } else { "--setup" };
+    launch_rustplus_setup(app, &state, mode)
+}
+
+/// Состояние готовности Rust+ для плашки «Подключение в один клик».
+#[derive(serde::Serialize)]
+struct RustPlusSetupState {
+    /// Есть ли сохранённая регистрация FCM (Steam уже связывался).
+    registered: bool,
+    /// Текущий режим helper'а: `--pair-existing`, `--setup`, `--diagnose` или null.
+    mode: Option<String>,
+}
+
+/// Только читает слот, не забирая процесс: иначе поток чтения helper'а не
+/// увидит свой PID и не перевзведёт фоновое ожидание сопряжения.
+#[tauri::command]
+fn rustplus_setup_state(state: State<AppState>) -> RustPlusSetupState {
+    let mode = state
+        .rustplus_setup
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(|process| process.mode.clone());
+    RustPlusSetupState {
+        registered: rustplus_registration_exists(),
+        mode,
+    }
+}
+
+/// Одна кнопка «Подключить сервер»: если Steam уже связан, сразу ждём
+/// Pair with Server из игры; иначе запускаем полный вход через Steam.
+#[tauri::command]
+fn quick_connect_rustplus(app: AppHandle, state: State<AppState>) -> Result<String, String> {
+    let mode = if rustplus_registration_exists() {
+        "--pair-existing"
+    } else {
+        "--setup"
+    };
     launch_rustplus_setup(app, &state, mode)
 }
 
@@ -1478,8 +1521,29 @@ fn get_color_cfg() -> ColorCfg {
     cfg
 }
 
+/// Magnification API работает только из потока с очередью сообщений (главный
+/// поток окна): с фонового потока `MagSetFullscreenColorEffect` возвращает
+/// ERROR_NOT_READY (21). Поэтому применение фильтра выполняем на главном потоке.
+fn on_main_thread<R: Send + 'static>(
+    app: &AppHandle,
+    f: impl FnOnce() -> R + Send + 'static,
+) -> Result<R, String> {
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    app.run_on_main_thread(move || {
+        let _ = tx.send(f());
+    })
+    .map_err(|e| format!("Не удалось передать задачу в главный поток: {e}"))?;
+    rx.recv()
+        .map_err(|_| "Главный поток не ответил на запрос применения фильтра".to_string())
+}
+
 #[tauri::command]
-fn set_color_cfg(cfg: ColorCfg) -> Result<(), String> {
+async fn set_color_cfg(app: AppHandle, cfg: ColorCfg) -> Result<(), String> {
+    let _guard = COLOR_LOCK.lock().await;
+    on_main_thread(&app, move || set_color_cfg_locked(cfg))?
+}
+
+fn set_color_cfg_locked(cfg: ColorCfg) -> Result<(), String> {
     apply_color_cfg_now(&cfg)?;
     save_json("color.json", &cfg);
     Ok(())
@@ -1489,13 +1553,35 @@ fn apply_color_cfg_now(cfg: &ColorCfg) -> Result<(), String> {
     apply_color_params(&resolve_params(cfg))
 }
 
+/// Сериализует применения фильтра: слайдеры ночного режима и глобальной
+/// коррекции могут прийти одновременно, а Magnification API не любит
+/// параллельные вызовы.
+static COLOR_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+/// true, если экран точно совпадает с APPLIED_COLOR (последнее применение
+/// прошло успешно). После неудачного сброса при старте — false.
+static COLOR_SYNCED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 fn apply_color_params(p: &ColorParams) -> Result<(), String> {
-    // Сначала гамма: если драйвер/API отклонил — не сохраняем настройки.
-    apply_color_ramp_params(p)?;
+    use std::sync::atomic::Ordering;
+    let prev = applied_color();
+    // Повторное применение того же состояния не гоняем через API: лишние
+    // вызовы Magnification API могут быть отклонены (Win32 87).
+    if COLOR_SYNCED.load(Ordering::SeqCst) && prev == *p {
+        return Ok(());
+    }
+    // Сначала матрица (насыщенность, контраст, яркость, тепло), потом гамма.
+    // Если матрицу отклонили — экран не меняем вообще.
     apply_color_matrix(p)?;
+    if let Err(e) = apply_color_ramp_params(p) {
+        // Откатываем матрицу, чтобы не оставить половинчатый эффект.
+        let _ = apply_color_matrix(&prev);
+        return Err(e);
+    }
     if let Ok(mut applied) = APPLIED_COLOR.lock() {
         *applied = *p;
     }
+    COLOR_SYNCED.store(true, Ordering::SeqCst);
     Ok(())
 }
 
@@ -1506,20 +1592,33 @@ fn applied_color() -> ColorParams {
 /// Smooth on/off and slider changes: about 250 ms from the current state to
 /// the new one, so the screen does not jump.
 #[tauri::command]
-async fn fade_color_cfg(cfg: ColorCfg) -> Result<(), String> {
+async fn fade_color_cfg(app: AppHandle, cfg: ColorCfg) -> Result<(), String> {
+    let _guard = COLOR_LOCK.lock().await;
+    fade_color_cfg_locked(app, cfg).await
+}
+
+async fn fade_color_cfg_locked(app: AppHandle, cfg: ColorCfg) -> Result<(), String> {
+    use std::sync::atomic::Ordering;
     // Переход начинается с того, что сейчас на экране, а не из файла:
     // после неудачного сохранения картинка иначе прыгает.
     let from = applied_color();
     let to = resolve_params(&cfg);
-    const STEPS: u32 = 12;
+    if from == to && COLOR_SYNCED.load(Ordering::SeqCst) {
+        // Уже на экране — не дёргаем API лишний раз, только сохраняем.
+        save_json("color.json", &cfg);
+        return Ok(());
+    }
+    // 6 шагов вместо 12: меньше вызовов Magnification API за один переход.
+    const STEPS: u32 = 6;
     for step in 1..=STEPS {
         let t = step as f32 / STEPS as f32;
-        if let Err(e) = apply_color_params(&lerp_params(from, to, t)) {
+        let params = lerp_params(from, to, t);
+        if let Err(e) = on_main_thread(&app, move || apply_color_params(&params)) {
             // Не оставлять экран на середине перехода.
-            let _ = apply_color_params(&from);
+            let _ = on_main_thread(&app, move || apply_color_params(&from));
             return Err(e);
         }
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        tokio::time::sleep(std::time::Duration::from_millis(35)).await;
     }
     save_json("color.json", &cfg);
     Ok(())
@@ -1532,13 +1631,18 @@ const NIGHT_PRESETS: &[(&str, f32, f32, f32, f32, &str)] = &[
 ];
 
 #[tauri::command]
-fn set_night_preset(preset: String) -> Result<String, String> {
+async fn set_night_preset(app: AppHandle, preset: String) -> Result<String, String> {
+    let _guard = COLOR_LOCK.lock().await;
+    on_main_thread(&app, move || set_night_preset_locked(preset))?
+}
+
+fn set_night_preset_locked(preset: String) -> Result<String, String> {
     let mut cfg: ColorCfg = load_json("color.json");
     if preset == "custom" {
         // Keep the user values and just enable the mode.
         cfg.enabled = true;
         cfg.vision_preset = "night_custom".into();
-        set_color_cfg(cfg)?;
+        set_color_cfg_locked(cfg)?;
         return Ok("🌙 Custom — ваши значения".into());
     }
     let Some((name, intensity, warmth, bri, con, msg)) =
@@ -1555,14 +1659,19 @@ fn set_night_preset(preset: String) -> Result<String, String> {
     cfg.gamma = 1.3;
     cfg.saturation = 1.0;
     cfg.vision_preset = format!("night_{name}");
-    set_color_cfg(cfg)?;
+    set_color_cfg_locked(cfg)?;
     Ok(format!("Активен режим: {msg}"))
 }
 
 /// Пресеты V-Vision: насыщенность + контраст + яркость через Magnification API
 /// и гамма через гамма-рамп видеокарты — всё применяется вместе.
 #[tauri::command]
-fn set_vision_preset(preset: String) -> Result<String, String> {
+async fn set_vision_preset(app: AppHandle, preset: String) -> Result<String, String> {
+    let _guard = COLOR_LOCK.lock().await;
+    on_main_thread(&app, move || set_vision_preset_locked(preset))?
+}
+
+fn set_vision_preset_locked(preset: String) -> Result<String, String> {
     // (имя, насыщенность, контраст, яркость, гамма, описание)
     let presets: &[(&str, f32, f32, f32, f32, f32, f32, &str)] = &[
         // (имя, насыщенность, контраст, яркость, гамма, intensity, warmth, описание)
@@ -1587,7 +1696,7 @@ fn set_vision_preset(preset: String) -> Result<String, String> {
         intensity: *intensity,
         warmth: *warmth,
     };
-    set_color_cfg(cfg)?;
+    set_color_cfg_locked(cfg)?;
     Ok(format!("Активен режим: {msg}"))
 }
 
@@ -1734,18 +1843,48 @@ fn apply_color_matrix(p: &ColorParams) -> Result<(), String> {
     use windows::Win32::UI::Magnification::{
         MagInitialize, MagSetFullscreenColorEffect, MAGCOLOREFFECT,
     };
-    unsafe {
-        if !MagInitialize().as_bool() {
-            return Err("Не удалось инициализировать Magnification API".into());
+    // Windows иногда отвечает ERROR_NOT_READY (21), например сразу после
+    // входа в систему, запуска игры или смены её режима экрана. Это
+    // временное состояние — несколько коротких повторов его переживают.
+    const ATTEMPTS: u32 = 8;
+    let effect = MAGCOLOREFFECT {
+        transform: build_color_matrix(p),
+    };
+    let mut last_code = 0u32;
+    for attempt in 1..=ATTEMPTS {
+        unsafe {
+            if !MagInitialize().as_bool() {
+                last_code = windows::Win32::Foundation::GetLastError().0;
+                if last_code == 21 && attempt < ATTEMPTS {
+                    std::thread::sleep(std::time::Duration::from_millis(120));
+                    continue;
+                }
+                return Err(format!(
+                    "Не удалось инициализировать Magnification API (код Windows {last_code})"
+                ));
+            }
+            if MagSetFullscreenColorEffect(&effect).as_bool() {
+                return Ok(());
+            }
+            last_code = windows::Win32::Foundation::GetLastError().0;
         }
-        let effect = MAGCOLOREFFECT {
-            transform: build_color_matrix(p),
-        };
-        if !MagSetFullscreenColorEffect(&effect).as_bool() {
-            return Err("Magnification API отклонил цветовую матрицу".into());
+        if last_code != 21 || attempt == ATTEMPTS {
+            break;
         }
+        std::thread::sleep(std::time::Duration::from_millis(120));
     }
-    Ok(())
+    if last_code == 21 {
+        return Err(format!(
+            "Magnification API отклонил цветовую матрицу (код Windows 21: устройство не готово). \
+             Windows ещё не готов менять цветовой фильтр: попробуйте применить настройку \
+             ещё раз через пару секунд"
+        ));
+    }
+    Err(format!(
+        "Magnification API отклонил цветовую матрицу (код Windows {last_code}). \
+         Windows сейчас не принимает изменение цветового фильтра: \
+         перезапустите игру в режиме «Оконный без рамки» или перезагрузите ПК"
+    ))
 }
 
 /// Convert an 8-bit ramp index to the full 16-bit Windows gamma-ramp range.
@@ -1946,9 +2085,17 @@ mod gamma_ramp_tests {
     }
 }
 
-/// Применяет гамма-рамп ко всем активным мониторам.
-fn apply_color_ramp(cfg: &ColorCfg) -> Result<(), String> {
-    apply_color_ramp_params(&resolve_params(cfg))
+/// Сброс фильтра в нейтраль (старт/выход приложения). Если Windows принял
+/// нейтральную матрицу, отмечаем, что экран синхронизирован с APPLIED_COLOR.
+fn reset_color_to_neutral() {
+    use std::sync::atomic::Ordering;
+    let _ = apply_color_ramp_params(&NEUTRAL_PARAMS);
+    if apply_color_matrix(&NEUTRAL_PARAMS).is_ok() {
+        if let Ok(mut applied) = APPLIED_COLOR.lock() {
+            *applied = NEUTRAL_PARAMS;
+        }
+        COLOR_SYNCED.store(true, Ordering::SeqCst);
+    }
 }
 
 fn apply_color_ramp_params(p: &ColorParams) -> Result<(), String> {
@@ -2387,7 +2534,7 @@ fn set_entity(state: State<AppState>, id: u32, value: bool) -> Result<(), String
 }
 
 #[tauri::command]
-fn track_player(state: State<AppState>, app: AppHandle, input: String) -> Result<u64, String> {
+fn track_player(state: State<AppState>, app: AppHandle, input: String) -> Result<String, String> {
     let id = enemies::parse_player_input(&input)
         .ok_or("Нужен 17-значный SteamID64 или ссылка BattleMetrics")?;
     {
@@ -2402,7 +2549,9 @@ fn track_player(state: State<AppState>, app: AppHandle, input: String) -> Result
     if state.policy.allow(Action::TrackerManual) {
         state.runtime.spawn(poll_watchers_once(app));
     }
-    Ok(id)
+    // SteamID64 не помещается в JS-number (2^53), поэтому возвращаем строкой,
+    // иначе UI показал бы искажённый последний разряд.
+    Ok(id.to_string())
 }
 
 #[tauri::command]
@@ -3187,6 +3336,8 @@ fn main() {
             test_telegram,
             detect_game_server,
             start_rustplus_setup,
+            rustplus_setup_state,
+            quick_connect_rustplus,
             diagnose_rustplus_setup,
             submit_rustplus_login_address,
             cancel_rustplus_setup,
@@ -3195,6 +3346,11 @@ fn main() {
             profile_save,
             profile_load,
             profile_delete,
+            audio_boost_start,
+            audio_boost_devices,
+            audio_boost_stop,
+            audio_boost_set_gain,
+            audio_boost_status,
         ])
         .setup(|app| {
             spawn_background(app.handle().clone());
@@ -3202,8 +3358,7 @@ fn main() {
             arm_rustplus_pairing_listener(app.handle().clone(), std::time::Duration::from_secs(6));
             // Если прошлая сессия завершилась аварийно (например, процесс убили),
             // гамма-рамп или цветовая матрица могли остаться применёнными — сбрасываем.
-            let _ = apply_color_ramp(&ColorCfg::default());
-            let _ = apply_color_matrix(&NEUTRAL_PARAMS);
+            reset_color_to_neutral();
             // Восстановить прицел, если был включён в прошлой сессии.
             let cfg: CrosshairCfg = load_json("crosshair.json");
             if cfg.enabled {
@@ -3216,10 +3371,41 @@ fn main() {
                 .run(|_app, event| {
             // При выходе вернуть глобальные цвета и матрицу в норму.
             if let tauri::RunEvent::Exit = event {
-                let _ = apply_color_ramp(&ColorCfg::default());
-                let _ = apply_color_matrix(&NEUTRAL_PARAMS);
+                reset_color_to_neutral();
+                let _ = _app.try_state::<AppState>().map(|s| s.audio_booster.stop());
             }
         });
+}
+
+// ---------- Аудио-бустер ----------
+
+#[tauri::command]
+fn audio_boost_start(
+    state: tauri::State<'_, AppState>,
+    gain: f32,
+    device: Option<String>,
+) -> Result<audio_booster::AudioBoostStatus, String> {
+    state.audio_booster.start(gain, device)
+}
+
+#[tauri::command]
+fn audio_boost_devices() -> Result<Vec<audio_booster::AudioDeviceInfo>, String> {
+    audio_booster::list_output_devices()
+}
+
+#[tauri::command]
+fn audio_boost_stop(state: tauri::State<'_, AppState>) {
+    state.audio_booster.stop();
+}
+
+#[tauri::command]
+fn audio_boost_set_gain(state: tauri::State<'_, AppState>, gain: f32) {
+    state.audio_booster.set_gain(gain);
+}
+
+#[tauri::command]
+fn audio_boost_status(state: tauri::State<'_, AppState>) -> audio_booster::AudioBoostStatus {
+    state.audio_booster.status()
 }
 
 #[cfg(test)]

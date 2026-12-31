@@ -3,25 +3,40 @@
    Loaded after glass.css. Every rule is scoped to html.lg-on, so
    the normal themes stay exactly as they are when the mode is off.
 
-   The glass is see-through on purpose: the Tauri window is fully
-   transparent (no native Acrylic/blur, so the desktop stays sharp),
-   the page paints no colour of its own, and the panels are a thin
-   milky film with a bright specular rim, the way the reference glass
-   tiles look.
+   The Tauri window is truly transparent and no native blur is used: Windows'
+   acrylic / DWM backdrops render as an opaque fill when "Transparency effects"
+   are off, hiding the desktop. The page paints only translucent CSS layers, so
+   other applications and the desktop stay visible THROUGH the whole window.
+   The panes add a milky film with a bright specular rim, the way the reference
+   glass tiles look.
 
    State lives on <html>:
      html.lg-on                          mode is on
      html[data-glass-tint=dark|light|clear]
      html[data-glass-icons=on|off]
-   Runtime values set by liquid-glass.js:
-     --lg-blur   0..40px   (backdrop blur radius)
-     --lg-liquid 0..1      (drives edge / highlight intensity)
+   Runtime values set by liquid-glass.js (both sliders are strong):
+     --lg-liquid 0..1      "Жидкий эффект": drives the glossy sheen, inner/outer
+                           glow and rim brightness of the glass panes.
+     --lg-frost  0..1      "Размытие": density of the whole-window translucent
+                           veil (0.0 almost clear .. 1.0 dense) + milky frost on
+                           panes and the backdrop blur radius inside the page.
+     --lg-blur   0..40px   backdrop blur radius (also from the frost slider)
+     --lg-glow   0..1      "Свечение кромки": rim brightness + inner/outer glow.
+     --lg-depth  0..1      "Тонировка стекла": strength of the tint veil.
+     --lg-radius 0..36px   "Скругление": corner radius of panes and controls.
    ============================================================= */
 
 /* ---------- defaults: smoky clear glass (the reference look) ---------- */
 html.lg-on {
   --lg-blur: 18px;
   --lg-liquid: .55;
+  --lg-frost: .45;
+  --lg-glow: .55;
+  --lg-depth: .40;
+  /* rim brightness: base alpha + how much "Жидкий эффект" (--lg-liquid) adds,
+     the sum is scaled by "Свечение кромки" (--lg-glow) */
+  --lg-rim-a: .34;
+  --lg-rim-k: .40;
   --lg-sat: 140%;
   --lg-bright: 1.03;
   --lg-radius: 22px;
@@ -45,7 +60,11 @@ html.lg-on {
     inset 0 -1px 0 rgba(255, 255, 255, .30),
     inset 0 0 18px rgba(255, 255, 255, .08);
   --lg-field: rgba(255, 255, 255, .12);
-  --lg-veil: rgba(8, 12, 22, .24);
+  /* the veil grows with "Размытие" (--lg-frost) and "Тонировка" (--lg-depth) */
+  --lg-veil-rgb: 8, 12, 22;
+  --lg-veil-a: .04;
+  --lg-veil-k: .24;
+  --lg-veil-d: .30;
   --lg-ico-bg: rgba(255, 255, 255, .14);
   --lg-ico-edge: rgba(255, 255, 255, .32);
   --lg-text-shadow: 0 1px 2px rgba(0, 0, 0, .42), 0 0 10px rgba(0, 0, 0, .14);
@@ -82,7 +101,12 @@ html.lg-on[data-glass-tint="light"] {
     inset 0 -1px 0 rgba(255, 255, 255, .55),
     inset 0 0 18px rgba(255, 255, 255, .18);
   --lg-field: rgba(255, 255, 255, .42);
-  --lg-veil: rgba(255, 255, 255, .16);
+  --lg-rim-a: .52;
+  --lg-rim-k: .36;
+  --lg-veil-rgb: 255, 255, 255;
+  --lg-veil-a: .03;
+  --lg-veil-k: .26;
+  --lg-veil-d: .34;
   --lg-ico-bg: rgba(255, 255, 255, .52);
   --lg-ico-edge: rgba(255, 255, 255, .80);
   --lg-text-shadow: none;
@@ -125,7 +149,12 @@ html.lg-on[data-glass-tint="clear"] {
     inset -1px 0 0 rgba(255, 255, 255, .14),
     inset 0 -1px 0 rgba(255, 255, 255, .22);
   --lg-field: rgba(255, 255, 255, .09);
-  --lg-veil: rgba(8, 12, 22, .14);
+  --lg-rim-a: .30;
+  --lg-rim-k: .44;
+  --lg-veil-rgb: 8, 12, 22;
+  --lg-veil-a: .02;
+  --lg-veil-k: .18;
+  --lg-veil-d: .16;
   color-scheme: dark;
 }
 
@@ -136,9 +165,49 @@ html.lg-on body {
   background-color: transparent !important;
   background-image: none !important;
 }
-/* A very thin veil only keeps light text readable over bright desktops. */
-html.lg-on body { background: var(--lg-veil) !important; text-shadow: var(--lg-text-shadow); }
+/* The veil keeps light text readable and gets thicker as the glass gets muddier
+   or more tinted. */
+html.lg-on body {
+  background: rgba(var(--lg-veil-rgb), calc(var(--lg-veil-a) + var(--lg-frost) * var(--lg-veil-k) + var(--lg-depth) * var(--lg-veil-d))) !important;
+  text-shadow: var(--lg-text-shadow);
+}
 html.lg-on input, html.lg-on textarea, html.lg-on select { text-shadow: none; }
+
+/* Whole-window light layers on top of everything (pointer-events: none), so
+   every slider changes the ENTIRE app window, not only the panes:
+   body::before — liquid sheen across the whole window ("Жидкий эффект")
+   body::after  — glowing rim + inner glow around the whole window edge
+                  ("Свечение кромки") */
+html.lg-on body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: 9990;
+  pointer-events: none;
+  background:
+    linear-gradient(112deg,
+      rgba(255, 255, 255, calc(var(--lg-liquid) * .32)) 0%,
+      rgba(255, 255, 255, calc(var(--lg-liquid) * .12)) 12%,
+      rgba(255, 255, 255, 0) 30%,
+      rgba(255, 255, 255, 0) 68%,
+      rgba(255, 255, 255, calc(var(--lg-liquid) * .10)) 86%,
+      rgba(255, 255, 255, calc(var(--lg-liquid) * .28)) 100%),
+    radial-gradient(60% 42% at 8% 0%, rgba(255, 255, 255, calc(var(--lg-liquid) * .22)), rgba(255, 255, 255, 0) 70%);
+}
+html.lg-on body::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: 9991;
+  pointer-events: none;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, calc(var(--lg-glow) * .55)),
+    inset 0 2px 0 rgba(255, 255, 255, calc(var(--lg-glow) * .55)),
+    inset 0 -2px 0 rgba(255, 255, 255, calc(var(--lg-glow) * .25)),
+    inset 2px 0 0 rgba(255, 255, 255, calc(var(--lg-glow) * .35)),
+    inset -2px 0 0 rgba(255, 255, 255, calc(var(--lg-glow) * .20)),
+    inset 0 0 calc(var(--lg-glow) * 46px) rgba(255, 255, 255, calc(var(--lg-glow) * .30));
+}
 
 /* The old animated purple wallpaper is not used any more: it hid the desktop. */
 .lg-ambient { display: none !important; }
@@ -147,7 +216,9 @@ html.lg-on input, html.lg-on textarea, html.lg-on select { text-shadow: none; }
 /* ---------- shell ---------- */
 html.lg-on .sidebar {
   background:
-    linear-gradient(185deg, rgba(255, 255, 255, .18), rgba(255, 255, 255, .04) 38%, rgba(255, 255, 255, .10));
+    linear-gradient(115deg, rgba(255, 255, 255, calc(var(--lg-liquid) * .26)) 0%, rgba(255, 255, 255, 0) 34%, rgba(255, 255, 255, 0) 74%, rgba(255, 255, 255, calc(var(--lg-liquid) * .12)) 100%),
+    linear-gradient(185deg, rgba(255, 255, 255, .18), rgba(255, 255, 255, .04) 38%, rgba(255, 255, 255, .10)),
+    linear-gradient(180deg, rgba(255, 255, 255, calc(var(--lg-frost) * .30)), rgba(255, 255, 255, calc(var(--lg-frost) * .18)));
   border-right: 1px solid var(--lg-edge-soft);
   box-shadow: inset -1px 0 0 rgba(255, 255, 255, .10);
   backdrop-filter: blur(calc(var(--lg-blur) + 4px)) saturate(var(--lg-sat));
@@ -184,14 +255,19 @@ html.lg-on .status-box {
 }
 
 html.lg-on .topbar {
-  background: linear-gradient(180deg, rgba(255, 255, 255, .12), rgba(255, 255, 255, .03));
+  background:
+    linear-gradient(110deg, rgba(255, 255, 255, calc(var(--lg-liquid) * .20)) 0%, rgba(255, 255, 255, 0) 30%, rgba(255, 255, 255, 0) 78%, rgba(255, 255, 255, calc(var(--lg-liquid) * .10)) 100%),
+    linear-gradient(180deg, rgba(255, 255, 255, .12), rgba(255, 255, 255, .03)),
+    linear-gradient(180deg, rgba(255, 255, 255, calc(var(--lg-frost) * .24)), rgba(255, 255, 255, calc(var(--lg-frost) * .14)));
   border-bottom: 1px solid var(--lg-edge-soft);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .40), 0 6px 18px rgba(8, 12, 22, .12);
   backdrop-filter: blur(calc(var(--lg-blur) + 4px)) saturate(var(--lg-sat));
   -webkit-backdrop-filter: blur(calc(var(--lg-blur) + 4px)) saturate(var(--lg-sat));
 }
 html.lg-on .topbar-chip {
-  background: var(--lg-fill);
+  background:
+    linear-gradient(rgba(255, 255, 255, calc(var(--lg-frost) * .22)), rgba(255, 255, 255, calc(var(--lg-frost) * .22))),
+    var(--lg-fill);
   border-color: var(--lg-edge-soft);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35);
 }
@@ -200,17 +276,35 @@ html.lg-on .topbar-chip {
 html.lg-on .card {
   position: relative;
   border-radius: var(--lg-radius);
-  border: 1px solid var(--lg-edge-soft);
+  border: 1px solid rgba(255, 255, 255, calc((var(--lg-rim-a) + var(--lg-liquid) * var(--lg-rim-k)) * (.35 + var(--lg-glow) * 1.3)));
+  /* layers, top to bottom:
+     (1) liquid sheen — grows with "Жидкий эффект" (--lg-liquid)
+     (2) milky frost — grows with "Мутность стекла" (--lg-frost)
+     (3) base film with a light top and a bounced bottom edge */
   background:
+    linear-gradient(115deg, rgba(255, 255, 255, calc(var(--lg-liquid) * .46)) 0%, rgba(255, 255, 255, calc(var(--lg-liquid) * .14)) 16%, rgba(255, 255, 255, 0) 38%, rgba(255, 255, 255, 0) 68%, rgba(255, 255, 255, calc(var(--lg-liquid) * .22)) 100%),
+    linear-gradient(160deg, rgba(255, 255, 255, calc(var(--lg-frost) * .34)), rgba(255, 255, 255, calc(var(--lg-frost) * .22))),
     linear-gradient(155deg, var(--lg-fill-a) 0%, var(--lg-fill-b) 20%, rgba(255, 255, 255, 0) 46%, var(--lg-fill-b) 74%, var(--lg-fill-c) 100%);
-  box-shadow: var(--lg-shadow), var(--lg-inner), inset 0 0 calc(var(--lg-liquid) * 26px) rgba(255, 255, 255, calc(var(--lg-liquid) * .10));
+  box-shadow:
+    var(--lg-shadow),
+    var(--lg-inner),
+    inset 0 1px 0 rgba(255, 255, 255, calc(.25 + var(--lg-glow) * .65)),
+    0 0 calc(var(--lg-glow) * 24px) rgba(255, 255, 255, calc(var(--lg-glow) * .26)),
+    inset 0 0 calc(var(--lg-liquid) * 54px) rgba(255, 255, 255, calc(var(--lg-liquid) * .30 * (.25 + var(--lg-glow) * 1.5))),
+    0 0 calc(var(--lg-liquid) * 28px) rgba(255, 255, 255, calc(var(--lg-liquid) * .20 * (.25 + var(--lg-glow) * 1.5)));
   backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-sat));
   -webkit-backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-sat));
   transition: border-color .2s cubic-bezier(.22, .75, .3, 1), box-shadow .2s cubic-bezier(.22, .75, .3, 1), transform .2s cubic-bezier(.22, .75, .3, 1);
 }
 html.lg-on .card:hover {
   border-color: var(--lg-edge);
-  box-shadow: 0 18px 40px rgba(8, 12, 22, .26), var(--lg-inner), inset 0 0 calc(var(--lg-liquid) * 26px) rgba(255, 255, 255, calc(var(--lg-liquid) * .10));
+  box-shadow:
+    0 18px 40px rgba(8, 12, 22, .26),
+    var(--lg-inner),
+    inset 0 1px 0 rgba(255, 255, 255, calc(.25 + var(--lg-glow) * .65)),
+    0 0 calc(var(--lg-glow) * 24px) rgba(255, 255, 255, calc(var(--lg-glow) * .26)),
+    inset 0 0 calc(var(--lg-liquid) * 54px) rgba(255, 255, 255, calc(var(--lg-liquid) * .30 * (.25 + var(--lg-glow) * 1.5))),
+    0 0 calc(var(--lg-liquid) * 28px) rgba(255, 255, 255, calc(var(--lg-liquid) * .20 * (.25 + var(--lg-glow) * 1.5)));
 }
 html.lg-on .card > h3:first-child {
   border-bottom: 1px solid var(--lg-line);
@@ -221,7 +315,9 @@ html.lg-on h2 { border-bottom-color: var(--lg-line); }
 html.lg-on input,
 html.lg-on select,
 html.lg-on textarea {
-  background: var(--lg-field);
+  background:
+    linear-gradient(rgba(255, 255, 255, calc(var(--lg-frost) * .22)), rgba(255, 255, 255, calc(var(--lg-frost) * .22))),
+    var(--lg-field);
   border: 1px solid var(--lg-edge-soft);
   border-radius: var(--lg-radius-sm);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .28), inset 0 -1px 0 rgba(0, 0, 0, .08);
@@ -268,7 +364,9 @@ html.lg-on button.primary:hover {
 }
 html.lg-on button.primary:active { transform: translateY(1px) scale(.99); }
 html.lg-on button.secondary {
-  background: linear-gradient(180deg, rgba(255, 255, 255, .18), rgba(255, 255, 255, .05));
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, .18), rgba(255, 255, 255, .05)),
+    linear-gradient(180deg, rgba(255, 255, 255, calc(var(--lg-frost) * .22)), rgba(255, 255, 255, calc(var(--lg-frost) * .12)));
   border: 1px solid var(--lg-edge-soft);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .45), 0 4px 12px rgba(8, 12, 22, .14);
 }
@@ -278,7 +376,9 @@ html.lg-on button.secondary:hover {
 }
 
 html.lg-on .switch-item {
-  background: linear-gradient(180deg, rgba(255, 255, 255, .12), rgba(255, 255, 255, .035));
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, .12), rgba(255, 255, 255, .035)),
+    linear-gradient(180deg, rgba(255, 255, 255, calc(var(--lg-frost) * .22)), rgba(255, 255, 255, calc(var(--lg-frost) * .12)));
   border: 1px solid var(--lg-edge-soft);
   border-radius: 16px;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35);
@@ -328,7 +428,9 @@ html.lg-on .result-box,
 html.lg-on .raid-resources .rr,
 html.lg-on .dossier-panel,
 html.lg-on .chat-box {
-  background: linear-gradient(170deg, rgba(255, 255, 255, .14), rgba(255, 255, 255, .035) 62%);
+  background:
+    linear-gradient(170deg, rgba(255, 255, 255, .14), rgba(255, 255, 255, .035) 62%),
+    linear-gradient(180deg, rgba(255, 255, 255, calc(var(--lg-frost) * .26)), rgba(255, 255, 255, calc(var(--lg-frost) * .16)));
   border: 1px solid var(--lg-edge-soft);
   border-radius: var(--lg-radius-sm);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .38), 0 4px 14px rgba(8, 12, 22, .10);
@@ -340,7 +442,9 @@ html.lg-on .about-dev:hover,
 html.lg-on .cctv-item:hover,
 html.lg-on .device-item:hover {
   border-color: var(--lg-edge);
-  background: linear-gradient(170deg, rgba(255, 255, 255, .20), rgba(255, 255, 255, .06) 62%);
+  background:
+    linear-gradient(170deg, rgba(255, 255, 255, .20), rgba(255, 255, 255, .06) 62%),
+    linear-gradient(180deg, rgba(255, 255, 255, calc(var(--lg-frost) * .26)), rgba(255, 255, 255, calc(var(--lg-frost) * .16)));
 }
 html.lg-on .theme-tile.active {
   border-color: var(--accent);
@@ -359,7 +463,7 @@ html.lg-on .hsel-btn {
 html.lg-on .hsel-panel {
   background:
     linear-gradient(180deg, rgba(255, 255, 255, .20), rgba(255, 255, 255, .06) 40%),
-    rgba(120, 132, 152, .28);
+    rgba(120, 132, 152, calc(.28 + var(--lg-frost) * .34));
   border: 1px solid var(--lg-edge);
   border-radius: var(--lg-radius-sm);
   box-shadow: 0 20px 44px rgba(4, 8, 16, .34), inset 0 1px 0 rgba(255, 255, 255, .42);
@@ -376,7 +480,7 @@ html.lg-on .hsel-opt:hover { background: rgba(255, 255, 255, .16); }
 html.lg-on .toast {
   background:
     linear-gradient(180deg, rgba(255, 255, 255, .22), rgba(255, 255, 255, .06)),
-    rgba(120, 132, 152, .30);
+    rgba(120, 132, 152, calc(.30 + var(--lg-frost) * .34));
   border: 1px solid var(--lg-edge);
   border-radius: var(--lg-radius-sm);
   box-shadow: 0 18px 40px rgba(4, 8, 16, .34), inset 0 1px 0 rgba(255, 255, 255, .45);
@@ -466,68 +570,93 @@ html.lg-on[data-glass-icons="on"] .nav-btn.active .lg-ico {
 }
 @keyframes lg-fade { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
 .lg-panel h4 { margin: 16px 0 8px; font-size: 10.5px; letter-spacing: 1.4px; text-transform: uppercase; color: var(--muted); }
-.lg-panel h4:first-child { margin-top: 6px; }
 .lg-panel > p { margin: 6px 0 12px; }
+
+/* compact "Стиль" rows: label on the left, control on the right */
+.lg-panel .lg-row,
+.lg-panel .lg-slider-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-top: 10px;
+}
+.lg-panel .lg-row-label,
+.lg-panel .lg-slider-row > label {
+  flex: 0 0 152px;
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--text);
+}
+/* glass colour: one pill with three options, each with a coloured dot */
 .lg-tint-grid {
+  flex: 1 1 auto;
+  min-width: 0;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 9px;
-  margin-bottom: 4px;
+  gap: 4px;
+  margin: 0;
+  padding: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .07);
+  border: 1px solid var(--lg-edge-soft);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .18);
 }
 .lg-tint-btn {
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding: 10px 11px;
-  border-radius: 12px;
+  justify-content: center;
+  gap: 7px;
+  min-width: 0;
+  padding: 7px 10px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  box-shadow: none;
   font-size: 12px;
   font-weight: 600;
   color: var(--text);
-  background: linear-gradient(180deg, rgba(255, 255, 255, .12), rgba(255, 255, 255, .04));
-  border: 1px solid var(--lg-edge-soft);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .32);
-  text-align: left;
+  text-align: center;
+  white-space: nowrap;
   transition: color .18s ease, background-color .18s ease, border-color .18s ease, box-shadow .18s ease, transform .18s ease;
-  min-width: 0;
 }
-.lg-tint-btn:hover { background: rgba(255, 255, 255, .18); border-color: var(--lg-edge); }
+.lg-tint-btn:hover { background: rgba(255, 255, 255, .12); border-color: transparent; }
 .lg-tint-btn.active {
-  border-color: var(--accent);
-  background: linear-gradient(100deg, var(--accent-soft), rgba(255, 255, 255, .06) 80%);
-  box-shadow: 0 0 0 3px var(--accent-soft), inset 0 1px 0 rgba(255, 255, 255, .40);
+  background: var(--accent);
+  border-color: rgba(255, 255, 255, .30);
+  color: #fff;
+  box-shadow: 0 4px 14px var(--accent-glow), inset 0 1px 0 rgba(255, 255, 255, .35);
 }
 .lg-tint-swatch {
-  width: 24px; height: 24px; border-radius: 8px; flex-shrink: 0;
-  border: 1px solid rgba(255, 255, 255, .55);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .70), 0 2px 6px rgba(8, 12, 22, .18);
+  width: 14px; height: 14px; border-radius: 50%; flex-shrink: 0;
+  border: 1px solid rgba(255, 255, 255, .65);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .65), 0 1px 3px rgba(8, 12, 22, .25);
 }
-.lg-tint-swatch.dark {
-  background:
-    linear-gradient(155deg, rgba(255, 255, 255, .34), rgba(255, 255, 255, .04) 45%, rgba(255, 255, 255, .16)),
-    repeating-conic-gradient(rgba(190, 200, 215, .42) 0deg 90deg, rgba(150, 160, 178, .28) 90deg 180deg) 0 0 / 8px 8px;
+.lg-tint-swatch.dark { background: linear-gradient(155deg, #55607a, #141826 60%, #2a3145); }
+.lg-tint-swatch.light { background: linear-gradient(155deg, #ffffff, #dfe4ee 60%, #f6f8fc); }
+.lg-tint-swatch.clear { background: linear-gradient(155deg, rgba(226, 236, 255, .95), rgba(150, 170, 205, .55) 60%, rgba(210, 224, 245, .8)); }
+
+/* sliders: track in the middle, value on the right */
+.lg-panel .lg-slider-row input[type="range"] { flex: 1 1 auto; width: auto; min-width: 0; margin: 0; }
+.lg-panel .lg-slider-row b {
+  flex: 0 0 48px;
+  text-align: right;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent-light);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
-.lg-tint-swatch.light {
-  background:
-    linear-gradient(155deg, rgba(255, 255, 255, .75), rgba(255, 255, 255, .30) 50%, rgba(255, 255, 255, .48)),
-    repeating-conic-gradient(rgba(200, 206, 220, .55) 0deg 90deg, rgba(170, 176, 192, .45) 90deg 180deg) 0 0 / 8px 8px;
-}
-.lg-tint-swatch.clear {
-  background:
-    linear-gradient(155deg, rgba(255, 255, 255, .16), rgba(255, 255, 255, .02) 50%, rgba(255, 255, 255, .08)),
-    repeating-conic-gradient(rgba(255, 255, 255, .22) 0deg 90deg, rgba(255, 255, 255, .06) 90deg 180deg) 0 0 / 8px 8px;
-}
-.lg-panel label[for="lg_liquid"],
-.lg-panel label[for="lg_blur"] {
-  display: flex; justify-content: space-between; align-items: baseline;
-  text-transform: none; letter-spacing: 0; font-size: 12px; margin-bottom: 0;
-}
-.lg-panel label[for="lg_liquid"] b,
-.lg-panel label[for="lg_blur"] b { color: var(--accent-light); font-variant-numeric: tabular-nums; }
-.lg-panel input[type="range"] { width: 100%; margin: 8px 0 6px; }
-.lg-panel .switch-item { margin-top: 8px; }
+.lg-panel .switch-item { margin-top: 14px; }
 
 @media (max-width: 720px) {
-  .lg-tint-grid { grid-template-columns: 1fr; }
+  .lg-panel .lg-row,
+  .lg-panel .lg-slider-row { flex-wrap: wrap; gap: 8px 12px; }
+  .lg-panel .lg-row-label,
+  .lg-panel .lg-slider-row > label { flex-basis: 100%; }
+  .lg-tint-grid { grid-template-columns: 1fr; border-radius: 16px; }
 }
 
 /* ---------- reduced motion ---------- */

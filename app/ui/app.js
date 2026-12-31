@@ -171,6 +171,7 @@ function initRustPlusSetupEvents() {
     // Сопряжённый сервер стал активным: карта и метки прошлого сервера
     // больше не актуальны, запрашиваем данные нового.
     await switchLiveDataToActiveServer();
+    refreshRustPlusSetupState();
   });
 
   listen('rustplus-setup-error', (ev) => {
@@ -178,13 +179,70 @@ function initRustPlusSetupEvents() {
     rustPlusSetupStatus(p.message || 'Ошибка автоматической настройки Rust+. Проверь доступность сети и повтори попытку.');
     const cancel = $('rustplus-setup-cancel');
     if (cancel) cancel.style.display = 'none';
+    refreshRustPlusSetupState();
   });
 
   listen('rustplus-setup-cancelled', () => {
     rustPlusSetupStatus('Настройка Rust+ отменена.');
     const cancel = $('rustplus-setup-cancel');
     if (cancel) cancel.style.display = 'none';
+    refreshRustPlusSetupState();
   });
+}
+
+// Плашка готовности: показывает, ждёт ли приложение Pair with Server прямо
+// сейчас или нужен первый вход через Steam.
+async function refreshRustPlusSetupState() {
+  const banner = $('rustplus-ready-banner');
+  if (!banner) return;
+  if (NETWORK.mode === 'offline') {
+    banner.textContent = '⚪ Offline Mode: сетевое подключение отключено.';
+    banner.style.color = 'var(--muted)';
+    return;
+  }
+  const hint = $('dash-pair-hint');
+  const setHint = (text) => { if (hint) hint.textContent = text; };
+  try {
+    const st = await invoke('rustplus_setup_state');
+    const mode = st.mode || '';
+    if (mode === '--pair-existing' || mode === '--setup') {
+      banner.textContent = '🟢 Уже жду сопряжение: в Rust нажми Esc → Rust+ → Pair with Server — сервер добавится сам.';
+      banner.style.color = 'var(--teal)';
+      setHint('🟢 Жду сопряжение: в игре Esc → Rust+ → Pair with Server — сервер добавится сам.');
+    } else if (st.registered) {
+      banner.textContent = '🟢 Steam уже связан. Нажми «🚀 Подключить сервер», затем в Rust — Esc → Rust+ → Pair with Server.';
+      banner.style.color = 'var(--teal)';
+      setHint('Зашли на другой сервер? В игре: Esc → Rust+ → Pair with Server — программа переключится сама.');
+    } else {
+      banner.textContent = '⚪ Первый запуск: нажми «🚀 Подключить сервер» и войди в Steam в браузере (один раз).';
+      banner.style.color = 'var(--muted)';
+      setHint('Первый запуск: открой «Подключение и Бот» и нажми «🚀 Подключить сервер».');
+    }
+  } catch (e) {
+    // Баннер не критичен для работы.
+  }
+}
+
+async function quickConnectRustPlus() {
+  if (NETWORK.mode === 'offline') {
+    rustPlusSetupStatus('Offline Mode запрещает сетевую настройку. Переключи режим на Normal или Safe.');
+    return;
+  }
+  if (NETWORK.mode === 'safe' && !confirm('Safe Mode: подключение отправит запросы Steam и Facepunch. Продолжить?')) return;
+  const box = $('rustplus-diagnostics');
+  if (box) box.textContent = '';
+  rustPlusDiagnosticsRows = [];
+  const cancel = $('rustplus-setup-cancel');
+  if (cancel) cancel.style.display = 'inline-flex';
+  const panel = $('rustplus-manual-login');
+  if (panel) panel.style.display = 'none';
+  try {
+    rustPlusSetupStatus(await invoke('quick_connect_rustplus'));
+  } catch (e) {
+    if (cancel) cancel.style.display = 'none';
+    rustPlusSetupStatus('Не удалось запустить подключение: ' + String(e));
+  }
+  refreshRustPlusSetupState();
 }
 
 async function startRustPlusSetup(reuseRegistration) {
@@ -207,6 +265,7 @@ async function startRustPlusSetup(reuseRegistration) {
     if (cancel) cancel.style.display = 'none';
     rustPlusSetupStatus('Не удалось запустить настройку: ' + String(e));
   }
+  refreshRustPlusSetupState();
 }
 
 async function diagnoseRustPlusSetup() {
@@ -329,6 +388,8 @@ function fillConfig(cfg) {
     detectionInfo.textContent =
       'Последнее сопряжение из Rust: ' + s.pairing_ip + ':' + (s.pairing_port || '—') +
       '. Адрес получен из уведомления Rust+ и сохранён отдельно; подключение использует современный Facepunch Companion Socket.';
+  } else if (detectionInfo) {
+    detectionInfo.textContent = '';
   }
   $('srv_server_id').value = (s && s.server_id) || '';
   const steamRaw = s && s.steam_id != null ? String(s.steam_id) : '';
@@ -349,9 +410,11 @@ function fillConfig(cfg) {
       hint.textContent = 'Токен не сохранён. Настройте Rust+ через Steam или вставьте его вручную.';
     }
   }
-  $('discord_webhook').value = cfg.notifications.discord_webhook || '';
-  $('tg_token').value = cfg.notifications.telegram.bot_token || '';
-  $('tg_chat').value = cfg.notifications.telegram.chat_id || '';
+  const notif = cfg.notifications || {};
+  const tg = notif.telegram || {};
+  $('discord_webhook').value = notif.discord_webhook || '';
+  $('tg_token').value = tg.bot_token || '';
+  $('tg_chat').value = tg.chat_id || '';
   // Older config files did not have this option; preserve the historical default.
   $('auto_connect').checked = cfg.auto_connect !== false;
   // Older config files have no network_mode: safe_mode decides the mode.
@@ -1139,8 +1202,184 @@ function recalcRecycle() {
     const parts = [`${res.scrap} скрапа`, ...res.items.map(([n, c]) => `${n}: ${c}`)];
     const cyc = res.cycle ? `, цикл ${Number(res.cycle).toFixed(1)}с` : '';
     $('rec-result').textContent = `Итоговый выход (×${Number(res.mult).toFixed(2)}${cyc}): ${parts.join(', ')}`;
+  }).catch((e) => {
+    $('rec-result').textContent = 'Ошибка расчёта: ' + String(e);
   });
 }
+
+// ---------- Аудио-бустер ----------
+let audioBoosterTimer = null;
+let audioBoosterBusy = false;
+let audioBoosterUiError = '';
+let audioBoostLastRunning = false;
+const AUDIO_DEVICE_KEY = 'rc_audio_device_id';
+
+async function refreshAudioDevices() {
+  const sel = $('audio-device-select');
+  if (!sel) return;
+  const wanted = localStorage.getItem(AUDIO_DEVICE_KEY) || sel.value || '';
+  try {
+    const devices = await invoke('audio_boost_devices');
+    sel.innerHTML = '';
+    const def = document.createElement('option');
+    def.value = '';
+    def.textContent = 'По умолчанию (Windows)';
+    sel.appendChild(def);
+    let found = false;
+    for (const d of devices || []) {
+      const opt = document.createElement('option');
+      opt.value = d.id;
+      opt.textContent = d.name || d.id;
+      if (d.id === wanted) found = true;
+      sel.appendChild(opt);
+    }
+    if (found) {
+      sel.value = wanted;
+    } else {
+      sel.value = '';
+      if (wanted) localStorage.removeItem(AUDIO_DEVICE_KEY);
+    }
+  } catch (e) {
+    // Список недоступен — оставляем «По умолчанию».
+  }
+}
+
+function audioBoostSetSlider(value) {
+  const slider = $('audio-boost-gain');
+  const label = $('audio-boost-value');
+  const v = Math.min(300, Math.max(100, Math.round(Number(value) || 100)));
+  if (slider) slider.value = String(v);
+  if (label) label.textContent = `${v}%`;
+  return v;
+}
+
+async function refreshAudioBoostStatus() {
+  const toggle = $('audio-boost-toggle');
+  const statusEl = $('audio-status');
+  const headEl = $('audio-boost-status');
+  if (!toggle || !statusEl || !headEl) return null;
+  try {
+    const st = await invoke('audio_boost_status');
+    const pct = Math.round((Number(st.gain) || 1) * 100);
+    if (!audioBoosterBusy) {
+      toggle.checked = !!st.running;
+      // Не сбрасываем ползунок, пока пользователь его тянет.
+      if (document.activeElement !== $('audio-boost-gain')) audioBoostSetSlider(pct);
+    }
+    audioBoostLastRunning = !!st.running;
+    if (st.running) {
+      headEl.textContent = `🔊 Включено · Rust PID ${st.pid}`;
+      headEl.style.color = 'var(--teal)';
+      statusEl.textContent = `Захват звука Rust идёт, усиленная копия выводится: ${st.device || 'устройство по умолчанию'}.`;
+      statusEl.style.color = 'var(--muted)';
+    } else if (st.error) {
+      headEl.textContent = '⚠ Остановлено';
+      headEl.style.color = '#f0a030';
+      statusEl.textContent = st.error;
+      statusEl.style.color = '#f0a030';
+    } else {
+      headEl.textContent = audioBoosterUiError ? '⚠ Не запущено' : '⏻ Выключено';
+      headEl.style.color = audioBoosterUiError ? '#f0a030' : 'var(--muted)';
+      statusEl.textContent = audioBoosterUiError;
+      statusEl.style.color = audioBoosterUiError ? '#f0a030' : 'var(--muted)';
+    }
+    return st;
+  } catch (e) {
+    headEl.textContent = '⚠ Ошибка';
+    headEl.style.color = '#ff5566';
+    statusEl.textContent = String(e);
+    return null;
+  }
+}
+
+async function initAudioBooster() {
+  const toggle = $('audio-boost-toggle');
+  const slider = $('audio-boost-gain');
+  const statusEl = $('audio-status');
+  if (!toggle || !slider || !statusEl || window.__audioBoosterInit) return;
+  window.__audioBoosterInit = true;
+
+  toggle.addEventListener('change', async () => {
+    if (audioBoosterBusy) return;
+    audioBoosterBusy = true;
+    audioBoosterUiError = '';
+    try {
+      if (toggle.checked) {
+        const gain = (parseInt(slider.value, 10) || 100) / 100;
+        const deviceSel = $('audio-device-select');
+        const device = deviceSel && deviceSel.value ? deviceSel.value : null;
+        await invoke('audio_boost_start', { gain, device });
+      } else {
+        await invoke('audio_boost_stop');
+      }
+    } catch (e) {
+      audioBoosterUiError = String(e);
+      toggle.checked = false;
+    } finally {
+      audioBoosterBusy = false;
+    }
+    await refreshAudioBoostStatus();
+  });
+
+  slider.addEventListener('input', () => {
+    const v = audioBoostSetSlider(slider.value);
+    invoke('audio_boost_set_gain', { gain: v / 100 }).catch(() => {});
+  });
+
+  const deviceSel = $('audio-device-select');
+  if (deviceSel) {
+    deviceSel.addEventListener('change', async () => {
+      if (deviceSel.value) localStorage.setItem(AUDIO_DEVICE_KEY, deviceSel.value);
+      else localStorage.removeItem(AUDIO_DEVICE_KEY);
+      if (audioBoosterBusy) return;
+      if (audioBoostLastRunning || toggle.checked) {
+        audioBoosterBusy = true;
+        audioBoosterUiError = '';
+        try {
+          await invoke('audio_boost_stop');
+          const gain = (parseInt(slider.value, 10) || 100) / 100;
+          await invoke('audio_boost_start', { gain, device: deviceSel.value || null });
+        } catch (e) {
+          audioBoosterUiError = String(e);
+          toggle.checked = false;
+        } finally {
+          audioBoosterBusy = false;
+        }
+        await refreshAudioBoostStatus();
+      }
+    });
+    await refreshAudioDevices();
+  }
+
+  await refreshAudioBoostStatus();
+  if (!audioBoosterTimer) {
+    audioBoosterTimer = setInterval(() => {
+      if ($('audio')?.classList.contains('active')) refreshAudioBoostStatus();
+    }, 1000);
+  }
+}
+
+async function setAudioBoostPreset(pct) {
+  audioBoosterUiError = '';
+  const v = audioBoostSetSlider(pct);
+  try {
+    await invoke('audio_boost_set_gain', { gain: v / 100 });
+    const st = await refreshAudioBoostStatus();
+    if (st && !st.running) {
+      const statusEl = $('audio-status');
+      if (statusEl) statusEl.textContent = `Пресет ${v}% выбран. Включите переключатель «Усиление».`;
+    }
+  } catch (e) {
+    const statusEl = $('audio-status');
+    if (statusEl) statusEl.textContent = String(e);
+  }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  initAudioBooster();
+});
+// Если DOM уже загружен к моменту выполнения скрипта.
+if (document.readyState !== 'loading') initAudioBooster();
 
 function renderRecList() {
   const el = $('rec-list');
@@ -1170,7 +1409,11 @@ function renderRecList() {
 
 function addRecycleItem() {
   const name = $('rec_item').value;
-  const count = parseInt($('rec_count').value) || 1;
+  if (!name) return;
+  // Бэкенд принимает только положительное количество (u32): 0 и минус
+  // отклоняли бы весь запрос расчёта.
+  const count = Math.max(1, Math.floor(parseInt($('rec_count').value, 10) || 1));
+  $('rec_count').value = String(count);
   recList.push([name, count]);
   renderRecList();
   recalcRecycle();
@@ -1330,19 +1573,6 @@ const TW_AUDIO_CHECKS = [
   ['audio.roofrain', 'Звук дождя по крыше', 'bool'],
   ['audio.musicvolume_zero', 'Выключить музыку в игре', 'music'],
 ];
-const TW_VISION_CHECKS = [
-  ['effects.ao', 'Ambient Occlusion (затемнение углов)', 'bool'],
-  ['effects.bloom', 'Bloom (пересветы от источников света)', 'bool'],
-  ['effects.shafts', 'Световые столбы (god rays)', 'bool'],
-  ['effects.vignet', 'Виньетка (затемнение краёв экрана)', 'bool'],
-  ['effects.lensdirt', 'Грязь на объективе', 'bool'],
-  ['effects.motionblur', 'Motion blur (смазывание при движении)', 'bool'],
-  ['effects.hurtoverlay', 'Красная пелена при ранении', 'bool'],
-  ['graphics.volumetric_clouds', 'Объёмные облака', 'cloud'],
-];
-const TW_EXTRA_CHECKS = [
-  ['effects.sharpen', 'Резкость (контуры виднее, но картинка жёстче)', 'bool'],
-];
 
 const twId = (key) => key.replace(/[^a-zA-Z0-9]/g, '_');
 
@@ -1370,18 +1600,11 @@ const twGetF32 = (key) => {
   return isNaN(n) ? 1.0 : n;
 };
 function twGetBool(key, kind) {
-  if (kind === 'music') return twGetF32('audio.musicvolume') > 0.0;
+  // Пункт «Выключить музыку» включён, когда громкость музыки равна нулю.
+  if (kind === 'music') return !(twGetF32('audio.musicvolume') > 0.0);
   const v = twGetValue(key);
   if (kind === 'cloud') return v === '1';
   return v === 'True' || v === 'true';
-}
-
-function twRenderControls(elId, list) {
-  const el = $(elId);
-  el.innerHTML = twSwitchHtml(list);
-  for (const [key, , kind] of list) {
-    $('tw_' + twId(key)).checked = twGetBool(key, kind);
-  }
 }
 
 function twSwitchHtml(list) {
@@ -1434,10 +1657,6 @@ function twShowStatus(msg) {
   document.querySelectorAll('.tweaks-status').forEach((el) => { el.textContent = msg; });
 }
 
-function presetStatus(msg) {
-  document.querySelectorAll('.preset-status').forEach((el) => { el.textContent = msg; });
-}
-
 async function reloadTweaks() {
   const info = await invoke('tweaks_load');
   document.querySelectorAll('.tweaks-path').forEach((el) => {
@@ -1449,8 +1668,6 @@ async function reloadTweaks() {
     document.querySelectorAll('.tweaks-nodir').forEach((el) => { el.style.display = 'none'; });
     document.querySelectorAll('.tweaks-warning').forEach((el) => { el.style.display = ''; });
     twRenderSliders('tw-audio', TW_AUDIO_SLIDERS);
-    twRenderControls('tw-vision-effects', TW_VISION_CHECKS);
-    twRenderControls('tw-vision-extra', TW_EXTRA_CHECKS);
     twRenderControlsInto($('tw-audio-checks'), TW_AUDIO_CHECKS);
     if (info.error) twShowStatus(info.error);
   } else {
@@ -1510,16 +1727,6 @@ async function setVisionPreset(preset) {
   } catch (e) {
     st.textContent = '❌ ' + e;
   }
-}
-
-async function presetReset() {
-  await restoreTweaks();
-  colEnabled = false; nmEnabled = false; colorPreset = 'normal'; nmPreset = '';
-  $('col_bright').value = 0; $('col_contr').value = 1; $('col_sat').value = 1; $('col_gamma').value = 1;
-  $('nm_int').value = 1; $('nm_warm').value = 0; $('nm_bri').value = 0; $('nm_con').value = 1;
-  updateColorButtons();
-  $('vision-status').textContent = 'Активен режим: Оригинал';
-  await pushColor();
 }
 
 // ---------- живые данные: карта ----------
@@ -2161,6 +2368,7 @@ let colorPreset = 'normal';
 let nmEnabled = false;
 let nmPreset = '';
 let nmTimer = null;
+let colTimer = null;
 
 function colValues() {
   return {
@@ -2207,7 +2415,8 @@ function updateColorButtons() {
 }
 
 function visionLabel(preset) {
-  if (preset && preset.startsWith('night')) {
+  if (preset === 'night') return VISION_PRESETS.night;
+  if (preset && preset.startsWith('night_')) {
     const name = preset.slice('night_'.length);
     return NIGHT_PRESETS[name] ? '🌙 Ночной режим — ' + name : '🌙 Ночной режим (своя настройка)';
   }
@@ -2295,7 +2504,9 @@ function colorChanged() {
   $('col_sat_v').textContent = Number($('col_sat').value).toFixed(2);
   $('col_gamma_v').textContent = Number($('col_gamma').value).toFixed(2);
   colorPreset = 'custom';
-  if (colEnabled || nmEnabled) pushColor();
+  // Не дёргаем Magnification API на каждый пиксель движения ползунка.
+  clearTimeout(colTimer);
+  if (colEnabled || nmEnabled) colTimer = setTimeout(pushColor, 150);
 }
 
 function nightChanged() {
@@ -2306,6 +2517,8 @@ function nightChanged() {
 }
 
 async function pushColor() {
+  clearTimeout(colTimer);
+  colTimer = null;
   const c = colValues();
   try {
     await invoke('set_color_cfg', { cfg: uiCfg(c.brightness, c.contrast) });
@@ -2314,13 +2527,18 @@ async function pushColor() {
     await syncColorUi();
     return true;
   } catch (e) {
+    // Фильтр не применился — возвращаем ползунки к реальному сохранённому
+    // состоянию и показываем причину отказа.
+    await syncColorUi();
     const st = $('col-status');
-    if (st) st.textContent = '⚠ Драйвер отклонил коррекцию: ' + e;
+    if (st) st.textContent = '⚠ Не удалось применить: ' + e;
     return false;
   }
 }
 
 async function pushNight() {
+  clearTimeout(nmTimer);
+  nmTimer = null;
   const v = nmValues();
   try {
     await invoke('fade_color_cfg', { cfg: uiCfg(v.brightness, v.contrast) });
@@ -2328,7 +2546,8 @@ async function pushNight() {
     $('nm-status').textContent = nmEnabled ? '🌙 Ночной режим включён' : '';
     return true;
   } catch (e) {
-    $('nm-status').textContent = '⚠ Драйвер отклонил фильтр: ' + e;
+    await syncColorUi();
+    $('nm-status').textContent = '⚠ Не удалось применить фильтр: ' + e;
     return false;
   }
 }
@@ -2565,6 +2784,8 @@ async function loadProfile(name) {
 // ---------- init ----------
 (async () => {
   initRustPlusSetupEvents();
+  refreshRustPlusSetupState();
+  setInterval(refreshRustPlusSetupState, 4000);
   fillConfig(await invoke('get_config'));
   const rd = await invoke('recycler_data');
   PLACES = rd.places;

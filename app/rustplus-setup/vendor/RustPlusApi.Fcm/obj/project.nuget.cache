@@ -1,0 +1,16 @@
+{
+  "version": 2,
+  "dgSpecHash": "3RMsiiUMC60=",
+  "success": true,
+  "projectFilePath": "F:\\Rust Copilot\\rc101\\app\\rustplus-setup\\vendor\\RustPlusApi.Fcm\\RustPlusApi.Fcm.csproj",
+  "expectedPackageFiles": [
+    "C:\\Users\\Administrator\\.nuget\\packages\\microsoft.extensions.dependencyinjection.abstractions\\10.0.16\\microsoft.extensions.dependencyinjection.abstractions.10.0.16.nupkg.sha512",
+    "C:\\Users\\Administrator\\.nuget\\packages\\microsoft.extensions.logging.abstractions\\10.0.16\\microsoft.extensions.logging.abstractions.10.0.16.nupkg.sha512",
+    "C:\\Users\\Administrator\\.nuget\\packages\\protobuf-net\\3.4.52\\protobuf-net.3.4.52.nupkg.sha512",
+    "C:\\Users\\Administrator\\.nuget\\packages\\protobuf-net.core\\3.4.52\\protobuf-net.core.3.4.52.nupkg.sha512",
+    "C:\\Users\\Administrator\\.nuget\\packages\\microsoft.netcore.app.runtime.win-x64\\10.0.16\\microsoft.netcore.app.runtime.win-x64.10.0.16.nupkg.sha512",
+    "C:\\Users\\Administrator\\.nuget\\packages\\microsoft.windowsdesktop.app.runtime.win-x64\\10.0.16\\microsoft.windowsdesktop.app.runtime.win-x64.10.0.16.nupkg.sha512",
+    "C:\\Users\\Administrator\\.nuget\\packages\\microsoft.aspnetcore.app.runtime.win-x64\\10.0.16\\microsoft.aspnetcore.app.runtime.win-x64.10.0.16.nupkg.sha512"
+  ],
+  "logs": []
+}

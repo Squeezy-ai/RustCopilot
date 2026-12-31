@@ -27,6 +27,8 @@ base64 = "0.22"
 toml = "1"
 
 rodio = "0.23"
+wasapi = "0.29"
+windows-core = "0.101"
 image = "0.25"
 directories = "6"
 chrono = { version = "0.4", features = ["serde"] }
@@ -42,6 +44,10 @@ windows = { version = "0.62", features = [
   "Win32_UI_ColorSystem",
   "Win32_UI_Magnification",
   "Win32_UI_WindowsAndMessaging",
+  "Win32_System_Com",
+  "Win32_System_Com_StructuredStorage",
+  "Win32_System_Variant",
+  "Win32_System_Diagnostics_ToolHelp",
   "Graphics_Imaging",
   "Media_Ocr",
   "Storage_Streams",

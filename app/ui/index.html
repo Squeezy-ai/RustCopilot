@@ -191,6 +191,10 @@
   button { outline: none; }
   button:focus:not(:focus-visible), button:focus-visible { outline: none; }
 
+  details.manual-box { margin-top:14px; padding-top:12px; border-top:1px solid var(--border-soft); }
+  details.manual-box > summary { cursor:pointer; font-size:12px; color:var(--muted); user-select:none; }
+  details.manual-box[open] > summary { margin-bottom:12px; color:var(--text); }
+
   /* ================= свитч-плитки ================= */
   .tw-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
   .switch-item {
@@ -400,6 +404,9 @@
     var tint = (s.tint === 'light' || s.tint === 'clear') ? s.tint : 'dark';
     var liquid = (s.liquid == null) ? 55 : Math.min(100, Math.max(0, parseInt(s.liquid, 10) || 0));
     var blur = (s.blur == null) ? 45 : Math.min(100, Math.max(0, parseInt(s.blur, 10) || 0));
+    var edge = (s.edge == null) ? 55 : Math.min(100, Math.max(0, parseInt(s.edge, 10) || 0));
+    var depth = (s.depth == null) ? 40 : Math.min(100, Math.max(0, parseInt(s.depth, 10) || 0));
+    var radius = (s.radius == null) ? 22 : Math.min(36, Math.max(0, parseInt(s.radius, 10) || 0));
     var on = s.on !== false;
     root.classList.toggle('lg-on', on);
     root.classList.toggle('lg-flow', on && liquid > 0);
@@ -407,7 +414,11 @@
     root.dataset.glassIcons = s.icons === false ? 'off' : 'on';
     root.style.setProperty('--lg-blur', (Math.round(blur * 0.4 * 10) / 10) + 'px');
     root.style.setProperty('--lg-liquid', (liquid / 100).toFixed(2));
-
+    root.style.setProperty('--lg-frost', (blur / 100).toFixed(2));
+    root.style.setProperty('--lg-glow', (edge / 100).toFixed(2));
+    root.style.setProperty('--lg-depth', (depth / 100).toFixed(2));
+    root.style.setProperty('--lg-radius', radius + 'px');
+    root.style.setProperty('--lg-radius-sm', Math.round(radius * 0.64) + 'px');
   })();
 </script>
 </head>
@@ -521,16 +532,16 @@
       <div class="card">
         <h3>Параметры Rust+</h3><br>
         <div class="result-box" style="margin-bottom:12px;">
-          <b>Автоматическое получение данных</b>
-          <p style="margin:6px 0 10px;">RustCopilot сам войдёт через Steam, зарегистрирует уведомления и получит Player Token, Server ID, SteamID64, IP и порт. Мобильное приложение Rust+ запускать не нужно.</p>
+          <b>Подключение в один клик</b>
+          <p style="margin:6px 0 10px;">Нажми «Подключить сервер». Если Steam уже связан ранее, RustCopilot сразу начнёт ждать сопряжение — останется в Rust нажать Esc → Rust+ → Pair with Server, и сервер появится сам. При первом запуске откроется вход через Steam в браузере.</p>
+          <div id="rustplus-ready-banner" style="margin-bottom:10px;font-size:12px;color:var(--muted);">Проверяю готовность…</div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <button type="button" class="primary" onclick="startRustPlusSetup(false)">🔐 Настроить Rust+ через Steam</button>
-            <button type="button" class="secondary" onclick="startRustPlusSetup(true)">🔄 Сопрячь новый сервер (без входа в Steam)</button>
-            <button type="button" class="secondary" onclick="diagnoseRustPlusSetup()">🌐 Проверить доступность сети</button>
+            <button type="button" class="primary" onclick="quickConnectRustPlus()">🚀 Подключить сервер</button>
+            <button type="button" class="secondary" onclick="startRustPlusSetup(false)">🔐 Войти через Steam заново</button>
+            <button type="button" class="secondary" onclick="diagnoseRustPlusSetup()">🌐 Проверить сеть</button>
             <button type="button" class="secondary" id="rustplus-setup-cancel" onclick="cancelRustPlusSetup()" style="display:none;">Отменить</button>
           </div>
-          <p class="muted" style="margin:8px 0 0;font-size:12px;">Если Rust+ уже настроен ранее, используйте «Сопрячь новый сервер» — вход в Steam не понадобится. Затем в Rust нажмите Esc → Rust+ → Pair with Server.</p>
-          <div id="rustplus-setup-status" style="margin-top:10px;">Нажми одну кнопку: RustCopilot войдёт в Steam сам. Затем в Rust нажми Esc → Rust+ → Pair with Server. Данные сервера появятся сами — вводить ничего не нужно.</div>
+          <div id="rustplus-setup-status" style="margin-top:10px;">Нажми «Подключить сервер», затем в Rust — Esc → Rust+ → Pair with Server. Данные сервера появятся сами — вводить ничего не нужно.</div>
           <div id="rustplus-login-url" style="display:none;margin-top:8px;font-size:12px;word-break:break-all;user-select:text;"></div>
           <div id="rustplus-diagnostics" style="margin-top:8px;font-size:12px;"></div>
           <div id="rustplus-manual-login" style="display:none;margin-top:12px;">
@@ -548,6 +559,8 @@
           <button type="button" class="secondary" onclick="deleteActiveServer()" style="flex:0 0 auto;margin:0;white-space:nowrap;">🗑 Удалить</button>
         </div>
         <p class="muted" style="margin:0 0 12px;font-size:12px;">Подключается только выбранный сервер. Другие сохранённые серверы остаются в списке и не мешают.</p>
+        <details class="manual-box">
+        <summary>Ручные настройки подключения (обычно не нужны)</summary>
         <label>IP Rust+ (app.publicip) — для прямого подключения</label>
         <input id="srv_ip" placeholder="Пусто = Facepunch relay">
         <p class="muted" style="margin:-6px 0 12px;font-size:12px;">Это адрес Rust+ Companion, а не обязательно игровой IP из строки Connecting. Если сервер использует app.publicip, укажите значение из команды app.info.</p>
@@ -584,8 +597,9 @@
           <button type="button" class="secondary" onclick="clearRustPlusEndpoint()">Использовать Facepunch Companion Socket</button>
         </div>
         <button class="primary" onclick="connectRust()">Подключиться и сохранить</button>
-        <button class="secondary" onclick="refreshServerData()" style="margin-left:8px;">🔄 Обновить данные вручную</button>
-        <div id="connect-log" class="result-box" style="margin-top:14px;">Введите данные и нажмите «Подключиться и сохранить».</div>
+        </details>
+        <button class="secondary" onclick="refreshServerData()" style="margin-top:12px;">🔄 Обновить данные вручную</button>
+        <div id="connect-log" class="result-box" style="margin-top:14px;">Нажмите «🚀 Подключить сервер» — данные придут сами после Pair with Server в игре.</div>
       </div>
       <div class="card">
         <h3>Уведомления в Discord и Сигнализации</h3><br>
@@ -809,43 +823,50 @@
   </div>
 
   <div id="audio" class="tab">
-    <h2>Аудио бустер</h2>
-    <div class="tweaks-warning card" style="border-left:3px solid #e0a030;">
-      Игровые параметры в блоке «Видимость ночью» изменяют client.cfg. Для их применения закройте Rust и нажмите «Применить»: игра может перезаписать файл при выходе.
-      Глобальные режимы V-Vision выше действуют сразу на весь экран Windows и не требуют Rust.
+    <h2>🔊 Аудио бустер</h2>
+    <div class="card" style="margin-bottom:14px;">
+      <p class="muted">Усиливает звук игры в реальном времени: захват звука Rust через WASAPI, обработка лимитером/компрессором и вывод усиленной копии на устройство по умолчанию. Файлы игры (client.cfg) не изменяются.</p>
+      <p class="muted" style="margin-top:6px; font-size:12px;">Работает, пока запущен Rust. 100% — без усиления, 200% — примерно вдвое громче, 300% — максимум.</p>
     </div>
-    <div class="tweaks-nodir card" style="display:none;">
-      <h3>client.cfg не найден</h3>
-      <p class="muted">Укажи папку Rust вручную (например D:\SteamLibrary\steamapps\common\Rust):</p>
-      <input id="tweaks_dir" placeholder="D:\SteamLibrary\steamapps\common\Rust">
-      <button class="primary" onclick="saveTweaksDir()">Сохранить папку и найти конфиг</button>
-      <div id="tweaks-nodir-status" class="muted"></div>
-    </div>
-    <div class="tweaks-body" style="display:none;">
-      <div class="card">
-        <h3>🔊 Шаги и громкость</h3>
-        <p class="muted">Шаги — это игровые звуки: поднимаем их громкость и убираем приглушение за стенами.</p>
-        <div id="tw-audio"></div>
-        <div id="tw-audio-checks"></div>
+
+    <div class="card">
+      <label class="switch-item" style="margin-bottom:12px;">
+        <input type="checkbox" id="audio-boost-toggle">
+        <span class="sw"></span>
+        <span class="sw-label">
+          <span class="sw-title">Усиление звука</span>
+          <span class="sw-hint" id="audio-boost-status">⏻ Выключено</span>
+        </span>
+      </label>
+
+      <div style="margin-top:16px;">
+        <label style="display:block; font-size:12px; color:var(--muted); margin-bottom:6px;">
+          Громкость: <span id="audio-boost-value">100%</span>
+        </label>
+        <input type="range" id="audio-boost-gain" min="100" max="300" step="5" value="100" style="width:100%;">
       </div>
-      <div class="card" style="margin-top:14px;">
-        <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
-          <button class="primary" onclick="applyTweaks()">💾 Применить</button>
-          <button class="secondary" onclick="restoreTweaks()">↩ Вернуть бэкап</button>
-          <button class="secondary" onclick="reloadTweaks()">🔄 Перечитать</button>
-          <span class="tweaks-status muted"></span>
+
+      <div style="display:flex; gap:8px; margin-top:12px; flex-wrap:wrap;">
+        <button class="secondary audio-preset" data-gain="150" onclick="setAudioBoostPreset(150)">Шаги · 150%</button>
+        <button class="secondary audio-preset" data-gain="220" onclick="setAudioBoostPreset(220)">PvP · 220%</button>
+        <button class="secondary audio-preset" data-gain="300" onclick="setAudioBoostPreset(300)">Максимум · 300%</button>
+      </div>
+
+      <div style="margin-top:16px; padding-top:12px; border-top:1px solid var(--border-soft);">
+        <label for="audio-device-select" style="display:block; font-size:12px; color:var(--muted); margin-bottom:6px;">Устройство вывода:</label>
+        <div style="display:flex; gap:8px; align-items:center;">
+          <select id="audio-device-select" style="flex:1; min-width:0;">
+            <option value="">По умолчанию (Windows)</option>
+          </select>
+          <button class="secondary" onclick="refreshAudioDevices()" title="Обновить список устройств" style="padding:8px 12px;">🔄</button>
         </div>
-        <div class="tweaks-path muted" style="margin-top:6px; font-size:12px;"></div>
+        <div id="audio-status" class="muted" style="font-size:11px; margin-top:4px;"></div>
       </div>
     </div>
   </div>
 
   <div id="vision" class="tab">
     <h2>V-Vision — видимость и картинка</h2>
-    <div class="tweaks-warning card" style="border-left:3px solid #e0a030;">
-      Игровые параметры в блоке «Видимость ночью» изменяют client.cfg. Для их применения закройте Rust и нажмите «Применить»: игра может перезаписать файл при выходе.
-      Режимы V-Vision и глобальная цветокоррекция ниже действуют сразу на весь экран Windows и не требуют Rust.
-    </div>
       <div class="card" style="margin-bottom:14px;">
         <h3>🖼️ Режимы V-Vision — как в PRO</h3>
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:10px;">
@@ -867,28 +888,7 @@
           </button>
         </div>
         <div id="vision-status" class="muted" style="font-size:12px; margin-top:10px;">Активен режим: Оригинал</div>
-        <div style="display:flex; gap:10px; margin-top:8px;">
-          <button class="secondary" onclick="presetReset()">↩ Сбросить твики client.cfg (бэкап)</button>
-        </div>
       </div>
-    <div class="tweaks-body" style="display:none;">
-      <div class="card">
-        <h3>👁 Видимость ночью</h3>
-        <p class="muted">Отключаем затемняющие эффекты: виньетку, bloom, motion blur, пелену при ранении.</p>
-        <div id="tw-vision-effects"></div>
-        <h4 style="margin:12px 0 6px;">Резкость</h4>
-        <div id="tw-vision-extra"></div>
-      </div>
-      <div class="card" style="margin-top:14px;">
-        <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
-          <button class="primary" onclick="applyTweaks()">💾 Применить</button>
-          <button class="secondary" onclick="restoreTweaks()">↩ Вернуть бэкап</button>
-          <button class="secondary" onclick="reloadTweaks()">🔄 Перечитать</button>
-          <span class="tweaks-status muted"></span>
-        </div>
-        <div class="tweaks-path muted" style="margin-top:6px; font-size:12px;"></div>
-      </div>
-    </div>
       <div class="card" style="margin-top:14px;">
         <h3>👁 Прицел (оверлей поверх игры)</h3>
         <div class="grid-2" style="gap:10px;">
@@ -1007,7 +1007,7 @@
     <h2>Внешний вид</h2>
     <div class="card lg-panel" id="lg_panel">
       <h3>🧊 Liquid Glass</h3>
-      <p class="muted">Прозрачное стекло: окна и рабочий стол видны сквозь панели. «Тёмное» — дымчатое, «Светлое» — молочное, «Прозрачное» — лёгкая дымка и светящаяся кромка.</p>
+      <p class="muted">По-настоящему прозрачное стекло: сквозь всё окно видны другие приложения и рабочий стол. «Тёмное» — дымчатое, «Светлое» — молочное, «Прозрачное» — лёгкая дымка и светящаяся кромка. Все ползунки действуют на всё окно приложения: «Размытие» и «Тонировка» регулируют плотность матовой плёнки по всему окну (0/0 — почти чистое стекло, 100/100 — плотное молочное), «Жидкий эффект» добавляет общий блик, «Свечение кромки» — сияние по периметру окна и рамок, «Скругление» — углы панелей и кнопок.</p>
       <label class="switch-item">
         <input type="checkbox" id="lg_toggle" checked onchange="liquidGlassToggle(this.checked)">
         <span class="sw"></span>
@@ -1017,24 +1017,45 @@
         </span>
       </label>
       <div class="lg-settings" id="lg_settings">
-        <h4>Цвет стекла</h4>
-        <div class="lg-tint-grid" role="group" aria-label="Цвет стекла">
-          <button type="button" class="lg-tint-btn" data-lg-tint="dark" aria-pressed="true" onclick="liquidGlassSetTint('dark')">
-            <span class="lg-tint-swatch dark"></span><span>Тёмное</span>
-          </button>
-          <button type="button" class="lg-tint-btn" data-lg-tint="light" aria-pressed="false" onclick="liquidGlassSetTint('light')">
-            <span class="lg-tint-swatch light"></span><span>Светлое</span>
-          </button>
-          <button type="button" class="lg-tint-btn" data-lg-tint="clear" aria-pressed="false" onclick="liquidGlassSetTint('clear')">
-            <span class="lg-tint-swatch clear"></span><span>Прозрачное</span>
-          </button>
+        <div class="lg-row">
+          <span class="lg-row-label">Цвет стекла</span>
+          <div class="lg-tint-grid" role="group" aria-label="Цвет стекла">
+            <button type="button" class="lg-tint-btn" data-lg-tint="dark" aria-pressed="true" onclick="liquidGlassSetTint('dark')">
+              <span class="lg-tint-swatch dark"></span><span>Тёмное</span>
+            </button>
+            <button type="button" class="lg-tint-btn" data-lg-tint="light" aria-pressed="false" onclick="liquidGlassSetTint('light')">
+              <span class="lg-tint-swatch light"></span><span>Светлое</span>
+            </button>
+            <button type="button" class="lg-tint-btn" data-lg-tint="clear" aria-pressed="false" onclick="liquidGlassSetTint('clear')">
+              <span class="lg-tint-swatch clear"></span><span>Прозрачное</span>
+            </button>
+          </div>
         </div>
-        <h4>Жидкий эффект</h4>
-        <label for="lg_liquid">Сила бликов и жидкого эффекта <b id="lg_liquid_v">55%</b></label>
-        <input type="range" id="lg_liquid" min="0" max="100" step="1" value="55" oninput="liquidGlassSetLiquid(this.value)">
-        <h4>Размытие</h4>
-        <label for="lg_blur">Мутность стекла <b id="lg_blur_v">45%</b></label>
-        <input type="range" id="lg_blur" min="0" max="100" step="1" value="45" oninput="liquidGlassSetBlur(this.value)">
+        <div class="lg-slider-row">
+          <label for="lg_liquid">Жидкий эффект</label>
+          <input type="range" id="lg_liquid" min="0" max="100" step="1" value="55" oninput="liquidGlassSetLiquid(this.value)">
+          <b id="lg_liquid_v">55%</b>
+        </div>
+        <div class="lg-slider-row">
+          <label for="lg_blur">Размытие</label>
+          <input type="range" id="lg_blur" min="0" max="100" step="1" value="45" oninput="liquidGlassSetBlur(this.value)">
+          <b id="lg_blur_v">45%</b>
+        </div>
+        <div class="lg-slider-row">
+          <label for="lg_edge">Свечение кромки</label>
+          <input type="range" id="lg_edge" min="0" max="100" step="1" value="55" oninput="liquidGlassSetEdge(this.value)">
+          <b id="lg_edge_v">55%</b>
+        </div>
+        <div class="lg-slider-row">
+          <label for="lg_depth">Тонировка стекла</label>
+          <input type="range" id="lg_depth" min="0" max="100" step="1" value="40" oninput="liquidGlassSetDepth(this.value)">
+          <b id="lg_depth_v">40%</b>
+        </div>
+        <div class="lg-slider-row">
+          <label for="lg_radius">Скругление</label>
+          <input type="range" id="lg_radius" min="0" max="36" step="1" value="22" oninput="liquidGlassSetRadius(this.value)">
+          <b id="lg_radius_v">22 px</b>
+        </div>
         <h4>Стеклянные иконки</h4>
         <label class="switch-item">
           <input type="checkbox" id="lg_icons" checked onchange="liquidGlassSetIcons(this.checked)">

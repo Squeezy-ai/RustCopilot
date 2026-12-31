@@ -313,6 +313,70 @@ internal static class Program
         return ResolveChromiumBrowserPath(File.Exists, Environment.GetFolderPath, ReadDefaultBrowserCommand());
     }
 
+    private const string CookiesSeedMarker = "steam-cookies-seeded.flag";
+
+    /// <summary>The user data folder of a Chromium browser, from its executable path
+    /// (<c>...\&lt;Browser&gt;\Application\browser.exe</c> → <c>...\&lt;Browser&gt;\User Data</c>).</summary>
+    private static string? BrowserUserDataDir(string? browserPath)
+    {
+        if (string.IsNullOrWhiteSpace(browserPath))
+            return null;
+        var exeDir = Path.GetDirectoryName(browserPath);
+        if (string.IsNullOrWhiteSpace(exeDir))
+            return null;
+        var productDir = Path.GetDirectoryName(exeDir);
+        if (string.IsNullOrWhiteSpace(productDir))
+            return null;
+        var userData = Path.Combine(productDir, "User Data");
+        return Directory.Exists(userData) ? userData : null;
+    }
+
+    /// <summary>
+    /// Seeds the login browser profile with the cookies of the user's main browser
+    /// (Local State holds the cookie key, Cookies holds the encrypted session). The
+    /// login window then opens already signed in to Steam. Runs once per login
+    /// profile: a marker file stops later runs from overwriting a session the user
+    /// has already signed in with.
+    /// </summary>
+    private static void SeedSteamCookies(string? browserPath, string loginProfileDir)
+    {
+        try
+        {
+            var marker = Path.Combine(loginProfileDir, CookiesSeedMarker);
+            if (File.Exists(marker))
+                return;
+
+            var userData = BrowserUserDataDir(browserPath);
+            if (userData is null)
+                return;
+
+            var sourceCookies = Path.Combine(userData, "Default", "Network", "Cookies");
+            if (!File.Exists(sourceCookies))
+                return;
+
+            var targetNetwork = Path.Combine(loginProfileDir, "Default", "Network");
+            Directory.CreateDirectory(targetNetwork);
+
+            // Local State holds the key that decrypts the cookie database; both must
+            // come from the same profile, or the copied cookies cannot be read.
+            var sourceState = Path.Combine(userData, "Local State");
+            if (File.Exists(sourceState))
+                File.Copy(sourceState, Path.Combine(loginProfileDir, "Local State"), overwrite: true);
+
+            var targetCookies = Path.Combine(targetNetwork, "Cookies");
+            File.Copy(sourceCookies, targetCookies, overwrite: true);
+            var sourceJournal = sourceCookies + "-journal";
+            if (File.Exists(sourceJournal))
+                File.Copy(sourceJournal, targetCookies + "-journal", overwrite: true);
+
+            File.WriteAllText(marker, DateTimeOffset.UtcNow.ToString("O"));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            // Without the copied cookies the login window just asks to sign in to Steam.
+        }
+    }
+
     private static bool TryOpenInDefaultBrowser(string url)
     {
         try
@@ -332,6 +396,37 @@ internal static class Program
     {
         _stage = stage;
         Emit("status", new { stage, message });
+    }
+
+    /// <summary>Google endpoints sometimes reset the TLS handshake mid-way. Those failures are
+    /// transient, so a network step is retried a few times with a short pause before giving up.</summary>
+    private static bool IsTransientNetworkError(Exception ex, CancellationToken cancellationToken)
+    {
+        if (cancellationToken.IsCancellationRequested)
+            return false;
+        return ex is HttpRequestException or IOException or SocketException
+            || (ex is TaskCanceledException && !cancellationToken.IsCancellationRequested);
+    }
+
+    private static async Task<T> RetryTransientAsync<T>(
+        string stage,
+        string waitMessage,
+        Func<Task<T>> action,
+        CancellationToken cancellationToken,
+        int maxAttempts = 6)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return await action();
+            }
+            catch (Exception ex) when (attempt < maxAttempts && IsTransientNetworkError(ex, cancellationToken))
+            {
+                Status(stage, $"{waitMessage} Сетевая ошибка, повторная попытка {attempt + 1}/{maxAttempts}…");
+                await Task.Delay(TimeSpan.FromSeconds(Math.Min(8, attempt * 2)), cancellationToken);
+            }
+        }
     }
 
     private static string StatePath(string stateDir) => Path.Combine(stateDir, "rustplus-fcm.dat");
@@ -448,40 +543,50 @@ internal static class Program
         string stateDir,
         CancellationToken cancellationToken)
     {
-        Status("pairing", "Ожидаю уведомление о сопряжении. Открой Rust, зайди на сервер и выбери «Pair with Server» в меню Rust+.");
+        const string pairingWaitMessage = "Ожидаю уведомление о сопряжении. Открой Rust, зайди на сервер и выбери «Pair with Server» в меню Rust+.";
+        Status("pairing", pairingWaitMessage);
         using var loggerFactory = new SetupLoggerFactory();
         // Every listener starts as a new process, and without the ids of the pushes
         // it has already delivered Google replays them at each new connection: the
         // same pairing would arrive forever, one process after another.
         var persistentIds = LoadPersistentIds(stateDir);
-        using var listener = new PairingListener(credentials, persistentIds, loggerFactory: loggerFactory);
-        listener.Listening += (_, _) =>
-            Status("listening", "Канал уведомлений подключён. Теперь нажми «Pair with Server» в Rust.");
-        listener.Stopped += (_, _) => SavePersistentIds(stateDir, persistentIds);
-        try
+        ServerPairing pairing;
+        const int maxAttempts = 6;
+        for (var attempt = 1; ; attempt++)
         {
-            var pairing = await listener.WaitForServerPairingAsync(cancellationToken);
-
-            if (pairing.ServerId == Guid.Empty)
-                throw new InvalidOperationException("Уведомление получено, но Facepunch не передал Server ID. Повтори сопряжение.");
-            if (pairing.PlayerId.ToString() != steamId)
-                throw new InvalidOperationException("Сервер прислал другой SteamID. Проверь, что Rust запущен под тем же аккаунтом Steam.");
-
-            Emit("paired", new
+            using var listener = new PairingListener(credentials, persistentIds, loggerFactory: loggerFactory);
+            listener.Listening += (_, _) =>
+                Status("listening", "Канал уведомлений подключён. Теперь нажми «Pair with Server» в Rust.");
+            listener.Stopped += (_, _) => SavePersistentIds(stateDir, persistentIds);
+            try
             {
-                ip = pairing.Ip,
-                port = pairing.Port,
-                playerId = pairing.PlayerId.ToString(),
-                playerToken = pairing.PlayerToken,
-                serverId = pairing.ServerId.ToString("D"),
-                name = pairing.Name,
-                steamAuthToken = authToken,
-            });
+                pairing = await listener.WaitForServerPairingAsync(cancellationToken);
+                break;
+            }
+            catch (Exception ex) when (attempt < maxAttempts && IsTransientNetworkError(ex, cancellationToken))
+            {
+                // A reset TLS handshake on check-in/MCS connect is not a failed pairing:
+                // start a fresh listener instead of dropping the wait.
+                Status("pairing", $"{pairingWaitMessage} Сетевая ошибка, повторная попытка {attempt + 1}/{maxAttempts}…");
+                await Task.Delay(TimeSpan.FromSeconds(Math.Min(8, attempt * 2)), cancellationToken);
+            }
         }
-        finally
+        SavePersistentIds(stateDir, persistentIds);
+        if (pairing.ServerId == Guid.Empty)
+            throw new InvalidOperationException("Уведомление получено, но Facepunch не передал Server ID. Повтори сопряжение.");
+        if (pairing.PlayerId.ToString() != steamId)
+            throw new InvalidOperationException("Сервер прислал другой SteamID. Проверь, что Rust запущен под тем же аккаунтом Steam.");
+
+        Emit("paired", new
         {
-            SavePersistentIds(stateDir, persistentIds);
-        }
+            ip = pairing.Ip,
+            port = pairing.Port,
+            playerId = pairing.PlayerId.ToString(),
+            playerToken = pairing.PlayerToken,
+            serverId = pairing.ServerId.ToString("D"),
+            name = pairing.Name,
+            steamAuthToken = authToken,
+        });
     }
 
     private const string PersistentIdsFileName = "rustplus-fcm-ids.json";
@@ -555,6 +660,20 @@ internal static class Program
         // Make the browser able to return the login result by itself.
         var protocolBackup = RegisterProtocolHandler(stateDir);
 
+        // Keep one persistent browser profile per browser: the login window then opens already
+        // signed in to Steam (remembered cookies), so only "Sign in" is left to click.
+        var browserPath = FindChromiumBrowserPath();
+        var profileLeaf = string.IsNullOrWhiteSpace(browserPath)
+            ? "steam-login-profile"
+            : "steam-login-profile-" + Path.GetFileNameWithoutExtension(browserPath).ToLowerInvariant();
+        var loginProfileDir = Path.Combine(stateDir, profileLeaf);
+        Environment.SetEnvironmentVariable(
+            "RUSTCOPILOT_STEAM_PROFILE_DIR",
+            loginProfileDir);
+        // One-time: copy Steam cookies from the user's main browser profile so the
+        // login window opens already signed in to Steam.
+        SeedSteamCookies(browserPath, loginProfileDir);
+
         var registration = new FcmRegistration
         {
             SteamLoginOptions = new SteamLoginOptions
@@ -562,7 +681,7 @@ internal static class Program
                 // A Chromium browser the library can drive reads the rust-plus:// answer itself,
                 // so the login needs nothing from the user beyond signing in to Steam. Only when
                 // there is no such browser does the library call ReadPastedAddress below.
-                BrowserPath = FindChromiumBrowserPath(),
+                BrowserPath = browserPath,
                 ReadPastedAddress = async (reason, ct) =>
                 {
                     var opened = !string.IsNullOrWhiteSpace(_lastLoginUrl) &&
@@ -608,9 +727,13 @@ internal static class Program
             },
         };
 
-        var credentials = await registration.AcquireCredentialsAsync(cancellationToken);
+        var credentials = await RetryTransientAsync(
+            "gcm",
+            "Шаг 1/3: регистрирую виртуальное Android-устройство в Google FCM…",
+            () => registration.AcquireCredentialsAsync(cancellationToken),
+            cancellationToken);
 
-        Status("steam", "Шаг 2/3: открываю вход в Steam в твоём браузере. Войди в аккаунт и подтверди Steam Guard, если потребуется.");
+        Status("steam", "Шаг 2/3: открываю браузер. Если Steam уже помнит аккаунт — просто нажми «Войти», иначе войди в аккаунт и подтверди Steam Guard.");
         try
         {
             var steamLogin = await registration.RegisterWithRustPlusAsync(

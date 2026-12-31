@@ -1,0 +1,42 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <TargetFramework>net10.0</TargetFramework>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <Nullable>enable</Nullable>
+        <LangVersion>latest</LangVersion>
+        <PackageId>RustPlusApi.Fcm</PackageId>
+        <IsPackable>false</IsPackable>
+        <Authors>HandyS11</Authors>
+        <Owners>HandyS11</Owners>
+        <Product>A Rust+ API websocket.</Product>
+        <Description>A client for the Rust+ websocket. It allows you to receive notification via FCM.</Description>
+        <PackageTags>rust rustplus rustplusapi</PackageTags>
+        <PackageLicenseExpression>MIT</PackageLicenseExpression>
+        <LicenseUrl>https://github.com/HandyS11/RustPlusApi/blob/main/LICENSE</LicenseUrl>
+        <PackageRequireLicenseAcceptance>true</PackageRequireLicenseAcceptance>
+        <RepositoryUrl>https://github.com/HandyS11/RustPlusApi</RepositoryUrl>
+        <RepositoryType>git</RepositoryType>
+        
+        
+        
+        
+    </PropertyGroup>
+
+    <ItemGroup>
+        <PackageReference Include="protobuf-net" Version="3.4.52" />
+        <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.16" />
+    </ItemGroup>
+
+    
+
+    <ItemGroup>
+        <InternalsVisibleTo Include="RustPlusApi.Fcm.UnitTests" />
+    </ItemGroup>
+
+    <ItemGroup>
+        
+        
+    </ItemGroup>
+
+</Project>

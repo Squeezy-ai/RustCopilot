@@ -1,0 +1,16 @@
+F:\Rust Copilot\rc101\app\rustplus-setup\vendor\RustPlusApi.Fcm.Registration\bin\Release\net10.0\RustPlusApi.Fcm.Registration.deps.json
+F:\Rust Copilot\rc101\app\rustplus-setup\vendor\RustPlusApi.Fcm.Registration\bin\Release\net10.0\RustPlusApi.Fcm.Registration.dll
+F:\Rust Copilot\rc101\app\rustplus-setup\vendor\RustPlusApi.Fcm.Registration\bin\Release\net10.0\RustPlusApi.Fcm.Registration.pdb
+F:\Rust Copilot\rc101\app\rustplus-setup\vendor\RustPlusApi.Fcm.Registration\bin\Release\net10.0\RustPlusApi.Fcm.dll
+F:\Rust Copilot\rc101\app\rustplus-setup\vendor\RustPlusApi.Fcm.Registration\bin\Release\net10.0\RustPlusApi.Fcm.pdb
+F:\Rust Copilot\rc101\app\rustplus-setup\vendor\RustPlusApi.Fcm.Registration\obj\Release\net10.0\RustPlusApi.Fcm.Registration.csproj.AssemblyReference.cache
+F:\Rust Copilot\rc101\app\rustplus-setup\vendor\RustPlusApi.Fcm.Registration\obj\Release\net10.0\RustPlusApi.Fcm.Registration.GeneratedMSBuildEditorConfig.editorconfig
+F:\Rust Copilot\rc101\app\rustplus-setup\vendor\RustPlusApi.Fcm.Registration\obj\Release\net10.0\RustPlusApi.Fcm.Registration.AssemblyInfoInputs.cache
+F:\Rust Copilot\rc101\app\rustplus-setup\vendor\RustPlusApi.Fcm.Registration\obj\Release\net10.0\RustPlusApi.Fcm.Registration.AssemblyInfo.cs
+F:\Rust Copilot\rc101\app\rustplus-setup\vendor\RustPlusApi.Fcm.Registration\obj\Release\net10.0\RustPlusApi.Fcm.Registration.csproj.CoreCompileInputs.cache
+F:\Rust Copilot\rc101\app\rustplus-setup\vendor\RustPlusApi.Fcm.Registration\obj\Release\net10.0\RustPlusApi.Fcm.Registration.sourcelink.json
+F:\Rust Copilot\rc101\app\rustplus-setup\vendor\RustPlusApi.Fcm.Registration\obj\Release\net10.0\RustPlus.2F213982.Up2Date
+F:\Rust Copilot\rc101\app\rustplus-setup\vendor\RustPlusApi.Fcm.Registration\obj\Release\net10.0\RustPlusApi.Fcm.Registration.dll
+F:\Rust Copilot\rc101\app\rustplus-setup\vendor\RustPlusApi.Fcm.Registration\obj\Release\net10.0\refint\RustPlusApi.Fcm.Registration.dll
+F:\Rust Copilot\rc101\app\rustplus-setup\vendor\RustPlusApi.Fcm.Registration\obj\Release\net10.0\RustPlusApi.Fcm.Registration.pdb
+F:\Rust Copilot\rc101\app\rustplus-setup\vendor\RustPlusApi.Fcm.Registration\obj\Release\net10.0\ref\RustPlusApi.Fcm.Registration.dll
