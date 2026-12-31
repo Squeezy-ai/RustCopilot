@@ -16,3 +16,5 @@ app/src-tauri/webview2.cab
 /app/rustplus-setup/obj/
 /app/src-tauri/resources/*.exe
 /app/src-tauri/resources/*.pdb
+/app/rustplus-setup/vendor/*/bin/
+/app/rustplus-setup/vendor/*/obj/
