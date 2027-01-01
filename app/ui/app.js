@@ -1790,6 +1790,10 @@ async function refreshMap(quiet) {
     }
     renderMap(m, gen);
     $('map-info').textContent = `Размер ${m.width}×${m.height}, время: ${formatGameTime(m.time)}`;
+    try { localStorage.setItem('rc_onboarding_map', '1'); } catch (_) {}
+    if (window.Dashboard && typeof window.Dashboard.refreshOnboarding === 'function') {
+      window.Dashboard.refreshOnboarding();
+    }
     return true;
   } catch (e) {
     if (gen === mapView.gen && !quiet) $('map-info').textContent = 'Ошибка: ' + e;
@@ -1826,6 +1830,134 @@ function setMapLang(lang) {
   } catch (_) {}
   syncMapLang();
   drawMap();
+}
+
+// Слои карты и режим «Тепловая карта». Выбор хранится в localStorage.
+const MAP_LAYERS_KEY = 'rc_map_layers';
+const mapLayers = { monuments: true, markers: true, team: true };
+let mapMode = 'map';
+try {
+  const saved = JSON.parse(localStorage.getItem(MAP_LAYERS_KEY) || 'null');
+  if (saved && typeof saved === 'object') {
+    for (const key of ['monuments', 'markers', 'team']) {
+      if (typeof saved[key] === 'boolean') mapLayers[key] = saved[key];
+    }
+    if (saved.mode === 'heat' || saved.mode === 'map') mapMode = saved.mode;
+  }
+} catch (_) {}
+
+function saveMapLayers() {
+  try {
+    localStorage.setItem(MAP_LAYERS_KEY, JSON.stringify({ ...mapLayers, mode: mapMode }));
+  } catch (_) {}
+}
+
+function syncMapLayerUi() {
+  for (const key of ['monuments', 'markers', 'team']) {
+    const cb = $('layer-' + key);
+    if (cb) cb.checked = !!mapLayers[key];
+  }
+  const heat = mapMode === 'heat';
+  const btnMap = $('map-mode-map');
+  const btnHeat = $('map-mode-heat');
+  if (btnMap) { btnMap.classList.toggle('active', !heat); btnMap.setAttribute('aria-selected', String(!heat)); }
+  if (btnHeat) { btnHeat.classList.toggle('active', heat); btnHeat.setAttribute('aria-selected', String(heat)); }
+  const layout = $('map-layout');
+  if (layout) layout.classList.toggle('heat-mode', heat);
+  const legend = $('map-heat-legend');
+  if (legend) legend.hidden = !heat;
+}
+
+function setMapLayer(name, on) {
+  if (!(name in mapLayers)) return;
+  mapLayers[name] = !!on;
+  saveMapLayers();
+  drawMap();
+}
+
+function setMapMode(mode) {
+  mapMode = mode === 'heat' ? 'heat' : 'map';
+  saveMapLayers();
+  syncMapLayerUi();
+  drawMap();
+}
+
+function syncMapEmpty() {
+  const el = $('map-empty');
+  if (!el) return;
+  el.hidden = !!(mapView.data && mapView.img);
+}
+
+function hslToRgb(h, s, l) {
+  const hue2rgb = (p, q, t) => {
+    if (t < 0) t += 1;
+    if (t > 1) t -= 1;
+    if (t < 1 / 6) return p + (q - p) * 6 * t;
+    if (t < 1 / 2) return q;
+    if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
+    return p;
+  };
+  const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+  const p = 2 * l - q;
+  return [
+    Math.round(hue2rgb(p, q, h + 1 / 3) * 255),
+    Math.round(hue2rgb(p, q, h) * 255),
+    Math.round(hue2rgb(p, q, h - 1 / 3) * 255),
+  ];
+}
+
+// Тепловая карта: плотность меток сервера, тиммейтов и монументов.
+function drawHeatMap(ctx, size, m) {
+  const N = 64;
+  const grid = new Float32Array(N * N);
+  const points = [];
+  if (mapLayers.team) for (const tm of m.team || []) points.push([tm.x / m.width, tm.y / m.height, 1]);
+  if (mapLayers.markers) for (const mk of m.markers || []) points.push([mk.x / m.width, mk.y / m.height, 1]);
+  if (mapLayers.monuments) for (const mon of m.monuments || []) points.push([mon.x / m.width, mon.y / m.height, 0.45]);
+  if (!points.length) return;
+  const R = 5;
+  const sigma = 2.2;
+  const denom = 2 * sigma * sigma;
+  for (const [fx, fy, w] of points) {
+    const cx = fx * (N - 1);
+    const cy = fy * (N - 1);
+    const x0 = Math.max(0, Math.floor(cx - R));
+    const x1 = Math.min(N - 1, Math.ceil(cx + R));
+    const y0 = Math.max(0, Math.floor(cy - R));
+    const y1 = Math.min(N - 1, Math.ceil(cy + R));
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
+        const dx = x - cx;
+        const dy = y - cy;
+        const d2 = dx * dx + dy * dy;
+        if (d2 > R * R) continue;
+        grid[y * N + x] += w * Math.exp(-d2 / denom);
+      }
+    }
+  }
+  let max = 0;
+  for (let i = 0; i < grid.length; i++) if (grid[i] > max) max = grid[i];
+  if (max <= 0) return;
+  const off = document.createElement('canvas');
+  off.width = N;
+  off.height = N;
+  const octx = off.getContext('2d');
+  const image = octx.createImageData(N, N);
+  for (let i = 0; i < grid.length; i++) {
+    const t = Math.min(1, grid[i] / max);
+    if (t < 0.07) continue;
+    const hue = 220 - 220 * Math.pow(t, 0.85);
+    const [r, g, b] = hslToRgb(hue / 360, 0.95, 0.52);
+    image.data[i * 4] = r;
+    image.data[i * 4 + 1] = g;
+    image.data[i * 4 + 2] = b;
+    image.data[i * 4 + 3] = Math.round(255 * Math.min(1, 0.14 + t * 0.86));
+  }
+  octx.putImageData(image, 0, 0);
+  ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(off, 0, 0, size, size);
+  ctx.restore();
 }
 
 function mapClampView() {
@@ -1943,12 +2075,14 @@ function drawMap() {
   const img = mapView.img;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, size, size);
+  syncMapEmpty();
   if (!m || !img) return;
   ctx.save();
   ctx.translate(mapView.ox, mapView.oy);
   ctx.scale(mapView.scale, mapView.scale);
   {
     ctx.drawImage(img, 0, 0, size, size);
+    if (mapMode === 'heat') drawHeatMap(ctx, size, m);
     // Точки и подписи не растут вместе с картой — так их видно на любом масштабе
     const k = 1 / mapView.scale;
     ctx.lineWidth = k;
@@ -1990,42 +2124,48 @@ function drawMap() {
       }
       return null;
     };
-    // Памятники: одна точка и одна подпись на монумент. Точку рисуем только
-    // вместе с подписью, чтобы не было пустых точек без имени.
-    for (const mon of m.monuments) {
-      const fx = mon.x / m.width;
-      const fy = mon.y / m.height;
-      const x = fx * size;
-      const y = fy * size;
-      const name = mapLang === 'en' && mon.name_en ? mon.name_en : mon.name;
-      const box = name ? label(name, x, y, 'rgba(255,255,255,0.95)', 3 * k) : null;
-      if (!box) continue;
-      ctx.fillStyle = '#ce422b';
-      ctx.beginPath();
-      ctx.arc(x, y, 3 * k, 0, Math.PI * 2);
-      ctx.fill();
+    if (mapLayers.monuments) {
+      // Памятники: одна точка и одна подпись на монумент. Точку рисуем только
+      // вместе с подписью, чтобы не было пустых точек без имени.
+      for (const mon of m.monuments) {
+        const fx = mon.x / m.width;
+        const fy = mon.y / m.height;
+        const x = fx * size;
+        const y = fy * size;
+        const name = mapLang === 'en' && mon.name_en ? mon.name_en : mon.name;
+        const box = name ? label(name, x, y, 'rgba(255,255,255,0.95)', 3 * k) : null;
+        if (!box) continue;
+        ctx.fillStyle = '#ce422b';
+        ctx.beginPath();
+        ctx.arc(x, y, 3 * k, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
-    // Метки сервера (взрывы, грузы и т.д.)
-    for (const mk of m.markers) {
-      const x = (mk.x / m.width) * size;
-      const y = (mk.y / m.height) * size;
-      ctx.fillStyle = `rgba(250,200,60,${Math.min(1, mk.alpha + 0.2)})`;
-      ctx.beginPath();
-      ctx.arc(x, y, 5 * k, 0, Math.PI * 2);
-      ctx.fill();
-      if (mk.name) label(mk.name, x, y, 'rgba(250,200,60,0.95)', 6 * k);
+    if (mapLayers.markers) {
+      // Метки сервера (взрывы, грузы и т.д.)
+      for (const mk of m.markers) {
+        const x = (mk.x / m.width) * size;
+        const y = (mk.y / m.height) * size;
+        ctx.fillStyle = `rgba(250,200,60,${Math.min(1, mk.alpha + 0.2)})`;
+        ctx.beginPath();
+        ctx.arc(x, y, 5 * k, 0, Math.PI * 2);
+        ctx.fill();
+        if (mk.name) label(mk.name, x, y, 'rgba(250,200,60,0.95)', 6 * k);
+      }
     }
-    // Члены команды
-    for (const tm of m.team) {
-      const x = (tm.x / m.width) * size;
-      const y = (tm.y / m.height) * size;
-      ctx.fillStyle = tm.online ? '#35c759' : '#8a8f98';
-      ctx.beginPath();
-      ctx.arc(x, y, 4 * k, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = '#111';
-      ctx.stroke();
-      label(tm.name, x, y, tm.online ? '#b6f0c3' : '#c9ccd1', 5 * k);
+    if (mapLayers.team) {
+      // Члены команды
+      for (const tm of m.team) {
+        const x = (tm.x / m.width) * size;
+        const y = (tm.y / m.height) * size;
+        ctx.fillStyle = tm.online ? '#35c759' : '#8a8f98';
+        ctx.beginPath();
+        ctx.arc(x, y, 4 * k, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#111';
+        ctx.stroke();
+        label(tm.name, x, y, tm.online ? '#b6f0c3' : '#c9ccd1', 5 * k);
+      }
     }
   }
   ctx.restore();
@@ -2143,6 +2283,7 @@ async function searchPlayer() {
     const id = await invoke('track_player', { input });
     $('player_query').value = '';
     $('tracker-results').textContent = `Игрок ${id} добавлен в отслеживание.`;
+    try { localStorage.setItem('rc_onboarding_tracker', '1'); } catch (_) {}
     refreshTracked();
   } catch (e) {
     $('tracker-results').textContent = 'Ошибка: ' + e;
@@ -2152,73 +2293,289 @@ async function searchPlayer() {
 // Открытые панели досье (steam_id): переживают перерисовку списка.
 const openDossiers = new Set();
 
+// Ники из невидимых символов считаем пустыми: управляющие/форматы (\p{C}),
+// пробелы (\p{Z}), все combining-метки (\p{M}), хангльские филлеры.
+const TRACKER_INVIS = /[\p{C}\p{Z}\p{M}\u115F\u1160\u3164\u2800\uFFA0]/gu;
+
+// Локальное хранилище трекера: фильтр, группы, история ников и сессии.
+const TRACKER_FILTER_KEY = 'rc_tracker_filter';
+const TRACKER_GROUP_FILTER_KEY = 'rc_tracker_group';
+const TRACKER_GROUPS_KEY = 'rc_tracker_groups';
+const TRACKER_NICKS_KEY = 'rc_tracker_nicks';
+const TRACKER_SESSIONS_KEY = 'rc_tracker_sessions';
+
+let trackerFilter = 'all';
+let trackerGroupFilter = '';
+let trackerGroups = {};
+let trackerNicks = {};
+let trackerSessions = {};
+let trackedCache = [];
+
+function trackerStoreLoad() {
+  try {
+    const f = localStorage.getItem(TRACKER_FILTER_KEY);
+    if (f === 'all' || f === 'online' || f === 'offline') trackerFilter = f;
+  } catch (_) {}
+  try { trackerGroupFilter = localStorage.getItem(TRACKER_GROUP_FILTER_KEY) || ''; } catch (_) {}
+  try {
+    const g = JSON.parse(localStorage.getItem(TRACKER_GROUPS_KEY) || '{}');
+    if (g && typeof g === 'object') trackerGroups = g;
+  } catch (_) {}
+  try {
+    const n = JSON.parse(localStorage.getItem(TRACKER_NICKS_KEY) || '{}');
+    if (n && typeof n === 'object') trackerNicks = n;
+  } catch (_) {}
+  try {
+    const s = JSON.parse(localStorage.getItem(TRACKER_SESSIONS_KEY) || '{}');
+    if (s && typeof s === 'object') trackerSessions = s;
+  } catch (_) {}
+}
+
+function trackerStoreSave(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch (_) {}
+}
+
+function trackerIsOnline(p) {
+  const st = String(p.online || '').toLowerCase();
+  if (st === 'online' || st === 'in-game') return true;
+  if (st === 'offline') return false;
+  return st !== 'unknown' && !!(p.game && String(p.game).trim());
+}
+
+function trackerIsOffline(p) {
+  return String(p.online || '').toLowerCase() === 'offline';
+}
+
+function trackerRecordHistory(players) {
+  const now = Date.now();
+  let changed = false;
+  for (const p of players) {
+    const id = String(p.steam_id);
+    const st = String(p.online || '').toLowerCase();
+    const known = st === 'online' || st === 'in-game' || st === 'offline';
+    const name = p.nickname && String(p.nickname).replace(TRACKER_INVIS, '').length > 0 ? String(p.nickname) : '';
+    if (name) {
+      const list = trackerNicks[id] || (trackerNicks[id] = []);
+      if (list[list.length - 1] !== name) {
+        const idx = list.indexOf(name);
+        if (idx >= 0) list.splice(idx, 1);
+        list.push(name);
+        if (list.length > 10) list.splice(0, list.length - 10);
+        changed = true;
+      }
+    }
+    if (known) {
+      const arr = trackerSessions[id] || (trackerSessions[id] = []);
+      const on = trackerIsOnline(p);
+      const last = arr[arr.length - 1];
+      if (!last || last.on !== on || now - last.t >= 60000) {
+        arr.push({ t: now, on });
+        while (arr.length > 600 || (arr.length && now - arr[0].t > 7 * 86400000)) arr.shift();
+        changed = true;
+      }
+    }
+  }
+  if (changed) {
+    trackerStoreSave(TRACKER_NICKS_KEY, trackerNicks);
+    trackerStoreSave(TRACKER_SESSIONS_KEY, trackerSessions);
+  }
+}
+
+function trackerGroupOf(id) {
+  const g = trackerGroups[String(id)];
+  return typeof g === 'string' ? g.trim() : '';
+}
+
+function trackerGroupsList() {
+  const names = new Set();
+  for (const v of Object.values(trackerGroups)) {
+    const g = String(v || '').trim();
+    if (g) names.add(g);
+  }
+  return Array.from(names).sort((a, b) => a.localeCompare(b, 'ru'));
+}
+
+function syncTrackerGroupControls() {
+  const sel = $('tracker-group-filter');
+  if (sel) {
+    const groups = trackerGroupsList();
+    const options = ['<option value="">Все группы</option>', '<option value="__none">Без группы</option>'];
+    for (const g of groups) options.push(`<option value="${escapeHtml(g)}">${escapeHtml(g)}</option>`);
+    sel.innerHTML = options.join('');
+    const valid = trackerGroupFilter === '' || trackerGroupFilter === '__none' || groups.includes(trackerGroupFilter);
+    if (!valid) trackerGroupFilter = '';
+    sel.value = trackerGroupFilter;
+    const wrap = sel.closest('.hsel-wrap');
+    const btn = wrap && wrap.querySelector('.hsel-btn');
+    if (btn) btn.textContent = sel.selectedOptions[0] ? sel.selectedOptions[0].textContent : 'Все группы';
+  }
+  const dl = $('tracker-group-list');
+  if (dl) {
+    dl.innerHTML = trackerGroupsList().map((g) => `<option value="${escapeHtml(g)}"></option>`).join('');
+  }
+}
+
+function syncTrackerUi() {
+  document.querySelectorAll('[data-tracker-filter]').forEach((btn) => {
+    const on = btn.dataset.trackerFilter === trackerFilter;
+    btn.classList.toggle('active', on);
+    btn.setAttribute('aria-selected', String(on));
+  });
+  syncTrackerGroupControls();
+}
+
+function setTrackerFilter(filter) {
+  trackerFilter = filter === 'online' || filter === 'offline' ? filter : 'all';
+  try { localStorage.setItem(TRACKER_FILTER_KEY, trackerFilter); } catch (_) {}
+  syncTrackerUi();
+  renderTracked();
+}
+
+function setTrackerGroup(group) {
+  trackerGroupFilter = String(group || '');
+  try { localStorage.setItem(TRACKER_GROUP_FILTER_KEY, trackerGroupFilter); } catch (_) {}
+  syncTrackerUi();
+  renderTracked();
+}
+
+function setPlayerGroup(id, group) {
+  const g = String(group || '').trim();
+  if (g) trackerGroups[String(id)] = g;
+  else delete trackerGroups[String(id)];
+  trackerStoreSave(TRACKER_GROUPS_KEY, trackerGroups);
+  syncTrackerGroupControls();
+  renderTracked();
+}
+
+function focusPlayerQuery() {
+  const inp = $('player_query');
+  if (inp) inp.focus();
+}
+
+function resetTrackerFilters() {
+  trackerFilter = 'all';
+  trackerGroupFilter = '';
+  try {
+    localStorage.setItem(TRACKER_FILTER_KEY, 'all');
+    localStorage.setItem(TRACKER_GROUP_FILTER_KEY, '');
+  } catch (_) {}
+  syncTrackerUi();
+  renderTracked();
+}
+
+function emptyStateHtml(title, text, actionLabel, action) {
+  return `<div class="empty-state">
+    <div class="empty-ico" aria-hidden="true">👤</div>
+    <div class="empty-title">${escapeHtml(title)}</div>
+    <div class="empty-text">${escapeHtml(text)}</div>
+    ${actionLabel ? `<button type="button" class="secondary empty-action" onclick="${action}">${escapeHtml(actionLabel)}</button>` : ''}
+  </div>`;
+}
+
+function renderTracked() {
+  const el = $('tracked-list');
+  if (!el) return;
+  const players = trackedCache;
+  let online = 0;
+  let offline = 0;
+  for (const p of players) {
+    if (trackerIsOnline(p)) online += 1;
+    else if (trackerIsOffline(p)) offline += 1;
+  }
+  const cAll = $('tracker-count-all');
+  const cOn = $('tracker-count-online');
+  const cOff = $('tracker-count-offline');
+  if (cAll) cAll.textContent = String(players.length);
+  if (cOn) cOn.textContent = String(online);
+  if (cOff) cOff.textContent = String(offline);
+
+  if (!players.length) {
+    el.classList.add('muted');
+    el.innerHTML = emptyStateHtml('В трекере пока пусто', 'Вставьте SteamID64 или ссылку BattleMetrics слева и нажмите «Пробить».', 'Найти игрока', 'focusPlayerQuery()');
+    return;
+  }
+
+  const filtered = players.filter((p) => {
+    if (trackerFilter === 'online' && !trackerIsOnline(p)) return false;
+    if (trackerFilter === 'offline' && !trackerIsOffline(p)) return false;
+    if (trackerGroupFilter === '__none') return !trackerGroupOf(p.steam_id);
+    if (trackerGroupFilter) return trackerGroupOf(p.steam_id) === trackerGroupFilter;
+    return true;
+  });
+
+  el.classList.remove('muted');
+  el.innerHTML = '';
+  if (!filtered.length) {
+    el.innerHTML = emptyStateHtml('Здесь никого нет', 'В этой выборке нет игроков. Измените фильтр или группу.', 'Показать всех', 'resetTrackerFilters()');
+    return;
+  }
+
+  for (const p of filtered) {
+    const row = document.createElement('div');
+    row.className = 'device-item';
+    const st = String(p.online || '').toLowerCase();
+    const dot = trackerIsOnline(p) ? '🟢' : (trackerIsOffline(p) ? '🔴' : '⚪');
+    const hasName = p.nickname && String(p.nickname).replace(TRACKER_INVIS, '').length > 0;
+    const steamId = escapeHtml(p.steam_id);
+    const name = hasName ? `<b>${escapeHtml(p.nickname)}</b>` : `<b class="muted">SteamID ${steamId}</b>`;
+    const sub = hasName ? `<span class="muted">· ${steamId}</span>` : '';
+    const stKnown = st === 'online' || st === 'offline';
+    const stTxt = !hasName ? (stKnown ? '<span class="muted">· ник скрыт (невидимые символы)</span>' : '<span class="muted">· статус не получен (профиль скрыт или ID неверный)</span>') : '';
+    const game = p.game && String(p.game).trim() ? `<span class="muted">· 🎮 ${escapeHtml(p.game)}</span>` : '';
+    const srv = p.server ? `<span class="muted">${escapeHtml(p.server)}</span>` : '';
+    const group = trackerGroupOf(p.steam_id);
+    const groupTag = group ? `<span class="tag-group">${escapeHtml(group)}</span>` : '';
+    row.innerHTML = `<span>${dot} ${name} ${sub}${stTxt} ${groupTag} ${game} ${srv}</span>`;
+    const controls = document.createElement('span');
+    controls.style.display = 'flex';
+    controls.style.gap = '8px';
+    // Досье: раскрыть карточку с автоданными и заметкой.
+    const dos = document.createElement('button');
+    dos.className = 'secondary dossier-btn';
+    dos.textContent = 'Досье';
+    dos.title = 'Досье';
+    dos.onclick = () => toggleDossier(p, panel);
+    controls.appendChild(dos);
+    const bmUrl = safeHttpsUrl(p.bm_url);
+    if (bmUrl) {
+      const link = document.createElement('a');
+      link.href = bmUrl;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.textContent = 'BM';
+      controls.appendChild(link);
+    }
+    const del = document.createElement('button');
+    del.className = 'secondary';
+    del.textContent = '✖';
+    del.onclick = async () => {
+      await invoke('untrack_player', { id: p.steam_id });
+      refreshTracked();
+    };
+    controls.appendChild(del);
+    row.appendChild(controls);
+    el.appendChild(row);
+    const panel = document.createElement('div');
+    panel.className = 'dossier-panel';
+    panel.style.display = 'none';
+    el.appendChild(panel);
+    // Панель была открыта до перерисовки — раскрыть снова с свежими данными.
+    if (openDossiers.has(String(p.steam_id))) toggleDossier(p, panel);
+  }
+}
+
 async function refreshTracked() {
   try {
     const res = await invoke('get_tracked');
-    const el = $('tracked-list');
-    if (!res.players || !res.players.length) {
-      el.textContent = 'Список пуст. Введите ID слева и нажмите «Пробить».';
-      el.classList.add('muted');
-      return;
-    }
-    el.classList.remove('muted');
-    el.innerHTML = '';
-    for (const p of res.players) {
-      const row = document.createElement('div');
-      row.className = 'device-item';
-      const st = String(p.online || '').toLowerCase();
-      const inGame = st === 'in-game' || (p.game && String(p.game).trim());
-      const dot = st === 'online' || st === 'in-game' ? '🟢' : (st === 'offline' ? '🔴' : '⚪');
-      // Ники из невидимых символов считаем пустыми: управляющие/форматы (\p{C}),
-      // пробелы (\p{Z}), все combining-метки (\p{M}), хангльские филлеры.
-      const INVIS = /[\p{C}\p{Z}\p{M}\u115F\u1160\u3164\u2800\uFFA0]/gu;
-      const hasName = p.nickname && String(p.nickname).replace(INVIS, '').length > 0;
-      const steamId = escapeHtml(p.steam_id);
-      const name = hasName ? `<b>${escapeHtml(p.nickname)}</b>` : `<b class="muted">SteamID ${steamId}</b>`;
-      const sub = hasName ? `<span class="muted">· ${steamId}</span>` : '';
-      const stKnown = st === 'online' || st === 'offline';
-      const stTxt = !hasName ? (stKnown ? '<span class="muted">· ник скрыт (невидимые символы)</span>' : '<span class="muted">· статус не получен (профиль скрыт или ID неверный)</span>') : '';
-      const game = p.game && String(p.game).trim() ? `<span class="muted">· 🎮 ${escapeHtml(p.game)}</span>` : '';
-      const srv = p.server ? `<span class="muted">${escapeHtml(p.server)}</span>` : '';
-      row.innerHTML = `<span>${dot} ${name} ${sub}${stTxt} ${game} ${srv}</span>`;
-      const controls = document.createElement('span');
-      controls.style.display = 'flex';
-      controls.style.gap = '8px';
-      // Досье: раскрыть карточку с автоданными и заметкой.
-      const dos = document.createElement('button');
-      dos.className = 'secondary dossier-btn';
-      dos.textContent = 'Досье';
-      dos.title = 'Досье';
-      dos.onclick = () => toggleDossier(p, panel);
-      controls.appendChild(dos);
-      const bmUrl = safeHttpsUrl(p.bm_url);
-      if (bmUrl) {
-        const link = document.createElement('a');
-        link.href = bmUrl;
-        link.target = '_blank';
-        link.rel = 'noopener noreferrer';
-        link.textContent = 'BM';
-        controls.appendChild(link);
-      }
-      const del = document.createElement('button');
-      del.className = 'secondary';
-      del.textContent = '✖';
-      del.onclick = async () => {
-        await invoke('untrack_player', { id: p.steam_id });
-        refreshTracked();
-      };
-      controls.appendChild(del);
-      row.appendChild(controls);
-      el.appendChild(row);
-      const panel = document.createElement('div');
-      panel.className = 'dossier-panel';
-      panel.style.display = 'none';
-      el.appendChild(panel);
-      // Панель была открыта до перерисовки — раскрыть снова с свежими данными.
-      if (openDossiers.has(String(p.steam_id))) toggleDossier(p, panel);
-    }
+    trackedCache = res.players || [];
+    trackerRecordHistory(trackedCache);
+    syncTrackerGroupControls();
+    renderTracked();
   } catch (e) {
-    $('tracked-list').textContent = 'Ошибка: ' + e;
+    const el = $('tracked-list');
+    if (!el) return;
+    el.classList.remove('muted');
+    el.innerHTML = `<div class="empty-state"><div class="empty-ico" aria-hidden="true">⚠</div><div class="empty-title">Не удалось получить список</div><div class="empty-text">${escapeHtml(String(e))}</div></div>`;
   }
 }
 
@@ -2234,7 +2591,61 @@ listen('enemy-status', () => {
   if ($('tracker') && $('tracker').classList.contains('active')) refreshTracked();
 });
 
-// Досье игрока: автоинформация из Steam + личная заметка (dossier.json).
+// График сессий за последние 24 часа (SVG).
+function sessionChartHtml(id) {
+  const arr = (trackerSessions[id] || []).filter((s) => s && typeof s.t === 'number' && typeof s.on === 'boolean');
+  if (arr.length < 2) return '<div class="session-empty muted">График появится после нескольких обновлений статуса.</div>';
+  const end = Date.now();
+  const start = end - 24 * 3600000;
+  const W = 300, H = 44;
+  const X = (t) => Math.max(0, Math.min(W, ((t - start) / (end - start)) * W));
+  let bars = '';
+  for (let i = 0; i < arr.length; i++) {
+    if (!arr[i].on) continue;
+    const nextT = i + 1 < arr.length ? arr[i + 1].t : end;
+    const a = X(arr[i].t);
+    const b = X(nextT);
+    if (b <= a) continue;
+    bars += `<rect x="${a.toFixed(1)}" y="8" width="${Math.max(1, b - a).toFixed(1)}" height="28" rx="2" class="sess-bar"></rect>`;
+  }
+  let grid = '';
+  for (let i = 0; i <= 4; i++) {
+    const x = (i / 4) * W;
+    grid += `<line x1="${x.toFixed(1)}" y1="4" x2="${x.toFixed(1)}" y2="40" class="sess-grid"></line>`;
+  }
+  return `<svg class="session-chart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="График сессий за последние 24 часа">
+    <rect x="0" y="8" width="${W}" height="28" rx="2" class="sess-track"></rect>
+    ${grid}
+    ${bars}
+  </svg>
+  <div class="sess-axis"><span>−24 ч</span><span>−12 ч</span><span>сейчас</span></div>`;
+}
+
+function sessionOnlineMs(id) {
+  const arr = trackerSessions[id] || [];
+  const end = Date.now();
+  const start = end - 24 * 3600000;
+  let ms = 0;
+  for (let i = 0; i < arr.length; i++) {
+    if (!arr[i] || !arr[i].on) continue;
+    const t1 = Math.max(arr[i].t, start);
+    const t2 = Math.min(i + 1 < arr.length ? arr[i + 1].t : end, end);
+    if (t2 > t1) ms += t2 - t1;
+  }
+  return ms;
+}
+
+function sessionSummaryHtml(id) {
+  const ms = sessionOnlineMs(id);
+  if (ms <= 0) return '';
+  const totalMin = Math.round(ms / 60000);
+  const h = Math.floor(totalMin / 60);
+  const m = totalMin % 60;
+  const text = (h ? h + ' ч ' : '') + m + ' мин';
+  return `<div class="sess-summary muted">В сети за 24 часа: <b>${text}</b></div>`;
+}
+
+// Досье игрока: автоинформация из Steam + заметка, группа, ники и сессии.
 async function toggleDossier(p, panel) {
   const id = String(p.steam_id);
   if (panel.style.display !== 'none') {
@@ -2253,6 +2664,9 @@ async function toggleDossier(p, panel) {
   if (p.game) facts.push(`Сейчас: 🎮 ${escapeHtml(p.game)}`);
   const note = await invoke('get_dossier', { id: String(p.steam_id) }).catch(() => '');
   const avatarUrl = safeHttpsUrl(p.avatar);
+  const nicks = (trackerNicks[id] || []).slice();
+  if (!nicks.length && p.nickname) nicks.push(String(p.nickname));
+  const group = trackerGroupOf(id);
   panel.innerHTML = `
     <div class="dossier-head">
       ${avatarUrl ? `<img class="dossier-avatar" src="${escapeHtml(avatarUrl)}" alt="">` : ''}
@@ -2261,7 +2675,27 @@ async function toggleDossier(p, panel) {
         <div class="muted" style="font-size:12px">${facts.join(' · ')}</div>
       </div>
     </div>
-    <textarea class="dossier-note" placeholder="Заметка об игроке…">${escapeHtml(note || '')}</textarea>
+    <div class="dossier-section">
+      <div class="dossier-label">Заметка</div>
+      <textarea class="dossier-note" placeholder="Заметка об игроке…">${escapeHtml(note || '')}</textarea>
+    </div>
+    <div class="dossier-grid">
+      <div class="dossier-field">
+        <label for="dossier-group-${id}">Группа / клан</label>
+        <input class="dossier-group" id="dossier-group-${id}" list="tracker-group-list" placeholder="Клан, Враги, Соседи…" value="${escapeHtml(group)}">
+      </div>
+      <div class="dossier-field">
+        <div class="dossier-label">История ников</div>
+        ${nicks.length
+          ? `<div class="nick-chips">${nicks.map((n) => `<span class="nick-chip">${escapeHtml(n)}</span>`).join('')}</div>`
+          : '<span class="muted">Ники ещё не собраны.</span>'}
+      </div>
+    </div>
+    <div class="dossier-sessions">
+      <div class="dossier-label">График сессий за 24 часа</div>
+      ${sessionChartHtml(id)}
+      ${sessionSummaryHtml(id)}
+    </div>
     <div style="display:flex; justify-content:flex-end; gap:8px;">
       <button class="secondary dossier-del">Очистить</button>
       <button class="primary dossier-save">Сохранить</button>
@@ -2275,11 +2709,15 @@ async function toggleDossier(p, panel) {
     panel.querySelector('.dossier-note').value = '';
     await invoke('save_dossier', { id: String(p.steam_id), note: '' });
   };
+  const gInput = panel.querySelector('.dossier-group');
+  if (gInput) {
+    gInput.onchange = () => setPlayerGroup(id, gInput.value);
+    gInput.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); gInput.blur(); } };
+  }
 }
 
 function hasNameOf(p) {
-  const INVIS = /[\p{C}\p{Z}\p{M}\u115F\u1160\u3164\u2800\uFFA0]/gu;
-  const n = p.nickname && String(p.nickname).replace(INVIS, '');
+  const n = p.nickname && String(p.nickname).replace(TRACKER_INVIS, '');
   return n ? p.nickname : `SteamID ${p.steam_id}`;
 }
 
@@ -2781,12 +3219,134 @@ async function loadProfile(name) {
   } catch (e) { st.textContent = 'Ошибка: ' + e; }
 }
 
+// ---------- версия, changelog, «Что нового» ----------
+const APP_VERSION = '1.0.2';
+const CHANGELOG_DATA = [
+  {
+    version: '1.0.2',
+    date: '2027-01-01',
+    groups: [
+      ['Добавлено', [
+        'Аудио-бустер: усиление звука игры до 300% в реальном времени (WASAPI), пресеты «Шаги», «PvP», «Максимум» и выбор устройства вывода.',
+        'Подключение Rust+ в один клик: вход через Steam в отдельном окне браузера с постоянным профилем, ожидание сопряжения в игре и повторные попытки при сетевых сбоях.',
+        'Карта: режим «Тепловая карта» и панель «Слои» — монументы, метки сервера и команда; выбор сохраняется.',
+        'Трекер игроков: вкладки «Все / В сети / Не в сети», группы и кланы, график сессий, история ников и заметки.',
+        'Чеклист «С чего начать» на «Главной», окно «Что нового» после обновления, список изменений в «О программе».'
+      ]],
+      ['Изменено', [
+        'Liquid Glass: по-настоящему прозрачное окно без нативного acrylic, тёмное стекло по умолчанию.',
+        'Версия приложения 1.0.2.'
+      ]]
+    ]
+  },
+  {
+    version: '1.0.1',
+    date: '2026-12-27',
+    groups: [
+      ['Добавлено', [
+        'Главная страница Dashboard — стартовая вкладка: карточка сервера, последние события, история онлайна и быстрые действия.',
+        'Русские названия монументов на карте, выбор языка сохраняется.',
+        'Автоматическое переключение на сервер, с которым выполнено сопряжение в игре.'
+      ]],
+      ['Исправлено', [
+        'Rust+: повторное сопряжение того же сервера не перезапускает соединение, фоновый слушатель завершается вместе с программой.',
+        'Прямое соединение переключается на Facepunch relay только при отказе.',
+        'Токен Steam, сохранённый в защищённом виде, не показывается в поле ввода.',
+        'На карте убраны служебные ссылки, неизвестные метки и дубли монументов.'
+      ]],
+      ['Изменено', [
+        'Liquid Glass включён по умолчанию, добавлено «Прозрачное» стекло.',
+        'Новая иконка приложения и версия 1.0.1.'
+      ]]
+    ]
+  },
+  {
+    version: '1.0.0',
+    date: '2026-12-25',
+    groups: [
+      ['Первый релиз', [
+        'Автоматическая настройка Rust+ через Steam, миграция старых профилей серверов, инструкция первой настройки.'
+      ]]
+    ]
+  }
+];
+
+function changelogEntryHtml(entry) {
+  const groups = entry.groups.map(([title, items]) =>
+    `<div class="cl-group"><div class="cl-title">${escapeHtml(title)}</div><ul class="cl-items">${items.map((it) => `<li>${escapeHtml(it)}</li>`).join('')}</ul></div>`
+  ).join('');
+  return `<div class="cl-entry"><div class="cl-head"><b>Версия ${escapeHtml(entry.version)}</b><span class="muted">${escapeHtml(entry.date)}</span></div>${groups}</div>`;
+}
+
+function renderAboutChangelog() {
+  const el = $('about-changelog');
+  if (!el) return;
+  el.innerHTML = CHANGELOG_DATA.map(changelogEntryHtml).join('');
+}
+
+// Старая сборка не писала rc_last_version. Признак уже настроенного
+// приложения: есть сохранённый сервер или настройки интерфейса.
+function isLegacyInstall(cfg) {
+  const servers = cfg && Array.isArray(cfg.servers) ? cfg.servers : [];
+  if (servers.length > 0) return true;
+  const legacyKeys = ['theme', 'liquid_glass', 'rc_audio_device_id'];
+  try {
+    for (const k of legacyKeys) if (localStorage.getItem(k) != null) return true;
+  } catch (_) {}
+  return false;
+}
+
+// «Что нового» показывается один раз после обновления, в том числе
+// после обновления со старой сборки.
+function initWhatsNew(cfg) {
+  const modal = $('whatsnew-modal');
+  if (!modal) return;
+  modal.addEventListener('click', (e) => { if (e.target === modal) closeWhatsNew(); });
+  let prev = null;
+  try { prev = localStorage.getItem('rc_last_version'); } catch (_) {}
+  if (prev === APP_VERSION) return;
+  if (!prev && !isLegacyInstall(cfg)) {
+    try { localStorage.setItem('rc_last_version', APP_VERSION); } catch (_) {}
+    return;
+  }
+  const entry = CHANGELOG_DATA[0];
+  const title = $('whatsnew-title');
+  const body = $('whatsnew-body');
+  if (title) title.textContent = 'Что нового в RustCopilotPro ' + entry.version;
+  if (body) body.innerHTML = changelogEntryHtml(entry);
+  modal.hidden = false;
+  try { localStorage.setItem('rc_last_version', APP_VERSION); } catch (_) {}
+}
+
+function closeWhatsNew() {
+  const modal = $('whatsnew-modal');
+  if (modal) modal.hidden = true;
+}
+
+function openAboutFromWhatsNew() {
+  closeWhatsNew();
+  const btn = document.querySelector('.nav-btn[onclick*="about"]');
+  if (btn) openTab('about', btn);
+}
+
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  const modal = $('whatsnew-modal');
+  if (modal && !modal.hidden) closeWhatsNew();
+});
+
 // ---------- init ----------
 (async () => {
+  syncMapLayerUi();
+  trackerStoreLoad();
+  syncTrackerUi();
+  renderAboutChangelog();
   initRustPlusSetupEvents();
   refreshRustPlusSetupState();
   setInterval(refreshRustPlusSetupState, 4000);
-  fillConfig(await invoke('get_config'));
+  const cfg = await invoke('get_config');
+  fillConfig(cfg);
+  initWhatsNew(cfg);
   const rd = await invoke('recycler_data');
   PLACES = rd.places;
   RECYCLER_DB = rd.db;

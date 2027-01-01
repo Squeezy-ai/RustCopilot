@@ -17,6 +17,10 @@
   var lastStatuses = {};
   var inFlight = false;
   var pollTimer = null;
+  var ONBOARD_KEY = 'rc_onboarding_v1';
+  var onboardCfg = null;
+  var onboardStatuses = [];
+  var onboardTracked = 0;
 
   function $(id) { return document.getElementById(id); }
 
@@ -263,6 +267,76 @@
         : 'Подключено. Жду от сервера название карты, число игроков и время вайпа.'));
   }
 
+  // Онбординг-чеклист на главной: шаги отмечаются по реальным данным.
+  function onboardPrefs() {
+    try {
+      var p = JSON.parse(localStorage.getItem(ONBOARD_KEY) || '{}');
+      return (p && typeof p === 'object') ? p : {};
+    } catch (e) { return {}; }
+  }
+
+  function saveOnboardPrefs(p) {
+    try { localStorage.setItem(ONBOARD_KEY, JSON.stringify(p || {})); } catch (e) { console.error(e); }
+  }
+
+  function renderOnboarding(statuses, cfg, trackedCount) {
+    var card = $('onboarding-card');
+    if (!card) return;
+    if (onboardPrefs().dismissed === true) { card.hidden = true; return; }
+    card.hidden = false;
+    var list = statuses || [];
+    var connected = list.some(function (s) { return s && s.connected; });
+    var notif = (cfg && cfg.notifications) || {};
+    var tg = notif.telegram || {};
+    var hasDiscord = !!(notif.discord_webhook && String(notif.discord_webhook).trim());
+    var hasTelegram = !!(tg.bot_token && String(tg.bot_token).trim());
+    var mapSeen = false;
+    try { mapSeen = localStorage.getItem('rc_onboarding_map') === '1'; } catch (e) {}
+    var steps = [
+      { title: 'Подключить сервер Rust+', hint: 'Нажмите «Подключить сервер» и подтвердите сопряжение в игре: Esc → Rust+ → Pair with Server.', done: connected, action: 'connect', label: 'Подключение' },
+      { title: 'Открыть карту сервера', hint: 'Карта, монументы и метки появятся после подключения.', done: mapSeen, action: 'map', label: 'Открыть карту' },
+      { title: 'Добавить игрока в трекер', hint: 'Вставьте SteamID64 или ссылку BattleMetrics и нажмите «Пробить».', done: (trackedCount || 0) > 0, action: 'tracker', label: 'Трекер' },
+      { title: 'Настроить уведомления', hint: 'Укажите Discord webhook или Telegram-бота в разделе «Подключение и Бот».', done: hasDiscord || hasTelegram, action: 'connect', label: 'Настроить' }
+    ];
+    var doneCount = steps.filter(function (st) { return st.done; }).length;
+    var prog = $('onboard-progress');
+    if (prog) {
+      prog.textContent = doneCount >= steps.length
+        ? 'Все шаги пройдены — можно пользоваться программой.'
+        : 'Пройдено ' + doneCount + ' из ' + steps.length + ' шагов. Программа подскажет, что делать дальше.';
+    }
+    var listEl = $('onboard-list');
+    if (!listEl) return;
+    listEl.textContent = '';
+    steps.forEach(function (st) {
+      var li = document.createElement('li');
+      li.className = 'onboard-item' + (st.done ? ' done' : '');
+      var mark = document.createElement('span');
+      mark.className = 'onboard-mark';
+      mark.textContent = st.done ? '✓' : '○';
+      var textWrap = document.createElement('div');
+      textWrap.className = 'onboard-text';
+      var title = document.createElement('div');
+      title.className = 'onboard-title';
+      title.textContent = st.title;
+      var hint = document.createElement('div');
+      hint.className = 'onboard-hint';
+      hint.textContent = st.hint;
+      textWrap.appendChild(title);
+      textWrap.appendChild(hint);
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'secondary onboard-go';
+      btn.textContent = st.done ? 'Готово' : st.label;
+      btn.disabled = st.done;
+      if (!st.done) btn.onclick = function () { go(st.action); };
+      li.appendChild(mark);
+      li.appendChild(textWrap);
+      li.appendChild(btn);
+      listEl.appendChild(li);
+    });
+  }
+
   function renderEvents() {
     var list = $('dash-events-list');
     if (!list) return;
@@ -372,10 +446,19 @@
       try { statuses = (await invoke('get_status')) || []; } catch (e) { statuses = []; }
       var cfg = null;
       try { cfg = await invoke('get_config'); } catch (e) { cfg = null; }
+      var trackedCount = 0;
+      try {
+        var tracked = await invoke('get_tracked');
+        trackedCount = (tracked && Array.isArray(tracked.players)) ? tracked.players.length : 0;
+      } catch (e) { trackedCount = 0; }
 
+      onboardCfg = cfg;
+      onboardStatuses = statuses;
+      onboardTracked = trackedCount;
       trackChanges(statuses);
       renderServer(statuses, cfg);
       renderStats(statuses);
+      renderOnboarding(statuses, cfg, trackedCount);
       if (!statuses.some(function (s) { return s && s.connected; })) emptyStats();
 
       var connected = statuses.filter(function (s) { return s && s.connected; })[0];
@@ -439,7 +522,19 @@
   }
 
   window.dashboardGo = go;
-  window.Dashboard = { refresh: refresh, history: function () { return history.slice(); }, events: function () { return events.slice(); } };
+  window.Dashboard = {
+    refresh: refresh,
+    history: function () { return history.slice(); },
+    events: function () { return events.slice(); },
+    hideOnboarding: function () {
+      var p = onboardPrefs();
+      p.dismissed = true;
+      saveOnboardPrefs(p);
+      var card = $('onboarding-card');
+      if (card) card.hidden = true;
+    },
+    refreshOnboarding: function () { renderOnboarding(onboardStatuses, onboardCfg, onboardTracked); }
+  };
 
   function init() {
     loadHistory();
@@ -460,9 +555,11 @@
       listen('status', function (ev) {
         var statuses = ev && ev.payload;
         if (!Array.isArray(statuses)) { refresh(); return; }
+        onboardStatuses = statuses;
         trackChanges(statuses);
-        renderServer(statuses, null);
+        renderServer(statuses, onboardCfg);
         renderStats(statuses);
+        renderOnboarding(statuses, onboardCfg, onboardTracked);
         record(statuses);
         var connected = statuses.filter(function (s) { return s && s.connected; })[0];
         renderStatus(connected ? connectedText(connected) : 'Отключено от Rust+', !!connected);

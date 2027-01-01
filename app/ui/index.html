@@ -392,6 +392,7 @@
 <link rel="stylesheet" href="glass.css">
 <link rel="stylesheet" href="liquid-glass.css">
 <link rel="stylesheet" href="dashboard.css">
+<link rel="stylesheet" href="features.css">
 <script>
   /* Liquid Glass: apply the saved state before the first paint, so the window
      never flashes the plain theme when the mode is on. */
@@ -469,7 +470,7 @@
           <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><circle cx="16" cy="16" r="10"/><line x1="16" y1="1.5" x2="16" y2="7.5"/><line x1="16" y1="24.5" x2="16" y2="30.5"/><line x1="1.5" y1="16" x2="7.5" y2="16"/><line x1="24.5" y1="16" x2="30.5" y2="16"/><circle cx="16" cy="16" r="3.2" fill="currentColor" stroke="none"/></svg>
         </div>
         <div class="dash-hero-text">
-          <div class="dash-hero-title">RUST<span>COPILOT</span> <small>PRO 1.0.1</small></div>
+          <div class="dash-hero-title">RUST<span>COPILOT</span> <small>PRO 1.0.2</small></div>
           <div class="dash-hero-sub">Компаньон для Rust: Rust+, карта, рейды и уведомления в одном окне.</div>
         </div>
         <div class="dash-hero-status" id="dash-hero-status" role="status" aria-live="polite">
@@ -477,6 +478,17 @@
           <span id="dash-hero-status-text">Отключено от Rust+</span>
         </div>
       </div>
+    </section>
+
+    <section class="card onboard-card" id="onboarding-card" hidden>
+      <div class="onboard-head">
+        <div>
+          <h3>🚀 С чего начать</h3>
+          <p class="muted onboard-sub" id="onboard-progress">Пройдите шаги — программа подскажет, что делать дальше.</p>
+        </div>
+        <button type="button" class="secondary onboard-hide" onclick="Dashboard.hideOnboarding()">Скрыть</button>
+      </div>
+      <ol class="onboard-list" id="onboard-list"></ol>
     </section>
 
     <div class="dash-grid">
@@ -632,13 +644,46 @@
         <button class="secondary" id="map-lang-ru" onclick="setMapLang('ru')" style="margin-left: auto;">RU</button>
         <button class="secondary" id="map-lang-en" onclick="setMapLang('en')">EN</button>
       </div>
+      <div class="map-mode-tabs" role="tablist" aria-label="Режим карты">
+        <button type="button" class="map-mode-btn active" id="map-mode-map" data-map-mode="map" role="tab" aria-selected="true" onclick="setMapMode('map')">🗺 Карта</button>
+        <button type="button" class="map-mode-btn" id="map-mode-heat" data-map-mode="heat" role="tab" aria-selected="false" onclick="setMapMode('heat')">🔥 Тепловая карта</button>
+      </div>
       <div style="margin-bottom: 10px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
         <button class="secondary" onclick="mapZoomAt(325, 325, 1.25)" aria-label="Приблизить">＋</button>
         <button class="secondary" onclick="mapZoomAt(325, 325, 0.8)" aria-label="Отдалить">−</button>
         <button class="secondary" onclick="mapResetView()">Сброс вида</button>
         <span class="muted">Колесо мыши — приблизить/отдалить, тянуть мышью — двигать, двойной клик — сброс</span>
       </div>
-      <canvas id="map-canvas" width="650" height="650"></canvas>
+      <div class="map-layout" id="map-layout">
+        <div class="map-stage">
+          <canvas id="map-canvas" width="650" height="650"></canvas>
+          <div class="map-legend" id="map-heat-legend" hidden>
+            <span class="map-legend-title">Плотность меток и игроков</span>
+            <span class="map-legend-bar" aria-hidden="true"></span>
+            <span class="map-legend-ends"><span>мало</span><span>много</span></span>
+          </div>
+          <div class="map-empty" id="map-empty" hidden>Карта ещё не загружена. Подключитесь к серверу и нажмите «Обновить карту и метки».</div>
+        </div>
+        <aside class="map-layers" id="map-layers" aria-label="Слои карты">
+          <div class="map-layers-title">Слои</div>
+          <label class="layer-item" for="layer-monuments">
+            <input type="checkbox" id="layer-monuments" data-layer="monuments" checked onchange="setMapLayer('monuments', this.checked)">
+            <span class="layer-dot layer-dot-mon"></span>
+            <span class="layer-text"><span class="layer-name">Монументы</span><span class="layer-hint">Монументы и их названия</span></span>
+          </label>
+          <label class="layer-item" for="layer-markers">
+            <input type="checkbox" id="layer-markers" data-layer="markers" checked onchange="setMapLayer('markers', this.checked)">
+            <span class="layer-dot layer-dot-mk"></span>
+            <span class="layer-text"><span class="layer-name">Метки сервера</span><span class="layer-hint">Взрывы, грузы и события</span></span>
+          </label>
+          <label class="layer-item" for="layer-team">
+            <input type="checkbox" id="layer-team" data-layer="team" checked onchange="setMapLayer('team', this.checked)">
+            <span class="layer-dot layer-dot-tm"></span>
+            <span class="layer-text"><span class="layer-name">Команда</span><span class="layer-hint">Тиммейты на карте</span></span>
+          </label>
+          <p class="map-layers-note">Выбор слоёв и режим карты сохраняются.</p>
+        </aside>
+      </div>
     </div>
   </div>
 
@@ -681,12 +726,26 @@
           <button class="primary" onclick="searchPlayer()">Пробить</button>
         </div>
         <div id="tracker-results" style="margin-top: 12px;"></div>
+        <div class="tracker-tip muted">
+          <b>Группы и кланы:</b> откройте «Досье» игрока и укажите группу. В досье также хранятся заметки, история ников и график сессий.
+        </div>
       </div>
       <div class="card">
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
-          <h3>Отслеживаемые игроки (Враги / Соседи)</h3>
+        <div class="tracker-head">
+          <h3>Отслеживаемые игроки</h3>
           <button class="secondary" onclick="refreshEnemiesNow()">Обновить статус</button>
         </div>
+        <div class="tracker-controls">
+          <div class="seg tracker-tabs" id="tracker-tabs" role="tablist" aria-label="Фильтр игроков">
+            <button type="button" class="seg-btn active" data-tracker-filter="all" onclick="setTrackerFilter('all')">Все <b id="tracker-count-all">0</b></button>
+            <button type="button" class="seg-btn" data-tracker-filter="online" onclick="setTrackerFilter('online')">В сети <b id="tracker-count-online">0</b></button>
+            <button type="button" class="seg-btn" data-tracker-filter="offline" onclick="setTrackerFilter('offline')">Не в сети <b id="tracker-count-offline">0</b></button>
+          </div>
+          <select id="tracker-group-filter" class="tracker-group-filter" aria-label="Фильтр по группе" onchange="setTrackerGroup(this.value)">
+            <option value="">Все группы</option>
+          </select>
+        </div>
+        <datalist id="tracker-group-list"></datalist>
         <div id="tracked-list" class="muted">Список пуст. Введите ID слева и нажмите «Пробить».</div>
       </div>
     </div>
@@ -1095,7 +1154,7 @@
     <h2>О программе</h2>
     <div class="card about-hero">
       <div class="about-logo"><span class="logo-mark"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><circle cx="16" cy="16" r="10"/><line x1="16" y1="1.5" x2="16" y2="7.5"/><line x1="16" y1="24.5" x2="16" y2="30.5"/><line x1="1.5" y1="16" x2="7.5" y2="16"/><line x1="24.5" y1="16" x2="30.5" y2="16"/><circle cx="16" cy="16" r="3.2" fill="currentColor" stroke="none"/></svg></span> RUST<span>COPILOT</span></div>
-      <div class="about-version">v1.0.1</div>
+      <div class="about-version">v1.0.2</div>
       <p class="muted" style="margin:0 auto; max-width:480px;">Компаньон для Rust: Rust+, умная электрика, рейды, V-Vision</p>
     </div>
     <div class="card">
@@ -1122,8 +1181,33 @@
       </div>
     </div>
     <div class="card">
-      <h3>🔗 Репозиторий</h3>
-      <p class="muted" style="margin-top:8px; user-select:text; -webkit-user-select:text;"><a href="https://github.com/Squeezy-ai/RustCopilot" target="_blank" rel="noopener noreferrer" style="color:var(--accent);">github.com/Squeezy-ai/RustCopilot</a></p>
+      <h3>📜 Список изменений</h3>
+      <div id="about-changelog" class="changelog-list"></div>
+    </div>
+    <div class="card">
+      <h3>🔗 Репозиторий и релизы</h3>
+      <p class="muted" style="margin-top:8px; user-select:text; -webkit-user-select:text;">
+        <a href="https://github.com/Squeezy-ai/RustCopilot" target="_blank" rel="noopener noreferrer" style="color:var(--accent);">github.com/Squeezy-ai/RustCopilot</a>
+        <br>
+        <a href="https://github.com/Squeezy-ai/RustCopilot/releases" target="_blank" rel="noopener noreferrer" style="color:var(--accent);">GitHub Releases — все версии и загрузки</a>
+      </p>
+    </div>
+  </div>
+</div>
+
+<div class="whatsnew-backdrop" id="whatsnew-modal" hidden role="dialog" aria-modal="true" aria-labelledby="whatsnew-title">
+  <div class="whatsnew-card lg-panel">
+    <div class="whatsnew-head">
+      <div>
+        <div class="whatsnew-kicker">Обновление установлено</div>
+        <h3 id="whatsnew-title">Что нового</h3>
+      </div>
+      <button type="button" class="secondary whatsnew-close" onclick="closeWhatsNew()" aria-label="Закрыть">✕</button>
+    </div>
+    <div class="whatsnew-body" id="whatsnew-body"></div>
+    <div class="whatsnew-foot">
+      <button type="button" class="secondary" onclick="openAboutFromWhatsNew()">Открыть «О программе»</button>
+      <button type="button" class="primary" onclick="closeWhatsNew()">Понятно</button>
     </div>
   </div>
 </div>
