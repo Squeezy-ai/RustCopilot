@@ -636,25 +636,31 @@
   </div>
 
   <div id="map" class="tab">
-    <h2>Живая карта сервера</h2>
-    <div class="card">
-      <div style="margin-bottom: 12px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap;">
-        <button class="primary" onclick="refreshMapNow()">Обновить карту и метки</button>
-        <span id="map-info" class="muted">Нажмите «Обновить карту» после подключения к серверу</span>
-        <button class="secondary" id="map-lang-ru" onclick="setMapLang('ru')" style="margin-left: auto;">RU</button>
+    <div class="map-head">
+      <div>
+        <h2>Живая карта сервера</h2>
+        <p class="muted map-sub" id="map-info">Нажмите «Обновить карту» после подключения к серверу</p>
+      </div>
+      <div class="map-head-actions">
+        <button class="secondary" onclick="refreshMapNow()">Обновить карту и метки</button>
+        <button class="secondary" id="map-lang-ru" onclick="setMapLang('ru')">RU</button>
         <button class="secondary" id="map-lang-en" onclick="setMapLang('en')">EN</button>
       </div>
-      <div class="map-mode-tabs" role="tablist" aria-label="Режим карты">
-        <button type="button" class="map-mode-btn active" id="map-mode-map" data-map-mode="map" role="tab" aria-selected="true" onclick="setMapMode('map')">🗺 Карта</button>
-        <button type="button" class="map-mode-btn" id="map-mode-heat" data-map-mode="heat" role="tab" aria-selected="false" onclick="setMapMode('heat')">🔥 Тепловая карта</button>
-      </div>
-      <div style="margin-bottom: 10px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
-        <button class="secondary" onclick="mapZoomAt(325, 325, 1.25)" aria-label="Приблизить">＋</button>
-        <button class="secondary" onclick="mapZoomAt(325, 325, 0.8)" aria-label="Отдалить">−</button>
-        <button class="secondary" onclick="mapResetView()">Сброс вида</button>
-        <span class="muted">Колесо мыши — приблизить/отдалить, тянуть мышью — двигать, двойной клик — сброс</span>
-      </div>
-      <div class="map-layout" id="map-layout">
+    </div>
+    <div class="map-layout" id="map-layout">
+      <div class="map-mapcol">
+        <div class="map-toolbar">
+          <div class="map-mode-tabs" role="tablist" aria-label="Режим карты">
+            <button type="button" class="map-mode-btn active" id="map-mode-map" data-map-mode="map" role="tab" aria-selected="true" onclick="setMapMode('map')">🗺 Карта</button>
+            <button type="button" class="map-mode-btn" id="map-mode-heat" data-map-mode="heat" role="tab" aria-selected="false" onclick="setMapMode('heat')">🔥 Тепловая карта</button>
+          </div>
+          <button type="button" class="map-layers-toggle" id="map-layers-toggle" onclick="toggleMapLayers()" aria-expanded="false" aria-controls="map-layers">Слои <b id="map-layer-count">3</b></button>
+          <div class="map-zoom">
+            <button type="button" class="map-zoom-btn" onclick="mapZoomAt(325, 325, 1.25)" aria-label="Приблизить" title="Приблизить">＋</button>
+            <button type="button" class="map-zoom-btn" onclick="mapZoomAt(325, 325, 0.8)" aria-label="Отдалить" title="Отдалить">−</button>
+            <button type="button" class="map-zoom-btn map-zoom-reset" onclick="mapResetView()" aria-label="Сброс вида" title="Сброс вида">⟲</button>
+          </div>
+        </div>
         <div class="map-stage">
           <canvas id="map-canvas" width="650" height="650"></canvas>
           <div class="map-legend" id="map-heat-legend" hidden>
@@ -663,27 +669,61 @@
             <span class="map-legend-ends"><span>мало</span><span>много</span></span>
           </div>
           <div class="map-empty" id="map-empty" hidden>Карта ещё не загружена. Подключитесь к серверу и нажмите «Обновить карту и метки».</div>
+          <aside class="map-layers" id="map-layers" aria-label="Слои карты">
+            <div class="map-layers-head">
+              <span class="map-layers-title"><span class="map-layers-ico" aria-hidden="true">◈</span>Слои карты</span>
+              <button type="button" class="map-layers-close" onclick="toggleMapLayers(false)" aria-label="Закрыть слои">✕</button>
+            </div>
+            <label class="layer-item" for="layer-monuments">
+              <input type="checkbox" id="layer-monuments" data-layer="monuments" checked onchange="setMapLayer('monuments', this.checked)">
+              <span class="layer-ico" aria-hidden="true"><i class="layer-dot layer-dot-mon"></i></span>
+              <span class="layer-text"><span class="layer-name">Монументы</span><span class="layer-hint">Монументы и их названия</span></span>
+              <span class="layer-switch" aria-hidden="true"></span>
+            </label>
+            <label class="layer-item" for="layer-markers">
+              <input type="checkbox" id="layer-markers" data-layer="markers" checked onchange="setMapLayer('markers', this.checked)">
+              <span class="layer-ico" aria-hidden="true"><i class="layer-dot layer-dot-mk"></i></span>
+              <span class="layer-text"><span class="layer-name">Метки сервера</span><span class="layer-hint">Взрывы, грузы и события</span></span>
+              <span class="layer-switch" aria-hidden="true"></span>
+            </label>
+            <label class="layer-item" for="layer-team">
+              <input type="checkbox" id="layer-team" data-layer="team" checked onchange="setMapLayer('team', this.checked)">
+              <span class="layer-ico" aria-hidden="true"><i class="layer-dot layer-dot-tm"></i></span>
+              <span class="layer-text"><span class="layer-name">Команда</span><span class="layer-hint">Тиммейты на карте</span></span>
+              <span class="layer-switch" aria-hidden="true"></span>
+            </label>
+            <div class="map-layers-foot">
+              <span><kbd>Колесо</kbd> масштаб</span>
+              <span><kbd>Перетаскивание</kbd> сдвиг карты</span>
+              <span><kbd>Двойной клик</kbd> сброс вида</span>
+              <span class="map-layers-saved muted">Выбор слоёв и режим сохраняются</span>
+            </div>
+          </aside>
         </div>
-        <aside class="map-layers" id="map-layers" aria-label="Слои карты">
-          <div class="map-layers-title">Слои</div>
-          <label class="layer-item" for="layer-monuments">
-            <input type="checkbox" id="layer-monuments" data-layer="monuments" checked onchange="setMapLayer('monuments', this.checked)">
-            <span class="layer-dot layer-dot-mon"></span>
-            <span class="layer-text"><span class="layer-name">Монументы</span><span class="layer-hint">Монументы и их названия</span></span>
-          </label>
-          <label class="layer-item" for="layer-markers">
-            <input type="checkbox" id="layer-markers" data-layer="markers" checked onchange="setMapLayer('markers', this.checked)">
-            <span class="layer-dot layer-dot-mk"></span>
-            <span class="layer-text"><span class="layer-name">Метки сервера</span><span class="layer-hint">Взрывы, грузы и события</span></span>
-          </label>
-          <label class="layer-item" for="layer-team">
-            <input type="checkbox" id="layer-team" data-layer="team" checked onchange="setMapLayer('team', this.checked)">
-            <span class="layer-dot layer-dot-tm"></span>
-            <span class="layer-text"><span class="layer-name">Команда</span><span class="layer-hint">Тиммейты на карте</span></span>
-          </label>
-          <p class="map-layers-note">Выбор слоёв и режим карты сохраняются.</p>
-        </aside>
       </div>
+      <aside class="map-overview" aria-label="Обзор сервера">
+        <div class="mo-head">
+          <h3>Обзор</h3>
+          <span class="muted mo-server" id="mo-server"></span>
+        </div>
+        <div class="mo-time">
+          <div class="mo-time-row">
+            <span class="mo-sun" id="mo-sun" aria-hidden="true">☀</span>
+            <b id="mo-time">--:--</b>
+            <span class="muted" id="mo-night">—</span>
+          </div>
+          <div class="mo-daybar" aria-hidden="true"><span class="mo-daybar-dot" id="mo-daybar-dot"></span></div>
+          <div class="mo-daybar-labels" aria-hidden="true"><span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>24:00</span></div>
+        </div>
+        <div class="mo-section">
+          <div class="mo-section-head"><span>Команда</span><span class="muted" id="mo-team-count">0</span></div>
+          <div id="mo-team-list" class="mo-team-list"><div class="mo-empty muted">Подключитесь к серверу, чтобы увидеть команду.</div></div>
+        </div>
+        <div class="mo-section">
+          <div class="mo-section-head"><span>Таймеры</span><button type="button" class="mo-plus" onclick="goTab('decay')" aria-label="Открыть таймеры гниения" title="Открыть таймеры гниения">＋</button></div>
+          <div id="mo-timers" class="mo-timers"><div class="mo-empty muted">Активных таймеров нет</div></div>
+        </div>
+      </aside>
     </div>
   </div>
 
@@ -716,38 +756,65 @@
   </div>
 
   <div id="tracker" class="tab">
-    <h2>Трекер игроков (SteamID64 и BattleMetrics)</h2>
-    <div class="grid-2">
-      <div class="card">
-        <h3>Поиск по SteamID64 или ссылке BattleMetrics</h3><br>
-        <label>Вставьте 17-значный SteamID64 или ссылку / ID с BattleMetrics</label>
-        <div style="display: flex; gap: 10px;">
-          <input id="player_query" placeholder="7656119... или ://battlemetrics.com" style="margin-bottom:0;">
-          <button class="primary" onclick="searchPlayer()">Пробить</button>
+    <div class="tracker-page-head">
+      <div>
+        <h2>Трекер игроков</h2>
+        <p class="muted tracker-sub">SteamID64 и BattleMetrics: статус, сессии, история ников и активность.</p>
+      </div>
+      <div class="tracker-head-actions">
+        <button class="secondary" type="button" onclick="toggleNewGroupForm()">＋ Новая группа</button>
+        <button class="primary" type="button" onclick="focusPlayerQuery()">＋ Добавить игрока</button>
+      </div>
+    </div>
+    <div id="tracker-new-group" class="tracker-new-group" hidden>
+      <input id="tracker-new-group-name" placeholder="Название группы или клана" maxlength="40" onkeydown="if (event.key === 'Enter') { event.preventDefault(); createTrackerGroup(); }">
+      <button class="primary" type="button" onclick="createTrackerGroup()">Создать</button>
+      <button class="secondary" type="button" onclick="toggleNewGroupForm(false)">Отмена</button>
+    </div>
+    <div class="tracker-layout">
+      <div class="tracker-main">
+        <div class="card tracker-search-card">
+          <div class="tracker-search-row">
+            <input id="player_query" placeholder="SteamID64 или ссылка BattleMetrics — вставьте и нажмите Enter" style="margin-bottom:0;" onkeydown="if (event.key === 'Enter') { event.preventDefault(); searchPlayer(); }">
+            <button class="primary" onclick="searchPlayer()">Пробить</button>
+          </div>
+          <div id="tracker-results" class="muted tracker-results"></div>
         </div>
-        <div id="tracker-results" style="margin-top: 12px;"></div>
-        <div class="tracker-tip muted">
-          <b>Группы и кланы:</b> откройте «Досье» игрока и укажите группу. В досье также хранятся заметки, история ников и график сессий.
+        <div class="card tracker-list-card">
+          <div class="tracker-head">
+            <h3>Отслеживаемые игроки</h3>
+            <div class="tracker-list-actions">
+              <button class="secondary tracker-sort-btn" id="tracker-sort-btn" type="button" onclick="toggleTrackerSort()">Сначала в сети</button>
+              <button class="secondary" type="button" onclick="refreshEnemiesNow()">Обновить статус</button>
+            </div>
+          </div>
+          <div class="tracker-controls">
+            <div class="seg tracker-tabs" id="tracker-tabs" role="tablist" aria-label="Фильтр игроков">
+              <button type="button" class="seg-btn active" data-tracker-filter="all" onclick="setTrackerFilter('all')">Все <b id="tracker-count-all">0</b></button>
+              <button type="button" class="seg-btn" data-tracker-filter="online" onclick="setTrackerFilter('online')"><i class="tr-dot tr-dot-on"></i>В сети <b id="tracker-count-online">0</b></button>
+              <button type="button" class="seg-btn" data-tracker-filter="offline" onclick="setTrackerFilter('offline')"><i class="tr-dot tr-dot-off"></i>Не в сети <b id="tracker-count-offline">0</b></button>
+            </div>
+            <select id="tracker-group-filter" class="tracker-group-filter" aria-label="Фильтр по группе" onchange="setTrackerGroup(this.value)">
+              <option value="">Все группы</option>
+            </select>
+          </div>
+          <datalist id="tracker-group-list"></datalist>
+          <div id="tracked-list" class="tracked-list muted">Список пуст. Введите ID в поле выше и нажмите «Пробить».</div>
         </div>
       </div>
-      <div class="card">
-        <div class="tracker-head">
-          <h3>Отслеживаемые игроки</h3>
-          <button class="secondary" onclick="refreshEnemiesNow()">Обновить статус</button>
-        </div>
-        <div class="tracker-controls">
-          <div class="seg tracker-tabs" id="tracker-tabs" role="tablist" aria-label="Фильтр игроков">
-            <button type="button" class="seg-btn active" data-tracker-filter="all" onclick="setTrackerFilter('all')">Все <b id="tracker-count-all">0</b></button>
-            <button type="button" class="seg-btn" data-tracker-filter="online" onclick="setTrackerFilter('online')">В сети <b id="tracker-count-online">0</b></button>
-            <button type="button" class="seg-btn" data-tracker-filter="offline" onclick="setTrackerFilter('offline')">Не в сети <b id="tracker-count-offline">0</b></button>
-          </div>
-          <select id="tracker-group-filter" class="tracker-group-filter" aria-label="Фильтр по группе" onchange="setTrackerGroup(this.value)">
-            <option value="">Все группы</option>
+      <aside class="card tracker-activity" aria-label="Активность игроков">
+        <div class="ta-head">
+          <h3>Активность</h3>
+          <select id="tracker-event-filter" class="ta-filter" aria-label="Фильтр активности" onchange="renderTrackerActivity()">
+            <option value="all">Все</option>
+            <option value="online">Заходы</option>
+            <option value="offline">Выходы</option>
+            <option value="server">Сервер</option>
+            <option value="nick">Ники</option>
           </select>
         </div>
-        <datalist id="tracker-group-list"></datalist>
-        <div id="tracked-list" class="muted">Список пуст. Введите ID слева и нажмите «Пробить».</div>
-      </div>
+        <div id="tracker-activity-list" class="ta-list"></div>
+      </aside>
     </div>
   </div>
 
@@ -770,24 +837,67 @@
   </div>
 
   <div id="decay" class="tab">
-    <h2>Калькулятор гниения построек</h2>
-    <div class="card">
-      <label>Материал постройки</label>
-      <select id="decay_mat">
-        <option value="twig">Солома (Twig) — макс. 10 HP (1 час)</option>
-        <option value="wood">Дерево (Wood) — макс. 250 HP (3 часа)</option>
-        <option value="stone" selected>Камень (Stone) — макс. 500 HP (5 часов)</option>
-        <option value="metal">Металл (Metal) — макс. 1000 HP (8 часов)</option>
-        <option value="hqm">HQM (Armored) — макс. 2000 HP (12 часов)</option>
-      </select>
-      <label>Текущее здоровье (HP)</label>
-      <div class="num-wrap">
-        <button type="button" class="num-btn" onclick="numStep($('decay_hp'),-50,1)">−</button>
-        <input id="decay_hp" type="text" inputmode="decimal" placeholder="250" value="250">
-        <button type="button" class="num-btn" onclick="numStep($('decay_hp'),50,1)">+</button>
+    <div class="decay-head">
+      <div>
+        <h2>Гниение</h2>
+        <p class="muted">Введите HP, которое видите на чужой постройке, и узнайте, когда она развалится.</p>
       </div>
-      <button class="primary" onclick="calcDecay()">Рассчитать время разрушения</button>
-      <div id="decay-result" class="result-box">Введите текущее HP постройки...</div>
+    </div>
+    <div class="decay-layout">
+      <div class="card decay-new-card">
+        <div class="decay-card-head">
+          <h3>Новый таймер</h3>
+          <span class="decay-badge" id="decay-active-badge">Гниение ×0</span>
+        </div>
+        <div class="decay-mats" id="decay-mats" role="tablist" aria-label="Материал постройки">
+          <button type="button" class="decay-mat" data-mat="wood" onclick="selectDecayMat('wood')"><span class="decay-mat-ico" aria-hidden="true">🪵</span><span class="decay-mat-text"><b>Дерево</b><small>250 HP</small></span></button>
+          <button type="button" class="decay-mat" data-mat="stone" onclick="selectDecayMat('stone')"><span class="decay-mat-ico" aria-hidden="true">🪨</span><span class="decay-mat-text"><b>Камень</b><small>500 HP</small></span></button>
+          <button type="button" class="decay-mat active" data-mat="metal" onclick="selectDecayMat('metal')"><span class="decay-mat-ico" aria-hidden="true">⛓</span><span class="decay-mat-text"><b>Металл</b><small>1000 HP</small></span></button>
+          <button type="button" class="decay-mat" data-mat="hqm" onclick="selectDecayMat('hqm')"><span class="decay-mat-ico" aria-hidden="true">🛡</span><span class="decay-mat-text"><b>МВК</b><small>2000 HP</small></span></button>
+          <button type="button" class="decay-mat" data-mat="twig" onclick="selectDecayMat('twig')"><span class="decay-mat-ico" aria-hidden="true">🌾</span><span class="decay-mat-text"><b>Солома</b><small>10 HP</small></span></button>
+        </div>
+        <div class="decay-calc-row">
+          <div class="decay-result-side">
+            <div class="decay-caption" id="decay-caption">Постройка из металла сгниёт через</div>
+            <div class="decay-countdown" id="decay-countdown">—</div>
+            <div class="decay-sub muted" id="decay-destroy-at">Введите HP постройки</div>
+          </div>
+          <div class="decay-hp-side">
+            <label for="decay_hp">Текущее HP</label>
+            <div class="decay-hp-input">
+              <input id="decay_hp" type="text" inputmode="decimal" value="1000" oninput="onDecayHpInput(this.value)">
+              <span class="muted" id="decay-max-hp">из 1000</span>
+            </div>
+          </div>
+        </div>
+        <div class="decay-slider-head"><span class="decay-caption">Осталось прочности</span><b id="decay-hp-left">1000 HP</b></div>
+        <input type="range" id="decay-slider" min="0" max="1000" step="1" value="1000" aria-label="Осталось прочности" oninput="onDecaySlider(this.value)">
+        <div class="decay-slider-scale muted"><span>0</span><span id="decay-max-label">1000 HP</span></div>
+        <div class="decay-presets">
+          <button type="button" class="secondary" onclick="setDecayPct(25)">25%</button>
+          <button type="button" class="secondary" onclick="setDecayPct(50)">50%</button>
+          <button type="button" class="secondary" onclick="setDecayPct(75)">75%</button>
+          <button type="button" class="secondary" onclick="setDecayPct(100)">100%</button>
+          <button type="button" class="primary decay-start" id="decay-start-btn" onclick="startDecayTimer()">Завести таймер</button>
+        </div>
+        <details class="decay-help">
+          <summary>Как это считается и когда врёт</summary>
+          <div class="decay-help-body muted">
+            Гниение линейное: постройка теряет прочность равномерно, пока не дойдёт до нуля.
+            Дерево живёт 3 часа, камень — 5, металл — 8, МВК — 12 часов, солома — 1 час.
+            Расчёт не учитывает урон от игроков, взрывов и рейда, а также обновление таймера гниения
+            при взаимодействии с постройкой — поэтому это оценка «когда развалится само».
+          </div>
+        </details>
+        <input type="hidden" id="decay_mat" value="metal">
+      </div>
+      <aside class="card decay-timers-card">
+        <div class="decay-card-head">
+          <h3>Таймеры гниения</h3>
+          <span class="decay-badge" id="decay-timers-badge">0</span>
+        </div>
+        <div id="decay-timers-list" class="decay-timers-list"></div>
+      </aside>
     </div>
   </div>
 

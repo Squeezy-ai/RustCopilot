@@ -1167,25 +1167,246 @@ async function toggleBot() {
   }
 }
 
-// ---------- гниение (статичная таблица из старой версии) ----------
-const DECAY = {
-  twig: { hp: 10, hours: 1 },
-  wood: { hp: 250, hours: 3 },
-  stone: { hp: 500, hours: 5 },
-  metal: { hp: 1000, hours: 8 },
-  hqm: { hp: 2000, hours: 12 },
+// ---------- гниение: калькулятор и таймеры ----------
+const DECAY_MATS = {
+  twig: { label: 'Солома', hp: 10, hours: 1, ico: '🌾' },
+  wood: { label: 'Дерево', hp: 250, hours: 3, ico: '🪵' },
+  stone: { label: 'Камень', hp: 500, hours: 5, ico: '🪨' },
+  metal: { label: 'Металл', hp: 1000, hours: 8, ico: '⛓' },
+  hqm: { label: 'МВК', hp: 2000, hours: 12, ico: '🛡' },
 };
+const DECAY_TIMERS_KEY = 'rc_decay_timers';
+const DECAY_PREFS_KEY = 'rc_decay_prefs';
+let decayMat = 'metal';
+let decayHp = 1000;
+let decayTimers = [];
 
-function calcDecay() {
-  const mat = DECAY[$('decay_mat').value];
-  const hp = parseFloat($('decay_hp').value);
-  if (!hp || hp <= 0) {
-    $('decay-result').textContent = 'Введите текущее HP постройки...';
+function decayMatInfo(key) {
+  return DECAY_MATS[key] || DECAY_MATS.metal;
+}
+
+function decaySeconds(matKey, hp) {
+  const m = decayMatInfo(matKey);
+  const frac = Math.max(0, Math.min(1, Number(hp) / m.hp));
+  return Math.round(frac * m.hours * 3600);
+}
+
+// «2 ч 7 м 41 с», для больших сроков — «1 д 3 ч 5 м».
+function fmtDuration(totalSec) {
+  const sec = Math.max(0, Math.round(Number(totalSec) || 0));
+  const d = Math.floor(sec / 86400);
+  const h = Math.floor((sec % 86400) / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = sec % 60;
+  if (d > 0) return `${d} д ${h} ч ${m} м`;
+  if (h > 0) return `${h} ч ${m} м ${s} с`;
+  if (m > 0) return `${m} м ${s} с`;
+  return `${s} с`;
+}
+
+function fmtClock(ts) {
+  const d = new Date(ts);
+  return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+}
+
+function decayDestroyText(ts) {
+  const d = new Date(ts);
+  const now = new Date();
+  const sameDay = d.toDateString() === now.toDateString();
+  const tomorrow = new Date(now.getTime() + 86400000);
+  const isTomorrow = d.toDateString() === tomorrow.toDateString();
+  if (sameDay) return 'примерно в ' + fmtClock(ts);
+  if (isTomorrow) return 'примерно завтра в ' + fmtClock(ts);
+  return 'примерно ' + String(d.getDate()).padStart(2, '0') + '.' + String(d.getMonth() + 1).padStart(2, '0') + ' в ' + fmtClock(ts);
+}
+
+function decayLoadPrefs() {
+  try {
+    const p = JSON.parse(localStorage.getItem(DECAY_PREFS_KEY) || 'null');
+    if (p && p.mat in DECAY_MATS) {
+      decayMat = p.mat;
+      const max = decayMatInfo(decayMat).hp;
+      const hp = Number(p.hp);
+      decayHp = Number.isFinite(hp) ? Math.max(0, Math.min(max, hp)) : max;
+    }
+  } catch (_) {}
+}
+
+function decaySavePrefs() {
+  try { localStorage.setItem(DECAY_PREFS_KEY, JSON.stringify({ mat: decayMat, hp: decayHp })); } catch (_) {}
+}
+
+function decayLoadTimers() {
+  try {
+    const list = JSON.parse(localStorage.getItem(DECAY_TIMERS_KEY) || '[]');
+    if (Array.isArray(list)) {
+      const now = Date.now();
+      decayTimers = list.filter((t) => t && DECAY_MATS[t.mat] && Number(t.expires) > now - 60000 && Number(t.expires) > 0);
+    }
+  } catch (_) {}
+}
+
+function decaySaveTimers() {
+  try { localStorage.setItem(DECAY_TIMERS_KEY, JSON.stringify(decayTimers)); } catch (_) {}
+}
+
+// Обновляет предпросмотр: большая цифра, подпись, слайдер и поле HP.
+function calcDecay(fromInput) {
+  const m = decayMatInfo(decayMat);
+  const max = m.hp;
+  let hp = Number(decayHp);
+  if (!Number.isFinite(hp)) hp = 0;
+  hp = Math.max(0, Math.min(max, hp));
+  decayHp = hp;
+  const sec = decaySeconds(decayMat, hp);
+  const cd = $('decay-countdown');
+  const hide = $('decay_mat');
+  if (hide) hide.value = decayMat;
+  document.querySelectorAll('.decay-mat').forEach((b) => {
+    const on = b.dataset.mat === decayMat;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-selected', String(on));
+  });
+  const cap = $('decay-caption');
+  if (cap) cap.textContent = 'Постройка из материала «' + m.label + '» сгниёт через';
+  if (cd) cd.textContent = hp > 0 ? fmtDuration(sec) : '—';
+  const at = $('decay-destroy-at');
+  if (at) {
+    at.textContent = hp > 0
+      ? (sec > 0 ? decayDestroyText(Date.now() + sec * 1000) : 'Уже разрушена')
+      : 'Введите HP постройки';
+  }
+  const sl = $('decay-slider');
+  if (sl) {
+    sl.max = String(max);
+    const v = Math.round(hp);
+    if (Number(sl.value) !== v) sl.value = String(v);
+    sl.disabled = max <= 0;
+  }
+  const left = $('decay-hp-left');
+  if (left) left.textContent = Math.round(hp) + ' HP';
+  const maxHp = $('decay-max-hp');
+  if (maxHp) maxHp.textContent = 'из ' + max;
+  const maxLbl = $('decay-max-label');
+  if (maxLbl) maxLbl.textContent = max + ' HP';
+  const inp = $('decay_hp');
+  if (inp && !fromInput) inp.value = String(Math.round(hp));
+  const start = $('decay-start-btn');
+  if (start) start.disabled = !(hp > 0);
+}
+
+function selectDecayMat(key) {
+  if (!(key in DECAY_MATS)) return;
+  decayMat = key;
+  decayHp = DECAY_MATS[key].hp;
+  decaySavePrefs();
+  calcDecay();
+}
+
+function onDecayHpInput(raw) {
+  let v = parseFloat(String(raw).replace(',', '.'));
+  if (!Number.isFinite(v)) v = 0;
+  const max = decayMatInfo(decayMat).hp;
+  v = Math.max(0, Math.min(max, v));
+  decayHp = Math.round(v);
+  decaySavePrefs();
+  calcDecay(true);
+}
+
+function onDecaySlider(raw) {
+  const max = decayMatInfo(decayMat).hp;
+  decayHp = Math.max(0, Math.min(max, Math.round(Number(raw) || 0)));
+  decaySavePrefs();
+  calcDecay();
+}
+
+function setDecayPct(pct) {
+  const max = decayMatInfo(decayMat).hp;
+  const p = Math.max(0, Math.min(100, Number(pct) || 0));
+  decayHp = Math.round(max * p / 100);
+  decaySavePrefs();
+  calcDecay();
+}
+
+function startDecayTimer() {
+  const m = decayMatInfo(decayMat);
+  const hp = Math.max(0, Math.min(m.hp, Math.round(Number(decayHp) || 0)));
+  if (hp <= 0) return;
+  const sec = decaySeconds(decayMat, hp);
+  const now = Date.now();
+  decayTimers.push({
+    id: 't' + now.toString(36) + Math.random().toString(36).slice(2, 6),
+    mat: decayMat,
+    hp,
+    total: m.hp,
+    created: now,
+    expires: now + sec * 1000,
+  });
+  if (decayTimers.length > 30) decayTimers.splice(0, decayTimers.length - 30);
+  decaySaveTimers();
+  renderDecayTimers();
+  renderMapTimers();
+}
+
+function removeDecayTimer(id) {
+  decayTimers = decayTimers.filter((t) => t.id !== id);
+  decaySaveTimers();
+  renderDecayTimers();
+  renderMapTimers();
+}
+
+function decayActiveTimers() {
+  const now = Date.now();
+  return decayTimers.filter((t) => t && DECAY_MATS[t.mat] && Number(t.expires) > now).sort((a, b) => a.expires - b.expires);
+}
+
+function renderDecayTimers() {
+  const now = Date.now();
+  const before = decayTimers.length;
+  decayTimers = decayTimers.filter((t) => t && Number(t.expires) > now);
+  if (decayTimers.length !== before) decaySaveTimers();
+  const active = decayTimers.slice().sort((a, b) => a.expires - b.expires);
+  const badge = $('decay-active-badge');
+  if (badge) badge.textContent = 'Гниение ×' + active.length;
+  const tbadge = $('decay-timers-badge');
+  if (tbadge) tbadge.textContent = String(active.length);
+  const list = $('decay-timers-list');
+  if (!list) return;
+  if (!active.length) {
+    list.innerHTML = '<div class="decay-empty muted">Таймеров пока нет. Посчитайте прочность слева и заведите таймер — он будет тикать здесь.</div>';
     return;
   }
-  const frac = Math.max(0, Math.min(1, hp / mat.hp));
-  const hours = frac * mat.hours;
-  $('decay-result').textContent = `До разрушения: ≈ ${hours.toFixed(1)} ч`;
+  list.innerHTML = '';
+  for (const t of active) {
+    const m = decayMatInfo(t.mat);
+    const totalMs = Math.max(1000, Number(t.total) / m.hp * m.hours * 3600000);
+    const leftMs = Math.max(0, Number(t.expires) - now);
+    const frac = Math.max(0, Math.min(1, leftMs / totalMs));
+    const hpNow = Math.max(0, Math.ceil(frac * m.hp));
+    const row = document.createElement('div');
+    row.className = 'decay-timer';
+    row.innerHTML = `
+      <div class="decay-timer-ico" aria-hidden="true">${m.ico}</div>
+      <div class="decay-timer-main">
+        <div class="decay-timer-top">
+          <span class="decay-timer-name">${escapeHtml(m.label)}</span>
+          <span class="decay-timer-left">${escapeHtml(fmtDuration(leftMs / 1000))}</span>
+        </div>
+        <div class="decay-timer-sub muted"><span>${hpNow} / ${m.hp} HP</span><span>${escapeHtml(decayDestroyText(t.expires))}</span></div>
+        <div class="decay-timer-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(frac * 100)}"><span style="width:${(frac * 100).toFixed(1)}%"></span></div>
+      </div>
+      <button type="button" class="decay-timer-del" aria-label="Удалить таймер" title="Удалить таймер">✕</button>`;
+    row.querySelector('.decay-timer-del').onclick = () => removeDecayTimer(t.id);
+    list.appendChild(row);
+  }
+}
+
+function decayTick() {
+  if (!decayTimers.length) return;
+  const decayTab = $('decay');
+  const mapTab = $('map');
+  if (decayTab && decayTab.classList.contains('active')) renderDecayTimers();
+  if (mapTab && mapTab.classList.contains('active')) renderMapTimers();
 }
 
 // ---------- переработчик ----------
@@ -1866,6 +2087,18 @@ function syncMapLayerUi() {
   if (layout) layout.classList.toggle('heat-mode', heat);
   const legend = $('map-heat-legend');
   if (legend) legend.hidden = !heat;
+  const count = ['monuments', 'markers', 'team'].filter((k) => mapLayers[k]).length;
+  const cnt = $('map-layer-count');
+  if (cnt) cnt.textContent = String(count);
+}
+
+function toggleMapLayers(force) {
+  const panel = $('map-layers');
+  const btn = $('map-layers-toggle');
+  if (!panel) return;
+  const open = typeof force === 'boolean' ? force : !panel.classList.contains('open');
+  panel.classList.toggle('open', open);
+  if (btn) btn.setAttribute('aria-expanded', String(open));
 }
 
 function setMapLayer(name, on) {
@@ -2063,6 +2296,7 @@ function renderMap(m, gen) {
     mapView.img = img;
     syncMapLang();
     drawMap();
+    renderMapOverview();
   };
   img.src = 'data:image/jpeg;base64,' + m.jpg;
 }
@@ -2169,6 +2403,113 @@ function drawMap() {
     }
   }
   ctx.restore();
+}
+
+// ---------- обзор сервера (правая панель карты) ----------
+let mapOverviewData = null;
+let mapOverviewTimer = null;
+
+function overviewTime() {
+  if (mapView.data && typeof mapView.data.time === 'number') return mapView.data.time;
+  if (mapOverviewData && typeof mapOverviewData.time === 'number') return mapOverviewData.time;
+  return null;
+}
+
+function fmtMinutesLabel(totalMin) {
+  const m = Math.max(0, Math.round(totalMin));
+  if (m >= 60) return `${Math.floor(m / 60)} ч ${m % 60} мин`;
+  return `${m} мин`;
+}
+
+function renderMapOverview() {
+  const t = overviewTime();
+  const timeEl = $('mo-time');
+  const nightEl = $('mo-night');
+  const sunEl = $('mo-sun');
+  const dot = $('mo-daybar-dot');
+  if (t != null) {
+    const h = ((t % 24) + 24) % 24;
+    if (timeEl) timeEl.textContent = formatGameTime(h);
+    // День в Rust — примерно с 07:00 до 19:00, ночь — с 19:00 до 07:00.
+    const isDay = h >= 7 && h < 19;
+    let until;
+    if (isDay) until = (19 - h) * 60;
+    else until = ((h >= 19 ? 24 - h : 0) + 7) * 60;
+    if (nightEl) nightEl.textContent = (isDay ? 'до ночи ≈ ' : 'до рассвета ≈ ') + fmtMinutesLabel(until);
+    if (sunEl) sunEl.textContent = isDay ? '☀' : '☾';
+    if (dot) dot.style.left = ((h / 24) * 100).toFixed(2) + '%';
+  } else {
+    if (timeEl) timeEl.textContent = '--:--';
+    if (nightEl) nightEl.textContent = 'нет данных о времени';
+    if (dot) dot.style.left = '0%';
+    if (sunEl) sunEl.textContent = '☀';
+  }
+
+  // Команда: из get_overview (все участники), иначе из данных карты.
+  const team = (mapOverviewData && Array.isArray(mapOverviewData.team) && mapOverviewData.team.length)
+    ? mapOverviewData.team
+    : ((mapView.data && Array.isArray(mapView.data.team)) ? mapView.data.team : []);
+  const countEl = $('mo-team-count');
+  const listEl = $('mo-team-list');
+  if (countEl) countEl.textContent = team.length ? `${team.filter((m) => m.online).length} / ${team.length}` : '0';
+  if (listEl) {
+    if (!team.length) {
+      listEl.innerHTML = '<div class="mo-empty muted">Подключитесь к серверу, чтобы увидеть команду.</div>';
+    } else {
+      const sorted = team.slice().sort((a, b) => (Number(!!b.online) - Number(!!a.online)) || String(a.name || '').localeCompare(String(b.name || ''), 'ru'));
+      listEl.innerHTML = '';
+      for (const m of sorted) {
+        const row = document.createElement('div');
+        row.className = 'mo-member' + (m.online ? ' online' : '');
+        const name = String(m.name || 'Без имени');
+        const initial = name.trim().charAt(0).toUpperCase() || '?';
+        row.innerHTML = `<span class="mo-avatar" aria-hidden="true">${escapeHtml(initial)}</span>
+          <span class="mo-member-info"><b>${escapeHtml(name)}</b><small class="muted">${m.online ? (m.alive === false ? 'В сети · мёртв' : 'В сети') : 'Не в сети'}</small></span>
+          <span class="mo-status-dot ${m.online ? 'on' : 'off'}" aria-hidden="true"></span>`;
+        listEl.appendChild(row);
+      }
+    }
+  }
+  renderMapTimers();
+}
+
+function renderMapTimers() {
+  const el = $('mo-timers');
+  if (!el) return;
+  const active = decayActiveTimers().slice(0, 6);
+  if (!active.length) {
+    el.innerHTML = '<div class="mo-empty muted">Активных таймеров нет</div>';
+    return;
+  }
+  const now = Date.now();
+  el.innerHTML = '';
+  for (const t of active) {
+    const m = decayMatInfo(t.mat);
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'mo-timer';
+    row.title = 'Открыть таймеры гниения';
+    row.innerHTML = `<span class="mo-timer-ico" aria-hidden="true">${m.ico}</span>
+      <span class="mo-timer-name">${escapeHtml(m.label)}</span>
+      <b class="mo-timer-left">${escapeHtml(fmtDuration((Number(t.expires) - now) / 1000))}</b>`;
+    row.onclick = () => goTab('decay');
+    el.appendChild(row);
+  }
+}
+
+async function refreshOverview() {
+  try {
+    const res = await invoke('get_overview');
+    if (res && res.ok) {
+      mapOverviewData = res;
+      renderMapOverview();
+    }
+  } catch (_) {}
+}
+
+function goTab(id) {
+  const btn = document.querySelector('.nav-btn[onclick*="' + id + '"]');
+  if (btn) openTab(id, btn);
 }
 
 // ---------- живые данные: электрика ----------
@@ -2303,13 +2644,26 @@ const TRACKER_GROUP_FILTER_KEY = 'rc_tracker_group';
 const TRACKER_GROUPS_KEY = 'rc_tracker_groups';
 const TRACKER_NICKS_KEY = 'rc_tracker_nicks';
 const TRACKER_SESSIONS_KEY = 'rc_tracker_sessions';
+const TRACKER_EVENTS_KEY = 'rc_tracker_events';
+const TRACKER_PREV_KEY = 'rc_tracker_prev';
+const TRACKER_SORT_KEY = 'rc_tracker_sort';
+const TRACKER_GROUP_NAMES_KEY = 'rc_tracker_group_names';
+const TRACKER_COLLAPSED_KEY = 'rc_tracker_collapsed';
+const TRACKER_PERIOD_KEY = 'rc_tracker_period';
 
 let trackerFilter = 'all';
 let trackerGroupFilter = '';
 let trackerGroups = {};
+let trackerGroupNames = [];
 let trackerNicks = {};
 let trackerSessions = {};
+let trackerEvents = [];
+let trackerPrev = {};
+let trackerSortOnline = true;
+let trackerCollapsed = new Set();
+let trackerPeriodDays = 7;
 let trackedCache = [];
+const dossierTabs = {};
 
 function trackerStoreLoad() {
   try {
@@ -2322,12 +2676,33 @@ function trackerStoreLoad() {
     if (g && typeof g === 'object') trackerGroups = g;
   } catch (_) {}
   try {
+    const gn = JSON.parse(localStorage.getItem(TRACKER_GROUP_NAMES_KEY) || '[]');
+    if (Array.isArray(gn)) trackerGroupNames = gn.filter((x) => typeof x === 'string' && x.trim());
+  } catch (_) {}
+  try {
     const n = JSON.parse(localStorage.getItem(TRACKER_NICKS_KEY) || '{}');
     if (n && typeof n === 'object') trackerNicks = n;
   } catch (_) {}
   try {
     const s = JSON.parse(localStorage.getItem(TRACKER_SESSIONS_KEY) || '{}');
     if (s && typeof s === 'object') trackerSessions = s;
+  } catch (_) {}
+  try {
+    const ev = JSON.parse(localStorage.getItem(TRACKER_EVENTS_KEY) || '[]');
+    if (Array.isArray(ev)) trackerEvents = ev.filter((e) => e && typeof e.t === 'number' && typeof e.type === 'string');
+  } catch (_) {}
+  try {
+    const pv = JSON.parse(localStorage.getItem(TRACKER_PREV_KEY) || '{}');
+    if (pv && typeof pv === 'object') trackerPrev = pv;
+  } catch (_) {}
+  try { trackerSortOnline = localStorage.getItem(TRACKER_SORT_KEY) !== '0'; } catch (_) {}
+  try {
+    const c = JSON.parse(localStorage.getItem(TRACKER_COLLAPSED_KEY) || '[]');
+    if (Array.isArray(c)) trackerCollapsed = new Set(c.filter((x) => typeof x === 'string'));
+  } catch (_) {}
+  try {
+    const p = Number(localStorage.getItem(TRACKER_PERIOD_KEY));
+    if (p === 7 || p === 30 || p === 90) trackerPeriodDays = p;
   } catch (_) {}
 }
 
@@ -2344,6 +2719,19 @@ function trackerIsOnline(p) {
 
 function trackerIsOffline(p) {
   return String(p.online || '').toLowerCase() === 'offline';
+}
+
+let trackerEventsDirty = false;
+function trackerEventPush(type, id, name, detail) {
+  const now = Date.now();
+  const last = trackerEvents[trackerEvents.length - 1];
+  if (last && last.type === type && String(last.id) === String(id) && now - last.t < 5000) return;
+  trackerEvents.push({ t: now, type, id: String(id), name: name || '', detail: detail || '' });
+  if (trackerEvents.length > 300) trackerEvents.splice(0, trackerEvents.length - 300);
+  const cutoff = now - 14 * 86400000;
+  while (trackerEvents.length && trackerEvents[0].t < cutoff) trackerEvents.shift();
+  trackerStoreSave(TRACKER_EVENTS_KEY, trackerEvents);
+  trackerEventsDirty = true;
 }
 
 function trackerRecordHistory(players) {
@@ -2364,13 +2752,46 @@ function trackerRecordHistory(players) {
         changed = true;
       }
     }
+    const on = trackerIsOnline(p);
+    const displayName = name || ('SteamID ' + id);
+    const prev = trackerPrev[id];
+    const game = p.game && String(p.game).trim() ? String(p.game).trim() : '';
+    const server = p.server && String(p.server).trim() ? String(p.server).trim() : '';
+    if (known) {
+      if (!prev) {
+        if (on) trackerEventPush('online', id, displayName, '');
+      } else {
+        if (typeof prev.on === 'boolean' && prev.on !== on) {
+          trackerEventPush(on ? 'online' : 'offline', id, displayName, '');
+        }
+        if (on && prev.on && server && prev.server && server !== prev.server) {
+          trackerEventPush('server', id, displayName, server);
+        }
+      }
+      if (name && prev && prev.nick && prev.nick !== name) {
+        trackerEventPush('nick', id, name, prev.nick);
+      }
+    }
+    if (known || name || game || server) {
+      const next = {
+        on: known ? on : (prev ? prev.on : undefined),
+        nick: name || (prev ? prev.nick : ''),
+        game: game || (prev ? prev.game : ''),
+        server: server || (prev ? prev.server : ''),
+      };
+      if (!prev || prev.on !== next.on || prev.nick !== next.nick || prev.game !== next.game || prev.server !== next.server) {
+        trackerPrev[id] = next;
+        changed = true;
+      }
+    }
     if (known) {
       const arr = trackerSessions[id] || (trackerSessions[id] = []);
-      const on = trackerIsOnline(p);
       const last = arr[arr.length - 1];
-      if (!last || last.on !== on || now - last.t >= 60000) {
+      // Смену статуса пишем сразу, «сердцебиение» — раз в 30 минут.
+      // Храним 90 дней (для графика 7/30/90 дн.), чтобы не раздувать localStorage.
+      if (!last || last.on !== on || now - last.t >= 1800000) {
         arr.push({ t: now, on });
-        while (arr.length > 600 || (arr.length && now - arr[0].t > 7 * 86400000)) arr.shift();
+        while (arr.length > 12000 || (arr.length && now - arr[0].t > 90 * 86400000)) arr.shift();
         changed = true;
       }
     }
@@ -2378,6 +2799,11 @@ function trackerRecordHistory(players) {
   if (changed) {
     trackerStoreSave(TRACKER_NICKS_KEY, trackerNicks);
     trackerStoreSave(TRACKER_SESSIONS_KEY, trackerSessions);
+    trackerStoreSave(TRACKER_PREV_KEY, trackerPrev);
+  }
+  if (trackerEventsDirty) {
+    trackerEventsDirty = false;
+    renderTrackerActivity();
   }
 }
 
@@ -2388,11 +2814,41 @@ function trackerGroupOf(id) {
 
 function trackerGroupsList() {
   const names = new Set();
+  for (const g of trackerGroupNames) if (g && g.trim()) names.add(g.trim());
   for (const v of Object.values(trackerGroups)) {
     const g = String(v || '').trim();
     if (g) names.add(g);
   }
   return Array.from(names).sort((a, b) => a.localeCompare(b, 'ru'));
+}
+
+function toggleNewGroupForm(show) {
+  const box = $('tracker-new-group');
+  if (!box) return;
+  const open = typeof show === 'boolean' ? show : box.hidden;
+  box.hidden = !open;
+  if (open) {
+    const inp = $('tracker-new-group-name');
+    if (inp) { inp.value = ''; inp.focus(); }
+  }
+}
+
+function createTrackerGroup() {
+  const inp = $('tracker-new-group-name');
+  const name = inp ? inp.value.trim().replace(/\s+/g, ' ') : '';
+  if (!name) { if (inp) inp.focus(); return; }
+  if (!trackerGroupNames.includes(name)) trackerGroupNames.push(name);
+  trackerStoreSave(TRACKER_GROUP_NAMES_KEY, trackerGroupNames);
+  syncTrackerGroupControls();
+  toggleNewGroupForm(false);
+  setTrackerGroup(name);
+}
+
+function toggleTrackerSort() {
+  trackerSortOnline = !trackerSortOnline;
+  try { localStorage.setItem(TRACKER_SORT_KEY, trackerSortOnline ? '1' : '0'); } catch (_) {}
+  syncTrackerUi();
+  renderTracked();
 }
 
 function syncTrackerGroupControls() {
@@ -2421,7 +2877,85 @@ function syncTrackerUi() {
     btn.classList.toggle('active', on);
     btn.setAttribute('aria-selected', String(on));
   });
+  const sortBtn = $('tracker-sort-btn');
+  if (sortBtn) {
+    sortBtn.classList.toggle('active', trackerSortOnline);
+    sortBtn.setAttribute('aria-pressed', String(trackerSortOnline));
+  }
   syncTrackerGroupControls();
+}
+
+function trackerAgo(ts) {
+  const ms = Math.max(0, Date.now() - Number(ts));
+  const min = Math.floor(ms / 60000);
+  if (min < 1) return 'только что';
+  if (min < 60) return min + ' мин назад';
+  const h = Math.floor(min / 60);
+  if (h < 24) return h + ' ч назад';
+  const d = Math.floor(h / 24);
+  if (d === 1) return 'вчера';
+  return d + ' дн назад';
+}
+
+function trackerDayLabel(ts) {
+  const d = new Date(ts);
+  const now = new Date();
+  if (d.toDateString() === now.toDateString()) return 'Сегодня';
+  const y = new Date(now.getTime() - 86400000);
+  if (d.toDateString() === y.toDateString()) return 'Вчера';
+  return String(d.getDate()).padStart(2, '0') + '.' + String(d.getMonth() + 1).padStart(2, '0') + '.' + d.getFullYear();
+}
+
+// Текст события трекера (общий для ленты «Активность» и досье игрока).
+function trackerEventText(e, full) {
+  if (e.type === 'online') return 'зашёл на сервер';
+  if (e.type === 'offline') return 'вышел с сервера';
+  if (e.type === 'server') return 'перешёл на сервер' + (e.detail ? ': ' + e.detail : '');
+  if (e.type === 'nick') {
+    if (e.detail && e.name) return full ? `сменил ник: ${e.detail} → ${e.name}` : `сменил ник на ${e.name}`;
+    return 'сменил ник' + (e.name ? ': ' + e.name : '');
+  }
+  return e.type;
+}
+
+// Лента «Активность»: заходы, выходы, смены сервера и ника из истории трекера.
+function renderTrackerActivity() {
+  const list = $('tracker-activity-list');
+  if (!list) return;
+  const filterEl = $('tracker-event-filter');
+  const filter = filterEl ? filterEl.value : 'all';
+  const cutoff = Date.now() - 14 * 86400000;
+  let events = trackerEvents.filter((e) => e && typeof e.t === 'number' && e.t >= cutoff);
+  if (filter !== 'all') events = events.filter((e) => e.type === filter);
+  events = events.slice().sort((a, b) => b.t - a.t).slice(0, 80);
+  if (!events.length) {
+    list.innerHTML = '<div class="ta-empty muted">Пока тихо. Когда отслеживаемый игрок зайдёт или выйдет с сервера, событие появится здесь.</div>';
+    return;
+  }
+  const textFor = trackerEventText;
+  let html = '';
+  let lastDay = '';
+  for (const e of events) {
+    const day = trackerDayLabel(e.t);
+    if (day !== lastDay) {
+      if (lastDay) html += '</div>';
+      html += `<div class="ta-day"><div class="ta-day-title">${escapeHtml(day)}</div>`;
+      lastDay = day;
+    }
+    const who = escapeHtml((e.type === 'nick' && e.detail) || e.name || 'Игрок');
+    const action = escapeHtml(textFor(e));
+    const time = new Date(e.t);
+    const clock = String(time.getHours()).padStart(2, '0') + ':' + String(time.getMinutes()).padStart(2, '0');
+    html += `<div class="ta-item ta-${escapeHtml(e.type)}">
+      <span class="ta-dot" aria-hidden="true"></span>
+      <div class="ta-body">
+        <div class="ta-line"><b>${who}</b> <span class="muted">${action}</span></div>
+        <div class="ta-meta muted"><span title="${escapeHtml(time.toLocaleString('ru-RU'))}">${escapeHtml(trackerAgo(e.t))}</span><span>${clock}</span></div>
+      </div>
+    </div>`;
+  }
+  if (lastDay) html += '</div>';
+  list.innerHTML = html;
 }
 
 function setTrackerFilter(filter) {
@@ -2472,6 +3006,17 @@ function emptyStateHtml(title, text, actionLabel, action) {
   </div>`;
 }
 
+function trackerLastSeen(p, on) {
+  const arr = trackerSessions[String(p.steam_id)] || [];
+  if (on) return 'в сети';
+  for (let i = arr.length - 1; i >= 1; i--) {
+    if (arr[i].on === false && arr[i - 1].on === true) return 'вышел ' + trackerAgo(arr[i].t);
+  }
+  const last = arr[arr.length - 1];
+  if (last && last.on === false) return 'вышел ' + trackerAgo(last.t);
+  return trackerIsOffline(p) ? 'не в сети' : '';
+}
+
 function renderTracked() {
   const el = $('tracked-list');
   if (!el) return;
@@ -2491,7 +3036,7 @@ function renderTracked() {
 
   if (!players.length) {
     el.classList.add('muted');
-    el.innerHTML = emptyStateHtml('В трекере пока пусто', 'Вставьте SteamID64 или ссылку BattleMetrics слева и нажмите «Пробить».', 'Найти игрока', 'focusPlayerQuery()');
+    el.innerHTML = emptyStateHtml('В трекере пока пусто', 'Вставьте SteamID64 или ссылку BattleMetrics в поле выше и нажмите «Пробить».', 'Найти игрока', 'focusPlayerQuery()');
     return;
   }
 
@@ -2502,6 +3047,10 @@ function renderTracked() {
     if (trackerGroupFilter) return trackerGroupOf(p.steam_id) === trackerGroupFilter;
     return true;
   });
+  if (trackerSortOnline) {
+    const rank = (p) => (trackerIsOnline(p) ? 0 : (trackerIsOffline(p) ? 2 : 1));
+    filtered.sort((a, b) => (rank(a) - rank(b)) || hasNameOf(a).localeCompare(hasNameOf(b), 'ru'));
+  }
 
   el.classList.remove('muted');
   el.innerHTML = '';
@@ -2510,57 +3059,141 @@ function renderTracked() {
     return;
   }
 
+  // Секции по группам: «Без группы» первой, затем группы по алфавиту.
+  const byGroup = new Map();
   for (const p of filtered) {
-    const row = document.createElement('div');
-    row.className = 'device-item';
-    const st = String(p.online || '').toLowerCase();
-    const dot = trackerIsOnline(p) ? '🟢' : (trackerIsOffline(p) ? '🔴' : '⚪');
-    const hasName = p.nickname && String(p.nickname).replace(TRACKER_INVIS, '').length > 0;
-    const steamId = escapeHtml(p.steam_id);
-    const name = hasName ? `<b>${escapeHtml(p.nickname)}</b>` : `<b class="muted">SteamID ${steamId}</b>`;
-    const sub = hasName ? `<span class="muted">· ${steamId}</span>` : '';
-    const stKnown = st === 'online' || st === 'offline';
-    const stTxt = !hasName ? (stKnown ? '<span class="muted">· ник скрыт (невидимые символы)</span>' : '<span class="muted">· статус не получен (профиль скрыт или ID неверный)</span>') : '';
-    const game = p.game && String(p.game).trim() ? `<span class="muted">· 🎮 ${escapeHtml(p.game)}</span>` : '';
-    const srv = p.server ? `<span class="muted">${escapeHtml(p.server)}</span>` : '';
-    const group = trackerGroupOf(p.steam_id);
-    const groupTag = group ? `<span class="tag-group">${escapeHtml(group)}</span>` : '';
-    row.innerHTML = `<span>${dot} ${name} ${sub}${stTxt} ${groupTag} ${game} ${srv}</span>`;
-    const controls = document.createElement('span');
-    controls.style.display = 'flex';
-    controls.style.gap = '8px';
-    // Досье: раскрыть карточку с автоданными и заметкой.
-    const dos = document.createElement('button');
-    dos.className = 'secondary dossier-btn';
-    dos.textContent = 'Досье';
-    dos.title = 'Досье';
-    dos.onclick = () => toggleDossier(p, panel);
-    controls.appendChild(dos);
-    const bmUrl = safeHttpsUrl(p.bm_url);
-    if (bmUrl) {
-      const link = document.createElement('a');
-      link.href = bmUrl;
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
-      link.textContent = 'BM';
-      controls.appendChild(link);
-    }
-    const del = document.createElement('button');
-    del.className = 'secondary';
-    del.textContent = '✖';
-    del.onclick = async () => {
-      await invoke('untrack_player', { id: p.steam_id });
-      refreshTracked();
+    const g = trackerGroupOf(p.steam_id);
+    if (!byGroup.has(g)) byGroup.set(g, []);
+    byGroup.get(g).push(p);
+  }
+  const groupOrder = Array.from(byGroup.keys()).sort((a, b) => {
+    if (a === b) return 0;
+    if (!a) return -1;
+    if (!b) return 1;
+    return a.localeCompare(b, 'ru');
+  });
+  const saveCollapsed = () => {
+    try { localStorage.setItem(TRACKER_COLLAPSED_KEY, JSON.stringify(Array.from(trackerCollapsed))); } catch (_) {}
+  };
+
+  for (const gname of groupOrder) {
+    const list = byGroup.get(gname);
+    const gkey = gname || '__none';
+    const sec = document.createElement('section');
+    sec.className = 'tr-group' + (trackerCollapsed.has(gkey) ? ' collapsed' : '');
+    sec.dataset.group = gkey;
+
+    const onlineInGroup = list.filter((p) => trackerIsOnline(p)).length;
+    const head = document.createElement('button');
+    head.type = 'button';
+    head.className = 'tr-group-head';
+    head.setAttribute('aria-expanded', String(!trackerCollapsed.has(gkey)));
+    head.innerHTML = `<svg class="tr-group-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+      <span class="tr-group-name">${escapeHtml(gname || 'Без группы')}</span>
+      <span class="tr-group-count">${list.length}</span>
+      ${onlineInGroup ? `<span class="tr-group-on"><i class="tr-dot tr-dot-on"></i>${onlineInGroup} в сети</span>` : ''}`;
+    head.onclick = () => {
+      const collapsed = !sec.classList.contains('collapsed');
+      sec.classList.toggle('collapsed', collapsed);
+      head.setAttribute('aria-expanded', String(!collapsed));
+      if (collapsed) trackerCollapsed.add(gkey); else trackerCollapsed.delete(gkey);
+      saveCollapsed();
     };
-    controls.appendChild(del);
-    row.appendChild(controls);
-    el.appendChild(row);
-    const panel = document.createElement('div');
-    panel.className = 'dossier-panel';
-    panel.style.display = 'none';
-    el.appendChild(panel);
-    // Панель была открыта до перерисовки — раскрыть снова с свежими данными.
-    if (openDossiers.has(String(p.steam_id))) toggleDossier(p, panel);
+    sec.appendChild(head);
+
+    const body = document.createElement('div');
+    body.className = 'tr-group-body';
+    sec.appendChild(body);
+    el.appendChild(sec);
+
+    for (const p of list) {
+      const id = String(p.steam_id);
+      const on = trackerIsOnline(p);
+      const off = trackerIsOffline(p);
+      const hasName = p.nickname && String(p.nickname).replace(TRACKER_INVIS, '').length > 0;
+      const displayName = hasName ? String(p.nickname) : ('SteamID ' + id);
+      const avatarUrl = safeHttpsUrl(p.avatar);
+      const initial = escapeHtml(displayName.trim().charAt(0).toUpperCase() || '?');
+      const avatarHtml = avatarUrl
+        ? `<img class="tr-avatar-img" src="${escapeHtml(avatarUrl)}" alt="" loading="lazy" onerror="this.style.display='none';this.nextElementSibling.style.display='flex'"><span class="tr-avatar-fallback" style="display:none">${initial}</span>`
+        : `<span class="tr-avatar-fallback">${initial}</span>`;
+      const statusCls = on ? 'on' : (off ? 'off' : 'unk');
+      const gameName = on && p.game ? String(p.game).trim() : '';
+      const statusTxt = on ? (gameName ? 'В игре' : 'В сети') : (off ? 'Не в сети' : 'Статус неизвестен');
+      const seen = trackerLastSeen(p, on);
+      const gameChip = gameName
+        ? `<span class="tr-game" title="Играет в ${escapeHtml(gameName)}">🎮 ${escapeHtml(gameName)}</span>`
+        : '';
+      const srv = p.server ? `<span class="tr-server muted">${escapeHtml(p.server)}</span>` : '';
+      const stKnown = String(p.online || '').toLowerCase() === 'online' || String(p.online || '').toLowerCase() === 'offline';
+      const stNote = !hasName ? (stKnown ? 'ник скрыт (невидимые символы)' : 'статус не получен (профиль скрыт или ID неверный)') : '';
+
+      const card = document.createElement('div');
+      card.className = 'tr-card ' + (on ? 'is-on' : (off ? 'is-off' : 'is-unk'));
+      card.dataset.id = id;
+
+      const row = document.createElement('div');
+      row.className = 'device-item tracker-row';
+      row.innerHTML = `
+        <span class="tr-main">
+          <span class="tr-avatar" aria-hidden="true">${avatarHtml}</span>
+          <span class="tr-info">
+            <span class="tr-name-line"><b class="tr-name">${escapeHtml(displayName)}</b>${srv}</span>
+            <span class="tr-sub muted">${hasName ? 'SteamID ' + escapeHtml(id) : ''}${stNote ? (hasName ? ' · ' : '') + escapeHtml(stNote) : ''}</span>
+          </span>
+        </span>
+        <span class="tr-side">
+          <span class="tr-pill tr-pill-${statusCls}"><i class="tr-dot tr-dot-${statusCls}"></i>${escapeHtml(statusTxt)}</span>
+          ${gameChip || (seen ? `<span class="tr-seen muted">${escapeHtml(seen)}</span>` : '')}
+        </span>`;
+
+      const panel = document.createElement('div');
+      panel.className = 'dossier-panel';
+      panel.style.display = 'none';
+
+      const controls = document.createElement('span');
+      controls.className = 'tr-actions';
+      const bmUrl = safeHttpsUrl(p.bm_url);
+      if (bmUrl) {
+        const link = document.createElement('a');
+        link.href = bmUrl;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.textContent = 'BM';
+        link.title = 'Профиль BattleMetrics';
+        link.className = 'tr-bm-link';
+        controls.appendChild(link);
+      }
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'secondary';
+      del.textContent = '✖';
+      del.title = 'Убрать из трекера';
+      del.setAttribute('aria-label', 'Убрать из трекера');
+      del.onclick = async () => {
+        await invoke('untrack_player', { id: p.steam_id });
+        refreshTracked();
+      };
+      controls.appendChild(del);
+      // Шеврон: раскрыть/свернуть досье игрока.
+      const exp = document.createElement('button');
+      exp.type = 'button';
+      exp.className = 'tr-expand';
+      exp.title = 'Досье игрока';
+      exp.setAttribute('aria-label', 'Открыть досье игрока');
+      exp.setAttribute('aria-expanded', 'false');
+      exp.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
+      exp.onclick = () => toggleDossier(p, panel);
+      controls.appendChild(exp);
+      row.appendChild(controls);
+
+      card.appendChild(row);
+      card.appendChild(panel);
+      body.appendChild(card);
+
+      // Панель была открыта до перерисовки — раскрыть снова со свежими данными.
+      if (openDossiers.has(id)) toggleDossier(p, panel);
+    }
   }
 }
 
@@ -2591,93 +3224,258 @@ listen('enemy-status', () => {
   if ($('tracker') && $('tracker').classList.contains('active')) refreshTracked();
 });
 
-// График сессий за последние 24 часа (SVG).
-function sessionChartHtml(id) {
+// ---------- досье игрока: сессии по дням, активность, ссылки, заметка ----------
+const DOS_WEEKDAYS = ['Вс', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'];
+const HOUR_MS = 3600000;
+
+function dayStart(ts) {
+  const d = new Date(ts);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+}
+
+function dayAdd(ts, n) {
+  const d = new Date(ts);
+  d.setDate(d.getDate() + n);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+}
+
+function fmtHmParts(ms) {
+  const min = Math.max(0, Math.round(ms / 60000));
+  return { h: Math.floor(min / 60), m: min % 60 };
+}
+
+function fmtHm(ms) {
+  const { h, m } = fmtHmParts(ms);
+  return h > 0 ? `${h} ч ${m} м` : `${m} м`;
+}
+
+function hmHtml(ms) {
+  const { h, m } = fmtHmParts(ms);
+  if (h <= 0) return `<b>${m}</b><i>м</i>`;
+  return `<b>${h}</b><i>ч</i> <b>${m}</b><i>м</i>`;
+}
+
+// Онлайн-отрезки [начало, конец] из истории статусов (последний отрезок — до сейчас).
+function sessionSegments(id) {
   const arr = (trackerSessions[id] || []).filter((s) => s && typeof s.t === 'number' && typeof s.on === 'boolean');
-  if (arr.length < 2) return '<div class="session-empty muted">График появится после нескольких обновлений статуса.</div>';
-  const end = Date.now();
-  const start = end - 24 * 3600000;
-  const W = 300, H = 44;
-  const X = (t) => Math.max(0, Math.min(W, ((t - start) / (end - start)) * W));
-  let bars = '';
+  const now = Date.now();
+  const segs = [];
   for (let i = 0; i < arr.length; i++) {
     if (!arr[i].on) continue;
-    const nextT = i + 1 < arr.length ? arr[i + 1].t : end;
-    const a = X(arr[i].t);
-    const b = X(nextT);
-    if (b <= a) continue;
-    bars += `<rect x="${a.toFixed(1)}" y="8" width="${Math.max(1, b - a).toFixed(1)}" height="28" rx="2" class="sess-bar"></rect>`;
+    const a = arr[i].t;
+    const b = Math.min(i + 1 < arr.length ? arr[i + 1].t : now, now);
+    if (b > a) segs.push([a, b]);
   }
-  let grid = '';
-  for (let i = 0; i <= 4; i++) {
-    const x = (i / 4) * W;
-    grid += `<line x1="${x.toFixed(1)}" y1="4" x2="${x.toFixed(1)}" y2="40" class="sess-grid"></line>`;
-  }
-  return `<svg class="session-chart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="График сессий за последние 24 часа">
-    <rect x="0" y="8" width="${W}" height="28" rx="2" class="sess-track"></rect>
-    ${grid}
-    ${bars}
-  </svg>
-  <div class="sess-axis"><span>−24 ч</span><span>−12 ч</span><span>сейчас</span></div>`;
+  return segs;
 }
 
-function sessionOnlineMs(id) {
-  const arr = trackerSessions[id] || [];
-  const end = Date.now();
-  const start = end - 24 * 3600000;
-  let ms = 0;
-  for (let i = 0; i < arr.length; i++) {
-    if (!arr[i] || !arr[i].on) continue;
-    const t1 = Math.max(arr[i].t, start);
-    const t2 = Math.min(i + 1 < arr.length ? arr[i + 1].t : end, end);
-    if (t2 > t1) ms += t2 - t1;
+// Суммарное время в сети по дням за период (дни идут от старого к сегодняшнему).
+function sessionStats(id, periodDays) {
+  const now = Date.now();
+  const today = dayStart(now);
+  // График начинается с первого дня наблюдения, но не глубже выбранного периода.
+  let firstT = Infinity;
+  for (const s of (trackerSessions[id] || [])) {
+    if (s && typeof s.t === 'number' && s.t < firstT) firstT = s.t;
   }
-  return ms;
+  let from = dayAdd(today, -(periodDays - 1));
+  if (Number.isFinite(firstT)) from = Math.max(from, dayStart(firstT));
+  if (from > today) from = today;
+  const days = [];
+  for (let d = from; d <= today; d = dayAdd(d, 1)) {
+    days.push({ start: d, ms: 0, today: d === today });
+  }
+  const byStart = new Map(days.map((d) => [d.start, d]));
+  const first = days[0].start;
+  for (const [a, b] of sessionSegments(id)) {
+    if (b <= first) continue;
+    let cur = Math.max(a, first);
+    while (cur < b) {
+      const ds = dayStart(cur);
+      const bucket = byStart.get(ds);
+      const end = Math.min(b, dayAdd(ds, 1));
+      if (!bucket) break;
+      bucket.ms += Math.max(0, end - cur);
+      cur = end;
+    }
+  }
+  const totalMs = days.reduce((s, d) => s + d.ms, 0);
+  const activeDays = days.filter((d) => d.ms > 0).length;
+  const maxMs = days.reduce((m, d) => Math.max(m, d.ms), 0);
+  const todayMs = days[days.length - 1].ms;
+  const trackedDays = days.length;
+  return { days, totalMs, activeDays, trackedDays, maxMs, todayMs, avgMs: trackedDays ? totalMs / trackedDays : 0 };
 }
 
-function sessionSummaryHtml(id) {
-  const ms = sessionOnlineMs(id);
-  if (ms <= 0) return '';
-  const totalMin = Math.round(ms / 60000);
-  const h = Math.floor(totalMin / 60);
-  const m = totalMin % 60;
-  const text = (h ? h + ' ч ' : '') + m + ' мин';
-  return `<div class="sess-summary muted">В сети за 24 часа: <b>${text}</b></div>`;
+function pluralDays(n) {
+  const a = Math.abs(n) % 100;
+  const b = a % 10;
+  if (a > 10 && a < 20) return 'дней';
+  if (b === 1) return 'день';
+  if (b >= 2 && b <= 4) return 'дня';
+  return 'дней';
 }
 
-// Досье игрока: автоинформация из Steam + заметка, группа, ники и сессии.
-async function toggleDossier(p, panel) {
+// Столбчатый график «Сессии по дням» с пунктиром среднего (SVG, адаптивная ширина).
+function sessionChartSvg(id, periodDays) {
+  const st = sessionStats(id, periodDays);
+  const n = st.days.length;
+  if (st.totalMs <= 0) {
+    return `<div class="dos-chart-empty">Пока нет данных о сессиях за ${periodDays} дн. График появится, когда трекер накопит историю статусов этого игрока.</div>`;
+  }
+  const W = 560, H = 178, L = 34, R = 8, T = 14, B = 30;
+  const pw = W - L - R, ph = H - T - B;
+  const maxH = st.maxMs / HOUR_MS;
+  const nice = [1, 2, 3, 4, 6, 8, 12, 16, 24].find((v) => v >= maxH) || Math.ceil(maxH / 24) * 24;
+  const y = (ms) => T + ph - (ms / (nice * HOUR_MS)) * ph;
+  const gap = n > 14 ? Math.max(2, Math.min(5, 60 / n)) : 12;
+  const bw = Math.max(2, Math.min(34, (pw - gap * (n - 1)) / n));
+  const x = (i) => L + i * (bw + gap) + (pw - (n * bw + (n - 1) * gap)) / 2;
+
+  let svg = `<svg class="dos-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Сессии по дням за ${periodDays} дн.">`;
+  for (const t of [0, nice / 2, nice]) {
+    const yy = y(t * HOUR_MS);
+    const lbl = t % 1 ? String(t.toFixed(1)).replace('.', ',') : String(t);
+    svg += `<line x1="${L}" y1="${yy.toFixed(1)}" x2="${W - R}" y2="${yy.toFixed(1)}" class="dc-grid"></line>`;
+    svg += `<text x="${L - 6}" y="${(yy + 3.5).toFixed(1)}" text-anchor="end" class="dc-axis-label">${lbl} ч</text>`;
+  }
+  const labelEvery = n <= 10 ? 1 : Math.ceil(n / 6);
+  for (let i = 0; i < n; i++) {
+    const d = st.days[i];
+    const xx = x(i);
+    const h = Math.max(0, (d.ms / HOUR_MS / nice) * ph);
+    const yy = T + ph - h;
+    const dt = new Date(d.start);
+    const dayLbl = String(dt.getDate()).padStart(2, '0') + '.' + String(dt.getMonth() + 1).padStart(2, '0');
+    const tip = `${dayLbl}: ${fmtHm(d.ms)}${d.today ? ' (сегодня)' : ''}`;
+    svg += `<g class="dc-bar-col"><title>${escapeHtml(tip)}</title>`;
+    svg += `<rect x="${xx.toFixed(1)}" y="${T}" width="${bw.toFixed(1)}" height="${ph}" fill="transparent"></rect>`;
+    if (h > 0) {
+      const bh = Math.max(2, h);
+      svg += `<rect x="${xx.toFixed(1)}" y="${(T + ph - bh).toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" rx="${Math.min(4, bw / 2).toFixed(1)}" class="dc-bar${d.today ? ' today' : ''}"></rect>`;
+    }
+    svg += '</g>';
+    const showLabel = n <= 10 ? true : (i % labelEvery === 0 || i === n - 1);
+    if (showLabel) {
+      const cx = xx + bw / 2;
+      svg += `<text x="${cx.toFixed(1)}" y="${H - 14}" text-anchor="middle" class="dc-xlabel${d.today ? ' today' : ''}">${dt.getDate()}</text>`;
+      if (n <= 10) svg += `<text x="${cx.toFixed(1)}" y="${H - 3}" text-anchor="middle" class="dc-xlabel${d.today ? ' today' : ''}">${DOS_WEEKDAYS[dt.getDay()]}</text>`;
+    }
+  }
+  if (st.avgMs > 0) {
+    const ay = y(st.avgMs);
+    svg += `<line x1="${L}" y1="${ay.toFixed(1)}" x2="${W - R}" y2="${ay.toFixed(1)}" class="dc-avg"></line>`;
+    const ly = Math.max(T + 10, ay - 5);
+    svg += `<text x="${L + 4}" y="${ly.toFixed(1)}" class="dc-avg-label">среднее ${escapeHtml(fmtHm(st.avgMs))}</text>`;
+  }
+  return svg + '</svg>';
+}
+
+function dossierSessionsHtml(p) {
   const id = String(p.steam_id);
-  if (panel.style.display !== 'none') {
-    panel.style.display = 'none';
-    openDossiers.delete(id);
-    return;
-  }
-  panel.style.display = 'block';
-  openDossiers.add(id);
-  panel.innerHTML = '<span class="muted">Загрузка досье…</span>';
-  const facts = [];
-  if (p.realname) facts.push(`Имя: ${escapeHtml(p.realname)}`);
-  if (p.location) facts.push(`Локация: ${escapeHtml(p.location)}`);
-  if (p.member_since) facts.push(`В Steam с ${escapeHtml(p.member_since)}`);
-  facts.push(p.vac_banned ? '<span style="color:#ff5555">⚠ VAC-бан</span>' : 'VAC: чисто');
-  if (p.game) facts.push(`Сейчас: 🎮 ${escapeHtml(p.game)}`);
-  const note = await invoke('get_dossier', { id: String(p.steam_id) }).catch(() => '');
-  const avatarUrl = safeHttpsUrl(p.avatar);
-  const nicks = (trackerNicks[id] || []).slice();
-  if (!nicks.length && p.nickname) nicks.push(String(p.nickname));
-  const group = trackerGroupOf(id);
-  panel.innerHTML = `
-    <div class="dossier-head">
-      ${avatarUrl ? `<img class="dossier-avatar" src="${escapeHtml(avatarUrl)}" alt="">` : ''}
-      <div>
-        <div><b>${escapeHtml(hasNameOf(p))}</b> <span class="muted">· ${escapeHtml(p.steam_id)}</span></div>
-        <div class="muted" style="font-size:12px">${facts.join(' · ')}</div>
+  const days = trackerPeriodDays;
+  const st = sessionStats(id, days);
+  const daysLabel = `За ${st.trackedDays} ${pluralDays(st.trackedDays)}`;
+  const avgTitle = st.trackedDays ? `В среднем по ${st.trackedDays} дн. под наблюдением` : 'Пока нет данных';
+  return `
+    <div class="dos-stats">
+      <div class="dos-stat today">
+        <div class="dos-stat-label"><i></i>Сегодня</div>
+        <div class="dos-stat-val">${hmHtml(st.todayMs)}</div>
+      </div>
+      <div class="dos-stat">
+        <div class="dos-stat-label"><i></i>${daysLabel}</div>
+        <div class="dos-stat-val">${hmHtml(st.totalMs)}</div>
+      </div>
+      <div class="dos-stat" title="${escapeHtml(avgTitle)}">
+        <div class="dos-stat-label"><i></i>В среднем за день</div>
+        <div class="dos-stat-val">${hmHtml(st.avgMs)}</div>
       </div>
     </div>
+    <div class="dos-chart-head">
+      <span class="dos-chart-title">Сессии по дням</span>
+      <div class="dos-period" role="tablist" aria-label="Период графика">
+        ${[7, 30, 90].map((d) => `<button type="button" class="dos-period-btn${d === days ? ' active' : ''}" data-dos-days="${d}" role="tab" aria-selected="${d === days}">${d} д</button>`).join('')}
+      </div>
+    </div>
+    ${sessionChartSvg(id, days)}`;
+}
+
+function playerEventsHtml(id) {
+  const evs = trackerEvents
+    .filter((e) => e && typeof e.t === 'number' && String(e.id) === String(id))
+    .sort((a, b) => b.t - a.t)
+    .slice(0, 25);
+  if (!evs.length) {
+    return '<div class="dos-chart-empty">Событий пока нет. Здесь появятся заходы, выходы, смены сервера и ника этого игрока.</div>';
+  }
+  let html = '<div class="dos-events">';
+  for (const e of evs) {
+    const time = new Date(e.t);
+    const clock = String(time.getHours()).padStart(2, '0') + ':' + String(time.getMinutes()).padStart(2, '0');
+    html += `<div class="ta-item ta-${escapeHtml(e.type)}">
+      <span class="ta-dot" aria-hidden="true"></span>
+      <div class="ta-body">
+        <div class="ta-line">${escapeHtml(trackerEventText(e, true))}</div>
+        <div class="ta-meta muted"><span title="${escapeHtml(time.toLocaleString('ru-RU'))}">${escapeHtml(trackerAgo(e.t))}</span><span>${escapeHtml(trackerDayLabel(e.t))} · ${clock}</span></div>
+      </div>
+    </div>`;
+  }
+  html += '</div>';
+  return html;
+}
+
+function dossierLinkHtml(p) {
+  const id = String(p.steam_id);
+  const displayName = hasNameOf(p);
+  const avatarUrl = safeHttpsUrl(p.avatar);
+  const initial = escapeHtml(String(displayName).trim().charAt(0).toUpperCase() || '?');
+  const ava = avatarUrl
+    ? `<img src="${escapeHtml(avatarUrl)}" alt="" onerror="this.style.display='none';this.nextElementSibling.style.display='flex'"><span style="display:none;width:100%;height:100%;align-items:center;justify-content:center;font-weight:800">${initial}</span>`
+    : `<span>${initial}</span>`;
+  const facts = [];
+  if (p.realname) facts.push(['Имя', p.realname]);
+  if (p.location) facts.push(['Локация', p.location]);
+  if (p.member_since) facts.push(['В Steam с', p.member_since]);
+  facts.push(['VAC', p.vac_banned ? '⚠ VAC-бан' : 'Чисто']);
+  if (p.game) facts.push(['Сейчас в игре', '🎮 ' + p.game]);
+  if (p.server) facts.push(['Сервер', p.server]);
+  const factsHtml = facts.map(([k, v]) => `<div class="dos-fact"><div class="dos-fact-label">${escapeHtml(k)}</div><div class="dos-fact-val">${escapeHtml(v)}</div></div>`).join('');
+  const nicks = (trackerNicks[id] || []).slice();
+  if (!nicks.length && p.nickname) nicks.push(String(p.nickname));
+  const nicksHtml = nicks.length
+    ? `<div class="nick-chips">${nicks.slice().reverse().map((n) => `<span class="nick-chip">${escapeHtml(n)}</span>`).join('')}</div>`
+    : '<span class="muted" style="font-size:12px">Ники ещё не собраны.</span>';
+  const links = [];
+  if (/^\d{17}$/.test(id)) links.push(`<a class="dos-link" href="https://steamcommunity.com/profiles/${id}" target="_blank" rel="noopener noreferrer">Steam ↗</a>`);
+  const bmUrl = safeHttpsUrl(p.bm_url);
+  if (bmUrl) links.push(`<a class="dos-link" href="${escapeHtml(bmUrl)}" target="_blank" rel="noopener noreferrer">BattleMetrics ↗</a>`);
+  links.push(`<button type="button" class="dos-link dos-copy-id" data-copy="${escapeHtml(id)}">Скопировать SteamID</button>`);
+  return `
+    <div class="dos-head">
+      <span class="dos-head-ava" aria-hidden="true">${ava}</span>
+      <div class="dos-head-info">
+        <div class="dos-head-name">${escapeHtml(displayName)}</div>
+        <div class="dos-head-sub">SteamID ${escapeHtml(id)}</div>
+      </div>
+    </div>
+    <div class="dos-facts">${factsHtml}</div>
+    <div>
+      <div class="dos-chart-title" style="margin-bottom:6px">История ников</div>
+      ${nicksHtml}
+    </div>
+    <div class="dos-links">${links.join('')}</div>`;
+}
+
+function dossierNoteHtml(p, note) {
+  const id = String(p.steam_id);
+  const group = trackerGroupOf(id);
+  return `
     <div class="dossier-section">
-      <div class="dossier-label">Заметка</div>
-      <textarea class="dossier-note" placeholder="Заметка об игроке…">${escapeHtml(note || '')}</textarea>
+      <div class="dossier-label">Заметка об игроке</div>
+      <textarea class="dossier-note" placeholder="Клан, база, союзники, договорённости…">${escapeHtml(note || '')}</textarea>
     </div>
     <div class="dossier-grid">
       <div class="dossier-field">
@@ -2685,35 +3483,139 @@ async function toggleDossier(p, panel) {
         <input class="dossier-group" id="dossier-group-${id}" list="tracker-group-list" placeholder="Клан, Враги, Соседи…" value="${escapeHtml(group)}">
       </div>
       <div class="dossier-field">
-        <div class="dossier-label">История ников</div>
-        ${nicks.length
-          ? `<div class="nick-chips">${nicks.map((n) => `<span class="nick-chip">${escapeHtml(n)}</span>`).join('')}</div>`
-          : '<span class="muted">Ники ещё не собраны.</span>'}
+        <div class="dossier-label">Как это работает</div>
+        <div class="muted" style="font-size:11.5px;line-height:1.5">Группа сразу переносит игрока в нужную секцию списка. Заметка хранится локально в досье.</div>
       </div>
     </div>
-    <div class="dossier-sessions">
-      <div class="dossier-label">График сессий за 24 часа</div>
-      ${sessionChartHtml(id)}
-      ${sessionSummaryHtml(id)}
-    </div>
-    <div style="display:flex; justify-content:flex-end; gap:8px;">
-      <button class="secondary dossier-del">Очистить</button>
-      <button class="primary dossier-save">Сохранить</button>
+    <div class="dos-save-row">
+      <button class="secondary dossier-del" type="button">Очистить</button>
+      <button class="primary dossier-save" type="button">Сохранить</button>
     </div>`;
-  panel.querySelector('.dossier-save').onclick = async () => {
-    await invoke('save_dossier', { id: String(p.steam_id), note: panel.querySelector('.dossier-note').value });
-    panel.querySelector('.dossier-save').textContent = '✓ Сохранено';
-    setTimeout(() => { const b = panel.querySelector('.dossier-save'); if (b) b.textContent = 'Сохранить'; }, 1500);
+}
+
+const DOS_TABS = [
+  ['sessions', '◷', 'Сессии'],
+  ['activity', '⚡', 'Активность'],
+  ['link', '↗', 'Ссылки'],
+  ['note', '✎', 'Заметка'],
+];
+
+function dossierHtml(p, note, tab) {
+  const id = String(p.steam_id);
+  const panes = {
+    sessions: dossierSessionsHtml(p),
+    activity: playerEventsHtml(id),
+    link: dossierLinkHtml(p),
+    note: dossierNoteHtml(p, note),
   };
-  panel.querySelector('.dossier-del').onclick = async () => {
-    panel.querySelector('.dossier-note').value = '';
-    await invoke('save_dossier', { id: String(p.steam_id), note: '' });
+  return `<div class="dos-body">
+    <nav class="dos-tabs" role="tablist" aria-label="Разделы досье">
+      ${DOS_TABS.map(([k, ico, label]) => `<button type="button" class="dos-tab${k === tab ? ' active' : ''}" data-dos-tab="${k}" role="tab" aria-selected="${k === tab}"><span class="dos-tab-ico" aria-hidden="true">${ico}</span>${label}</button>`).join('')}
+    </nav>
+    <div class="dos-content">
+      ${DOS_TABS.map(([k]) => `<section class="dos-pane${k === tab ? ' active' : ''}" data-dos-pane="${k}">${panes[k]}</section>`).join('')}
+    </div>
+  </div>`;
+}
+
+function bindDossier(p, panel) {
+  const id = String(p.steam_id);
+  panel.querySelectorAll('.dos-tab').forEach((btn) => {
+    btn.onclick = () => {
+      const tab = btn.dataset.dosTab;
+      dossierTabs[id] = tab;
+      panel.querySelectorAll('.dos-tab').forEach((b) => {
+        const on = b === btn;
+        b.classList.toggle('active', on);
+        b.setAttribute('aria-selected', String(on));
+      });
+      panel.querySelectorAll('.dos-pane').forEach((pane) => pane.classList.toggle('active', pane.dataset.dosPane === tab));
+    };
+  });
+
+  const bindPeriod = () => {
+    const sPane = panel.querySelector('.dos-pane[data-dos-pane="sessions"]');
+    if (!sPane) return;
+    sPane.querySelectorAll('.dos-period-btn').forEach((btn) => {
+      btn.onclick = () => {
+        const d = Number(btn.dataset.dosDays);
+        if (d !== 7 && d !== 30 && d !== 90) return;
+        trackerPeriodDays = d;
+        try { localStorage.setItem(TRACKER_PERIOD_KEY, String(d)); } catch (_) {}
+        sPane.innerHTML = dossierSessionsHtml(p);
+        bindPeriod();
+      };
+    });
+  };
+  bindPeriod();
+
+  const saveBtn = panel.querySelector('.dossier-save');
+  if (saveBtn) saveBtn.onclick = async () => {
+    const noteEl = panel.querySelector('.dossier-note');
+    await invoke('save_dossier', { id: id, note: noteEl ? noteEl.value : '' });
+    saveBtn.textContent = '✓ Сохранено';
+    setTimeout(() => { if (saveBtn.isConnected) saveBtn.textContent = 'Сохранить'; }, 1500);
+  };
+  const delBtn = panel.querySelector('.dossier-del');
+  if (delBtn) delBtn.onclick = async () => {
+    const noteEl = panel.querySelector('.dossier-note');
+    if (noteEl) noteEl.value = '';
+    await invoke('save_dossier', { id: id, note: '' });
   };
   const gInput = panel.querySelector('.dossier-group');
   if (gInput) {
-    gInput.onchange = () => setPlayerGroup(id, gInput.value);
+    gInput.onchange = async () => {
+      const noteEl = panel.querySelector('.dossier-note');
+      if (noteEl) { try { await invoke('save_dossier', { id: id, note: noteEl.value }); } catch (_) {} }
+      setPlayerGroup(id, gInput.value);
+    };
     gInput.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); gInput.blur(); } };
   }
+  const copyBtn = panel.querySelector('.dos-copy-id');
+  if (copyBtn) copyBtn.onclick = async () => {
+    const text = copyBtn.dataset.copy || id;
+    let ok = false;
+    try { await navigator.clipboard.writeText(text); ok = true; } catch (_) {}
+    if (!ok) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        ok = document.execCommand('copy');
+        ta.remove();
+      } catch (_) {}
+    }
+    copyBtn.textContent = ok ? '✓ Скопировано' : 'SteamID: ' + text;
+    setTimeout(() => { if (copyBtn.isConnected) copyBtn.textContent = 'Скопировать SteamID'; }, 1600);
+  };
+}
+
+// Досье игрока: раскрывается шевроном в карточке, вкладки — сессии, активность, ссылка, заметка.
+async function toggleDossier(p, panel) {
+  const id = String(p.steam_id);
+  const card = panel.closest('.tr-card');
+  const expBtn = card ? card.querySelector('.tr-expand') : null;
+  if (panel.style.display !== 'none') {
+    panel.style.display = 'none';
+    openDossiers.delete(id);
+    if (card) card.classList.remove('open');
+    if (expBtn) expBtn.setAttribute('aria-expanded', 'false');
+    return;
+  }
+  panel.style.display = 'flex';
+  openDossiers.add(id);
+  if (card) card.classList.add('open');
+  if (expBtn) expBtn.setAttribute('aria-expanded', 'true');
+  if (!panel.innerHTML) panel.innerHTML = '<div class="dos-loading muted">Загрузка досье…</div>';
+  const note = await invoke('get_dossier', { id: String(p.steam_id) }).catch(() => '');
+  // Пока грузили заметку, досье могли свернуть или список перерисовать.
+  if (panel.style.display === 'none' || !panel.isConnected) return;
+  const tab = DOS_TABS.some(([k]) => k === dossierTabs[id]) ? dossierTabs[id] : 'sessions';
+  panel.innerHTML = dossierHtml(p, note, tab);
+  bindDossier(p, panel);
 }
 
 function hasNameOf(p) {
@@ -2728,14 +3630,19 @@ openTab = function (id, btn) {
   clearInterval(mapPollTimer);
   clearInterval(chatPollTimer);
   clearInterval(entityPollTimer);
-  mapPollTimer = chatPollTimer = entityPollTimer = null;
+  clearInterval(mapOverviewTimer);
+  mapPollTimer = chatPollTimer = entityPollTimer = mapOverviewTimer = null;
   if (id === 'map') {
     autoLoadMap();
     mapPollTimer = setInterval(() => refreshMap(true), 30000);
+    refreshOverview();
+    mapOverviewTimer = setInterval(refreshOverview, 5000);
+    renderMapOverview();
   } else {
     // Ушли с вкладки карты — не продолжаем её фоновую автозагрузку.
     clearTimeout(mapAutoTimer);
     mapAutoSeq += 1;
+    toggleMapLayers(false);
     if (id === 'chat') {
       loadChat();
       chatPollTimer = setInterval(loadChat, 5000);
@@ -2744,6 +3651,9 @@ openTab = function (id, btn) {
       entityPollTimer = setInterval(loadEntities, 4000);
     } else if (id === 'tracker') {
       refreshTracked();
+      renderTrackerActivity();
+    } else if (id === 'decay') {
+      renderDecayTimers();
     }
   }
 };
@@ -3340,6 +4250,19 @@ document.addEventListener('keydown', (e) => {
   syncMapLayerUi();
   trackerStoreLoad();
   syncTrackerUi();
+  renderTrackerActivity();
+  decayLoadPrefs();
+  decayLoadTimers();
+  renderDecayTimers();
+  renderMapTimers();
+  setInterval(decayTick, 1000);
+  document.addEventListener('pointerdown', (e) => {
+    const panel = $('map-layers');
+    const btn = $('map-layers-toggle');
+    if (!panel || !panel.classList.contains('open')) return;
+    if (panel.contains(e.target) || (btn && btn.contains(e.target))) return;
+    toggleMapLayers(false);
+  });
   renderAboutChangelog();
   initRustPlusSetupEvents();
   refreshRustPlusSetupState();

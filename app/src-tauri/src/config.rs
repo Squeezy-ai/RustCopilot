@@ -422,8 +422,10 @@ impl Config {
             cfg.ui.theme = "PRO Dark".into();
         }
         // Migrate legacy plaintext tokens once. Future saves and Tauri IPC
-        // serialization use the DPAPI-backed serde adapter above.
-        if has_legacy_plaintext_companion_auth_token(&cfg) {
+        // serialization use the DPAPI-backed serde adapter above. Check the raw
+        // file text: after deserialization every token is plaintext, so the
+        // in-memory value cannot tell a protected token from a legacy one.
+        if has_legacy_plaintext_companion_auth_token(&raw) {
             save_to_path(&cfg, &path)
                 .context("protect legacy Steam Rust+ token with Windows DPAPI")?;
         }
@@ -474,15 +476,34 @@ fn parse_config(raw: &str) -> anyhow::Result<Config> {
     Ok(toml::from_str(raw)?)
 }
 
-/// True when at least one profile still holds a pre-DPAPI plaintext token.
-/// Checking the deserialized values (rather than the file text) also catches
-/// mixed files containing both old plaintext and already-protected profiles.
-fn has_legacy_plaintext_companion_auth_token(cfg: &Config) -> bool {
-    cfg.servers.iter().any(|profile| {
+#[derive(Default, serde::Deserialize)]
+struct StoredTokenProbe {
+    #[serde(default)]
+    servers: Vec<StoredTokenProfile>,
+}
+
+#[derive(Default, serde::Deserialize)]
+struct StoredTokenProfile {
+    #[serde(default)]
+    companion_auth_token: Option<String>,
+}
+
+/// True when the config text still holds a pre-DPAPI plaintext token in at
+/// least one profile. Works on the stored text, not on `Config`: the serde
+/// adapter decrypts a protected token during deserialization, so the in-memory
+/// value never carries the `dpapi:v1:` prefix.
+fn has_legacy_plaintext_companion_auth_token(raw: &str) -> bool {
+    let Ok(probe) = toml::from_str::<StoredTokenProbe>(raw) else {
+        return false;
+    };
+    probe.servers.iter().any(|profile| {
         profile
             .companion_auth_token
             .as_deref()
-            .is_some_and(|token| !token.starts_with(companion_auth_token::PREFIX))
+            .map(str::trim)
+            .is_some_and(|token| {
+                !token.is_empty() && !token.starts_with(companion_auth_token::PREFIX)
+            })
     })
 }
 
@@ -845,7 +866,11 @@ companion_auth_token = "legacy-plaintext-token"
 "#
         );
         let cfg = parse_config(&raw).expect("mixed token config parses");
-        assert!(has_legacy_plaintext_companion_auth_token(&cfg));
+        assert!(has_legacy_plaintext_companion_auth_token(&raw));
+
+        // A file where every token is already protected needs no rewrite.
+        let protected_only = raw.replace("legacy-plaintext-token", &companion_auth_token::protect("legacy-plaintext-token").unwrap());
+        assert!(!has_legacy_plaintext_companion_auth_token(&protected_only));
 
         let rewritten = toml::to_string_pretty(&cfg).expect("all tokens are protected");
         assert!(!rewritten.contains("legacy-plaintext-token"));
@@ -872,6 +897,7 @@ player_token = 456
 steam_id = "76561198000000000"
 companion_auth_token = "legacy-plaintext-token"
 "#;
+        assert!(has_legacy_plaintext_companion_auth_token(raw));
         let cfg = parse_config(raw).expect("legacy plaintext config remains readable");
         assert_eq!(
             cfg.servers[0].companion_auth_token.as_deref(),
@@ -881,6 +907,7 @@ companion_auth_token = "legacy-plaintext-token"
         let rewritten = toml::to_string_pretty(&cfg).expect("legacy token is re-encrypted");
         assert!(!rewritten.contains("legacy-plaintext-token"));
         assert!(rewritten.contains(companion_auth_token::PREFIX));
+        assert!(!has_legacy_plaintext_companion_auth_token(&rewritten));
         let loaded = parse_config(&rewritten).expect("encrypted migration output parses");
         assert_eq!(
             loaded.servers[0].companion_auth_token.as_deref(),

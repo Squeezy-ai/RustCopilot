@@ -2416,6 +2416,41 @@ fn get_map(state: State<AppState>) -> serde_json::Value {
     })
 }
 
+/// Короткая сводка для панели «Обзор» на карте: время сервера и вся команда
+/// (включая участников без известной позиции на карте).
+#[tauri::command]
+fn get_overview(state: State<AppState>) -> serde_json::Value {
+    let manager = state.manager.lock().unwrap();
+    let h = match first_server(&manager) {
+        Ok(h) => h,
+        Err(e) => return serde_json::json!({ "ok": false, "error": e }),
+    };
+    let st = h.state.read().unwrap();
+    let team: Vec<serde_json::Value> = st
+        .team
+        .as_ref()
+        .map(|t| {
+            t.members
+                .iter()
+                .map(|m| {
+                    serde_json::json!({
+                        "steam_id": m.steam_id,
+                        "name": m.name,
+                        "online": m.is_online,
+                        "alive": m.is_alive,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    serde_json::json!({
+        "ok": true,
+        "connected": st.connected,
+        "time": st.time.as_ref().map(|t| t.time),
+        "team": team,
+    })
+}
+
 #[tauri::command]
 fn get_chat(state: State<AppState>) -> serde_json::Value {
     let manager = state.manager.lock().unwrap();
@@ -3316,6 +3351,7 @@ fn main() {
             tweaks_apply,
             tweaks_restore,
             get_map,
+    get_overview,
             get_chat,
             send_chat,
             get_entities,
