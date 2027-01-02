@@ -1894,8 +1894,10 @@ async function reloadTweaks() {
   } else {
     document.querySelectorAll('.tweaks-body').forEach((el) => { el.style.display = 'none'; });
     document.querySelectorAll('.tweaks-nodir').forEach((el) => { el.style.display = ''; });
-    $('tweaks_dir').value = info.rust_dir || '';
-    if (info.error) $('tweaks-nodir-status').textContent = info.error;
+    const tweaksDir = $('tweaks_dir');
+    if (tweaksDir) tweaksDir.value = info.rust_dir || '';
+    const noDirStatus = $('tweaks-nodir-status');
+    if (info.error && noDirStatus) noDirStatus.textContent = info.error;
   }
 }
 
