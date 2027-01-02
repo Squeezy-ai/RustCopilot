@@ -1894,8 +1894,10 @@ async function reloadTweaks() {
   } else {
     document.querySelectorAll('.tweaks-body').forEach((el) => { el.style.display = 'none'; });
     document.querySelectorAll('.tweaks-nodir').forEach((el) => { el.style.display = ''; });
-    $('tweaks_dir').value = info.rust_dir || '';
-    if (info.error) $('tweaks-nodir-status').textContent = info.error;
+    const tweaksDir = $('tweaks_dir');
+    if (tweaksDir) tweaksDir.value = info.rust_dir || '';
+    const noDirStatus = $('tweaks-nodir-status');
+    if (info.error && noDirStatus) noDirStatus.textContent = info.error;
   }
 }
 
@@ -4130,10 +4132,10 @@ async function loadProfile(name) {
 }
 
 // ---------- версия, changelog, «Что нового» ----------
-const APP_VERSION = '1.0.2';
+const APP_VERSION = '1.0.3';
 const CHANGELOG_DATA = [
   {
-    version: '1.0.2',
+    version: '1.0.3',
     date: '2027-01-01',
     groups: [
       ['Добавлено', [
@@ -4145,7 +4147,7 @@ const CHANGELOG_DATA = [
       ]],
       ['Изменено', [
         'Liquid Glass: по-настоящему прозрачное окно без нативного acrylic, тёмное стекло по умолчанию.',
-        'Версия приложения 1.0.2.'
+        'Версия приложения 1.0.3.'
       ]]
     ]
   },

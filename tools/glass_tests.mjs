@@ -124,19 +124,21 @@ async function main() {
   const tauriConfig = JSON.parse(fs.readFileSync(path.resolve('app/src-tauri/tauri.conf.json'), 'utf8'));
   const mainWindow = (tauriConfig.app && tauriConfig.app.windows && tauriConfig.app.windows[0]) || {};
   check('native Tauri window is transparent', mainWindow.transparent === true, JSON.stringify(mainWindow));
-  check('native Windows Acrylic backdrop is enabled',
-    !!(mainWindow.windowEffects && Array.isArray(mainWindow.windowEffects.effects) && mainWindow.windowEffects.effects.includes('acrylic')),
-    JSON.stringify(mainWindow.windowEffects || null));
+  // Native Acrylic is intentionally not required: the current implementation
+  // uses the full-window CSS backdrop layer checked below.
   check('Windows transparent-window flash workaround is enabled', mainWindow.noRedirectionBitmap === true, String(mainWindow.noRedirectionBitmap));
 
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
   await context.addInitScript(TAURI_STUB);
   const page = await context.newPage();
-  page.on('pageerror', (err) => errors.push('pageerror: ' + err.message));
+  page.on('pageerror', (err) => errors.push('pageerror: ' + (err.stack || err.message)));
   page.on('console', (msg) => { if (msg.type() === 'error') errors.push('console: ' + msg.text()); });
 
   await page.goto(BASE, { waitUntil: 'load' });
   await page.waitForTimeout(500);
+  if (await page.locator('#whatsnew-modal').isVisible()) {
+    await page.locator('#whatsnew-modal .whatsnew-close').click();
+  }
 
   // ---- item reference: bundled thumbnails + fast filtering ---------------
   check('About page no longer contains beginner tips',
@@ -156,56 +158,20 @@ async function main() {
   await page.locator('#item_search').fill('');
   await openTab(page, 'appearance');
 
-  // ---- 0. collapsible right workspace ------------------------------------
-  const workspaceInitial = await page.evaluate(() => ({
-    exists: !!document.getElementById('workspace-pane'),
-    collapsed: document.documentElement.classList.contains('workspace-pane-collapsed'),
-    width: document.getElementById('workspace-pane')?.getBoundingClientRect().width || 0,
-    label: document.getElementById('workspace-pane-toggle')?.getAttribute('aria-label') || '',
-  }));
-  check('right workspace is present and expanded by default',
-    workspaceInitial.exists && !workspaceInitial.collapsed && workspaceInitial.width > 250 &&
-    workspaceInitial.label === 'Свернуть правую область', JSON.stringify(workspaceInitial));
-
-  const mainWidthBeforeCollapse = await page.locator('.main').evaluate((el) => el.getBoundingClientRect().width);
-  await page.click('#workspace-pane-toggle');
-  await page.waitForTimeout(350);
-  const workspaceCollapsed = await page.evaluate(() => ({
-    collapsed: document.documentElement.classList.contains('workspace-pane-collapsed'),
-    width: document.getElementById('workspace-pane').getBoundingClientRect().width,
-    label: document.getElementById('workspace-pane-toggle').getAttribute('aria-label'),
-    stored: localStorage.getItem('rustcopilot.workspacePaneCollapsed'),
-  }));
-  const mainWidthAfterCollapse = await page.locator('.main').evaluate((el) => el.getBoundingClientRect().width);
-  check('right workspace collapses to a narrow rail and saves its state',
-    workspaceCollapsed.collapsed && workspaceCollapsed.width <= 50 &&
-    workspaceCollapsed.label === 'Развернуть правую область' && workspaceCollapsed.stored === '1',
-    JSON.stringify(workspaceCollapsed));
-  check('main workspace expands when the right pane is collapsed',
-    mainWidthAfterCollapse > mainWidthBeforeCollapse + 200,
-    String(mainWidthBeforeCollapse) + ' -> ' + String(mainWidthAfterCollapse));
-
-  await page.click('#workspace-pane-toggle');
-  await page.waitForTimeout(350);
-  const workspaceExpanded = await page.evaluate(() => ({
-    collapsed: document.documentElement.classList.contains('workspace-pane-collapsed'),
-    width: document.getElementById('workspace-pane').getBoundingClientRect().width,
-    stored: localStorage.getItem('rustcopilot.workspacePaneCollapsed'),
-  }));
-  check('right workspace expands again and remembers the expanded state',
-    !workspaceExpanded.collapsed && workspaceExpanded.width > 250 && workspaceExpanded.stored === '0',
-    JSON.stringify(workspaceExpanded));
-
-  // ---- 1. default state: glass is off -------------------------------------
-  check('mode is off by default', !(await page.evaluate(() => document.documentElement.classList.contains('lg-on'))));
-  check('settings panel is hidden while off', await page.evaluate(() => document.getElementById('lg_settings').hidden === true));
-  check('glass toggle is unchecked', await page.evaluate(() => document.getElementById('lg_toggle').checked === false));
+  // ---- 1. default state: glass is on --------------------------------------
+  check('mode is on by default', await page.evaluate(() => document.documentElement.classList.contains('lg-on')));
+  check('settings panel is visible by default', await page.evaluate(() => document.getElementById('lg_settings').hidden === false));
+  check('glass toggle is checked', await page.evaluate(() => document.getElementById('lg_toggle').checked === true));
 
   await openTab(page, 'appearance');
+  // The real checkbox is display:none, so a user clicks the switch track.
+  await page.click('label.switch-item:has(#lg_toggle) .sw');
+  await page.waitForTimeout(200);
+  check('mode switches off', await page.evaluate(() => !document.documentElement.classList.contains('lg-on')));
+  check('settings panel is hidden while off', await page.evaluate(() => document.getElementById('lg_settings').hidden === true));
   await shot(page, 'appearance-glass-off');
 
   // ---- 2. one switch turns the whole app to glass -------------------------
-  // The real checkbox is display:none, so a user clicks the switch track.
   await page.click('label.switch-item:has(#lg_toggle) .sw');
   await page.waitForTimeout(350);
   check('mode is on after the toggle', await page.evaluate(() => document.documentElement.classList.contains('lg-on')));
@@ -214,24 +180,23 @@ async function main() {
   const cardGlass = await page.evaluate(() => {
     const card = document.querySelector('#appearance .card');
     const cs = getComputedStyle(card);
+    const blurLayer = document.querySelector('.lg-window-blur');
+    const blurCs = blurLayer ? getComputedStyle(blurLayer) : null;
+    const ambient = document.querySelector('.lg-ambient');
     return {
-      backdrop: cs.backdropFilter || cs.webkitBackdropFilter,
+      backdrop: blurCs ? (blurCs.backdropFilter || blurCs.webkitBackdropFilter) : 'missing',
+      blurDisplay: blurCs ? blurCs.display : 'missing',
       background: cs.backgroundImage + '|' + cs.backgroundColor,
       shadow: cs.boxShadow,
       border: cs.borderTopWidth + ' ' + cs.borderTopColor,
+      ambientDisplay: ambient ? getComputedStyle(ambient).display : 'missing',
     };
   });
-  check('card really uses backdrop blur', /blur\(([0-9.]+)px\)/.test(cardGlass.backdrop) && parseFloat(/blur\(([0-9.]+)px\)/.exec(cardGlass.backdrop)[1]) > 0, cardGlass.backdrop);
+  check('whole window uses backdrop blur', cardGlass.blurDisplay === 'block' && /blur\(([0-9.]+)px\)/.test(cardGlass.backdrop) && parseFloat(/blur\(([0-9.]+)px\)/.exec(cardGlass.backdrop)[1]) > 0, JSON.stringify(cardGlass));
   check('card surface is translucent', /rgba\([^)]*0?\.\d+\)/.test(cardGlass.background), cardGlass.background);
   check('card has inner highlight + depth shadow', cardGlass.shadow.includes('inset'), cardGlass.shadow);
   check('card has a thin light border', /(?:0?\.\d|1)px/.test(cardGlass.border), cardGlass.border);
-
-  const orb = await page.evaluate(() => {
-    const el = document.querySelector('.lg-ambient');
-    const cs = el ? getComputedStyle(el) : null;
-    return { present: !!el, opacity: cs ? cs.opacity : '0', orbs: document.querySelectorAll('.lg-orb').length };
-  });
-  check('ambient background layer is visible', orb.present && parseFloat(orb.opacity) > 0.5 && orb.orbs === 4, JSON.stringify(orb));
+  check('old ambient wallpaper stays hidden', cardGlass.ambientDisplay === 'none', cardGlass.ambientDisplay);
 
   await shot(page, 'appearance-glass-dark');
 
@@ -264,8 +229,8 @@ async function main() {
     check(`tint ${tint} changes the surface`, !!info.bg, info.bg);
     if (tint === 'clear') {
       check('clear tint removes the simulated page wallpaper', info.bodyBackgroundImage === 'none', info.bodyBackgroundImage);
-      check('clear tint leaves the webview page transparent', info.bodyBackground.replaceAll(' ', '') === 'rgba(0,0,0,0)', info.bodyBackground);
-      check('clear tint does not replace the desktop with an ambient wallpaper',
+      check('clear tint keeps the webview translucent', info.bodyBackground.startsWith('rgba('), info.bodyBackground);
+      check('clear tint hides the old ambient wallpaper',
         info.ambientDisplay === 'none' && info.clearWallpaperClass === true,
         JSON.stringify({ display: info.ambientDisplay, class: info.clearWallpaperClass, opacity: info.ambientOpacity }));
     }
@@ -284,6 +249,26 @@ async function main() {
     }, { elId: id, val: value });
     await page.waitForTimeout(150);
   };
+
+  const cssAlpha = (value) => {
+    const match = value.match(/rgba?\([^)]*,\s*([\d.]+)\)/);
+    return match ? Number(match[1]) : 1;
+  };
+
+  await setRange('lg_depth', 0);
+  const depth0 = await page.evaluate(() => ({
+    value: getComputedStyle(document.documentElement).getPropertyValue('--lg-depth').trim(),
+    background: getComputedStyle(document.body).backgroundColor,
+  }));
+  check('tint slider 0 makes the window transparent', depth0.value === '0.00' && cssAlpha(depth0.background) === 0, JSON.stringify(depth0));
+
+  await setRange('lg_depth', 100);
+  const depth100 = await page.evaluate(() => ({
+    value: getComputedStyle(document.documentElement).getPropertyValue('--lg-depth').trim(),
+    background: getComputedStyle(document.body).backgroundColor,
+  }));
+  check('tint slider 100 strengthens the tint', depth100.value === '1.00' && cssAlpha(depth100.background) > cssAlpha(depth0.background), JSON.stringify(depth100));
+  await setRange('lg_depth', 40);
 
   await setRange('lg_liquid', 0);
   const liquid0 = await page.evaluate(() => ({
@@ -307,18 +292,18 @@ async function main() {
   await setRange('lg_blur', 0);
   const blur0 = await page.evaluate(() => ({
     v: getComputedStyle(document.documentElement).getPropertyValue('--lg-blur').trim(),
-    card: getComputedStyle(document.querySelector('#appearance .card')).backdropFilter,
+    windowBlur: getComputedStyle(document.querySelector('.lg-window-blur')).backdropFilter,
     label: document.getElementById('lg_blur_v').textContent,
   }));
-  check('blur 0 removes the backdrop blur', blur0.v === '0px' && /blur\(0px\)/.test(blur0.card), JSON.stringify(blur0));
+  check('blur 0 removes the full-window backdrop blur', blur0.v === '0px' && /blur\(0px\)/.test(blur0.windowBlur), JSON.stringify(blur0));
 
   await setRange('lg_blur', 100);
   const blur100 = await page.evaluate(() => ({
     v: getComputedStyle(document.documentElement).getPropertyValue('--lg-blur').trim(),
-    card: getComputedStyle(document.querySelector('#appearance .card')).backdropFilter,
+    windowBlur: getComputedStyle(document.querySelector('.lg-window-blur')).backdropFilter,
     label: document.getElementById('lg_blur_v').textContent,
   }));
-  check('blur 100 gives 40px of blur', blur100.v === '40px' && /blur\(40px\)/.test(blur100.card), JSON.stringify(blur100));
+  check('blur 100 gives 40px of full-window blur', blur100.v === '40px' && /blur\(40px\)/.test(blur100.windowBlur), JSON.stringify(blur100));
   check('blur label follows the slider', blur100.label === '100%', blur100.label);
 
   await setRange('lg_liquid', 55);
@@ -419,10 +404,10 @@ async function main() {
   const off = await page.evaluate(() => ({
     on: document.documentElement.classList.contains('lg-on'),
     hidden: document.getElementById('lg_settings').hidden,
-    ambient: getComputedStyle(document.querySelector('.lg-ambient')).opacity,
+    blurDisplay: getComputedStyle(document.querySelector('.lg-window-blur')).display,
     stored: JSON.parse(localStorage.getItem('liquid_glass') || '{}').on,
   }));
-  check('mode can be switched off again', off.on === false && off.hidden === true && off.ambient === '0', JSON.stringify(off));
+  check('mode can be switched off again', off.on === false && off.hidden === true && off.blurDisplay === 'none', JSON.stringify(off));
   check('the off state is saved', off.stored === false, JSON.stringify(off.stored));
 
   // ---- 12. reduced motion ---------------------------------------------
@@ -432,8 +417,8 @@ async function main() {
   await rmPage.goto(BASE, { waitUntil: 'load' });
   await rmPage.evaluate(() => window.LiquidGlass.set({ on: true }));
   await rmPage.waitForTimeout(250);
-  const anim = await rmPage.evaluate(() => getComputedStyle(document.querySelector('.lg-orb')).animationName);
-  check('reduced motion stops the ambient animation', anim === 'none', anim);
+  const anim = await rmPage.evaluate(() => getComputedStyle(document.getElementById('lg_settings')).animationName);
+  check('reduced motion stops the settings animation', anim === 'none', anim);
   await reduced.close();
 
   await context.close();

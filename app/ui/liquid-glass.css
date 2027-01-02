@@ -3,12 +3,10 @@
    Loaded after glass.css. Every rule is scoped to html.lg-on, so
    the normal themes stay exactly as they are when the mode is off.
 
-   The Tauri window is truly transparent and no native blur is used: Windows'
-   acrylic / DWM backdrops render as an opaque fill when "Transparency effects"
-   are off, hiding the desktop. The page paints only translucent CSS layers, so
-   other applications and the desktop stay visible THROUGH the whole window.
-   The panes add a milky film with a bright specular rim, the way the reference
-   glass tiles look.
+   The Tauri window stays transparent. A full-window CSS backdrop layer blurs
+   the desktop, while the page adds only translucent pane films and light
+   layers. The panes add a milky film with a bright specular rim, like the
+   reference glass tiles.
 
    State lives on <html>:
      html.lg-on                          mode is on
@@ -41,6 +39,10 @@ html.lg-on {
   --lg-bright: 1.03;
   --lg-radius: 22px;
   --lg-radius-sm: 14px;
+  /* Three visibly different, still translucent glass modes. */
+  --lg-window-tint: .35;
+  --lg-panel-rgb: 8, 12, 22;
+  --lg-panel-a: .75;
 
   /* white layers: (a) top light, (b) middle film, (c) bottom bounce */
   --lg-fill-a: rgba(255, 255, 255, .30);
@@ -104,6 +106,9 @@ html.lg-on[data-glass-tint="light"] {
   --lg-rim-a: .52;
   --lg-rim-k: .36;
   --lg-veil-rgb: 255, 255, 255;
+  --lg-window-tint: .40;
+  --lg-panel-rgb: 255, 255, 255;
+  --lg-panel-a: .50;
   --lg-veil-a: .03;
   --lg-veil-k: .26;
   --lg-veil-d: .34;
@@ -152,6 +157,9 @@ html.lg-on[data-glass-tint="clear"] {
   --lg-rim-a: .30;
   --lg-rim-k: .44;
   --lg-veil-rgb: 8, 12, 22;
+  --lg-window-tint: .08;
+  --lg-panel-rgb: 8, 12, 22;
+  --lg-panel-a: .10;
   --lg-veil-a: .02;
   --lg-veil-k: .18;
   --lg-veil-d: .16;
@@ -165,10 +173,11 @@ html.lg-on body {
   background-color: transparent !important;
   background-image: none !important;
 }
-/* The veil keeps light text readable and gets thicker as the glass gets muddier
-   or more tinted. */
+/* A light whole-window tint distinguishes the modes without hiding the
+   desktop. At depth 0 every mode is transparent; clear stays the lightest. */
 html.lg-on body {
-  background: rgba(var(--lg-veil-rgb), calc(var(--lg-veil-a) + var(--lg-frost) * var(--lg-veil-k) + var(--lg-depth) * var(--lg-veil-d))) !important;
+  background: rgba(var(--lg-veil-rgb), calc(var(--lg-depth) * var(--lg-window-tint))) !important;
+  background-color: rgba(var(--lg-veil-rgb), calc(var(--lg-depth) * var(--lg-window-tint))) !important;
   text-shadow: var(--lg-text-shadow);
 }
 html.lg-on input, html.lg-on textarea, html.lg-on select { text-shadow: none; }
@@ -212,6 +221,21 @@ html.lg-on body::after {
 /* The old animated purple wallpaper is not used any more: it hid the desktop. */
 .lg-ambient { display: none !important; }
 .lg-filter-defs { position: absolute; width: 0; height: 0; overflow: hidden; }
+
+/* Full-window backdrop layer for WebView2. It is pointer-transparent and
+   preserves the desktop visibility while providing the whole-window blur. */
+.lg-window-blur { display: none; }
+html.lg-on .lg-window-blur {
+  display: block;
+  position: fixed;
+  inset: 0;
+  z-index: 9998;
+  pointer-events: none;
+  backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-sat));
+  -webkit-backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-sat));
+}
+html.lg-on .sidebar,
+html.lg-on .main { position: relative; z-index: 1; }
 
 /* ---------- shell ---------- */
 html.lg-on .sidebar {
@@ -296,6 +320,17 @@ html.lg-on .card {
   -webkit-backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-sat));
   transition: border-color .2s cubic-bezier(.22, .75, .3, 1), box-shadow .2s cubic-bezier(.22, .75, .3, 1), transform .2s cubic-bezier(.22, .75, .3, 1);
 }
+
+/* The panel tint is separate from the white specular layers. Dark is smoky,
+   light is milky, and clear keeps almost no colour. */
+html.lg-on .sidebar,
+html.lg-on .topbar,
+html.lg-on .card,
+html.lg-on .status-box,
+html.lg-on .topbar-chip {
+  background-color: rgba(var(--lg-panel-rgb), calc(var(--lg-depth) * var(--lg-panel-a)));
+}
+
 html.lg-on .card:hover {
   border-color: var(--lg-edge);
   box-shadow:
@@ -318,6 +353,7 @@ html.lg-on textarea {
   background:
     linear-gradient(rgba(255, 255, 255, calc(var(--lg-frost) * .22)), rgba(255, 255, 255, calc(var(--lg-frost) * .22))),
     var(--lg-field);
+  background-color: rgba(var(--lg-panel-rgb), calc(var(--lg-depth) * var(--lg-panel-a)));
   border: 1px solid var(--lg-edge-soft);
   border-radius: var(--lg-radius-sm);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .28), inset 0 -1px 0 rgba(0, 0, 0, .08);
@@ -400,6 +436,11 @@ html.lg-on .switch-item input:checked ~ .sw {
 }
 html.lg-on .switch-item input:checked ~ .sw::after { box-shadow: 0 1px 3px rgba(0, 0, 0, .35); }
 
+html.lg-on button.secondary,
+html.lg-on .switch-item {
+  background-color: rgba(var(--lg-panel-rgb), calc(var(--lg-depth) * var(--lg-panel-a)));
+}
+
 html.lg-on input[type="range"] {
   height: 6px;
   border-radius: 999px;
@@ -431,6 +472,7 @@ html.lg-on .chat-box {
   background:
     linear-gradient(170deg, rgba(255, 255, 255, .14), rgba(255, 255, 255, .035) 62%),
     linear-gradient(180deg, rgba(255, 255, 255, calc(var(--lg-frost) * .26)), rgba(255, 255, 255, calc(var(--lg-frost) * .16)));
+  background-color: rgba(var(--lg-panel-rgb), calc(var(--lg-depth) * var(--lg-panel-a)));
   border: 1px solid var(--lg-edge-soft);
   border-radius: var(--lg-radius-sm);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .38), 0 4px 14px rgba(8, 12, 22, .10);
