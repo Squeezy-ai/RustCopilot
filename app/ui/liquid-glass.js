@@ -133,16 +133,10 @@
     syncControls();
   }
 
-  // The glass is pure CSS on purpose: the Tauri window is truly transparent
-  // (WS_EX_NOREDIRECTIONBITMAP, no native acrylic), so other applications and
-  // the desktop stay visible THROUGH the whole window. Windows' native acrylic
-  // (SetWindowCompositionAttribute) and DWM backdrops fall back to an opaque
-  // fill whenever "Transparency effects" are off in Windows settings, which hid
-  // the desktop completely — so the whole-window veil is only CSS: body's
-  // translucent tint plus pane films. "Размытие" (--lg-frost) and "Тонировка"
-  // (--lg-depth) set the density of that veil, "Жидкий эффект" (--lg-liquid)
-  // and "Свечение кромки" (--lg-glow) paint global layers on body::before and
-  // body::after, so every slider changes the entire window.
+  // CSS keeps the window transparent and supplies the whole-window blur,
+  // translucent pane films and global light layers. "Размытие" (--lg-frost)
+  // and "Тонировка" (--lg-depth) control the glass density, while
+  // "Жидкий эффект" and "Свечение кромки" paint the global light layers.
 
   // Wrap existing inline SVG icons in glass tiles; retain emoji fallback.
   // Idempotent: an existing .lg-ico span is kept as is.

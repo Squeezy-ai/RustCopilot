@@ -85,7 +85,8 @@
     width: 22px; height: 22px; flex: none; color: var(--accent);
     filter: drop-shadow(0 0 6px var(--accent-glow, rgba(255,120,40,.45)));
   }
-  .logo-mark svg, .about-logo .logo-mark svg { display: block; width: 100%; height: 100%; }
+  .logo-mark svg, .about-logo .logo-mark svg, .logo-mark img { display: block; width: 100%; height: 100%; }
+  .logo-mark img { border-radius: 5px; }
   .logo span {
     background: linear-gradient(90deg, var(--accent) 0%, var(--accent-light) 100%);
     -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
@@ -425,6 +426,7 @@
 </head>
 <body>
 
+<div class="lg-window-blur" aria-hidden="true"></div>
 <div class="lg-ambient" aria-hidden="true">
   <span class="lg-orb lg-orb-a"></span>
   <span class="lg-orb lg-orb-b"></span>
@@ -440,7 +442,7 @@
 </svg>
 
 <div class="sidebar">
-  <div class="logo"><span class="logo-mark"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><circle cx="16" cy="16" r="10"/><line x1="16" y1="1.5" x2="16" y2="7.5"/><line x1="16" y1="24.5" x2="16" y2="30.5"/><line x1="1.5" y1="16" x2="7.5" y2="16"/><line x1="24.5" y1="16" x2="30.5" y2="16"/><circle cx="16" cy="16" r="3.2" fill="currentColor" stroke="none"/></svg></span> RUST<span>COPILOT</span></div>
+  <div class="logo"><span class="logo-mark"><img src="assets/app-icon.png" alt="" width="22" height="22" draggable="false"></span> RUST<span>COPILOT</span></div>
   <button class="nav-btn active" onclick="openTab('dashboard', this)" aria-label="Главная"><svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.6"/><rect x="14" y="3" width="7" height="7" rx="1.6"/><rect x="3" y="14" width="7" height="7" rx="1.6"/><rect x="14" y="14" width="7" height="7" rx="1.6"/></svg><span class="nav-label">Главная</span></button>
   <button class="nav-btn" onclick="openTab('connect', this)" aria-label="Подключение и Бот"><svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v4a6 6 0 0 1-12 0V8z"/></svg><span class="nav-label">Подключение и Бот</span></button>
   <button class="nav-btn" onclick="openTab('map', this)" aria-label="Интерактивная карта"><svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3z"/><path d="M9 3v15"/><path d="M15 6v15"/></svg><span class="nav-label">Интерактивная карта</span></button>
@@ -467,10 +469,10 @@
     <section class="card dash-hero">
       <div class="dash-hero-top">
         <div class="dash-hero-logo" aria-hidden="true">
-          <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><circle cx="16" cy="16" r="10"/><line x1="16" y1="1.5" x2="16" y2="7.5"/><line x1="16" y1="24.5" x2="16" y2="30.5"/><line x1="1.5" y1="16" x2="7.5" y2="16"/><line x1="24.5" y1="16" x2="30.5" y2="16"/><circle cx="16" cy="16" r="3.2" fill="currentColor" stroke="none"/></svg>
+          <img src="assets/app-icon.png" alt="" width="30" height="30" draggable="false">
         </div>
         <div class="dash-hero-text">
-          <div class="dash-hero-title">RUST<span>COPILOT</span> <small>PRO 1.0.2</small></div>
+          <div class="dash-hero-title">RUST<span>COPILOT</span> <small>PRO 1.0.3</small></div>
           <div class="dash-hero-sub">Компаньон для Rust: Rust+, карта, рейды и уведомления в одном окне.</div>
         </div>
         <div class="dash-hero-status" id="dash-hero-status" role="status" aria-live="polite">
@@ -671,33 +673,25 @@
           <div class="map-empty" id="map-empty" hidden>Карта ещё не загружена. Подключитесь к серверу и нажмите «Обновить карту и метки».</div>
           <aside class="map-layers" id="map-layers" aria-label="Слои карты">
             <div class="map-layers-head">
-              <span class="map-layers-title"><span class="map-layers-ico" aria-hidden="true">◈</span>Слои карты</span>
+              <span class="map-layers-title">Слои карты</span>
               <button type="button" class="map-layers-close" onclick="toggleMapLayers(false)" aria-label="Закрыть слои">✕</button>
             </div>
             <label class="layer-item" for="layer-monuments">
               <input type="checkbox" id="layer-monuments" data-layer="monuments" checked onchange="setMapLayer('monuments', this.checked)">
-              <span class="layer-ico" aria-hidden="true"><i class="layer-dot layer-dot-mon"></i></span>
+              <span class="layer-dot layer-dot-mon"></span>
               <span class="layer-text"><span class="layer-name">Монументы</span><span class="layer-hint">Монументы и их названия</span></span>
-              <span class="layer-switch" aria-hidden="true"></span>
             </label>
             <label class="layer-item" for="layer-markers">
               <input type="checkbox" id="layer-markers" data-layer="markers" checked onchange="setMapLayer('markers', this.checked)">
-              <span class="layer-ico" aria-hidden="true"><i class="layer-dot layer-dot-mk"></i></span>
+              <span class="layer-dot layer-dot-mk"></span>
               <span class="layer-text"><span class="layer-name">Метки сервера</span><span class="layer-hint">Взрывы, грузы и события</span></span>
-              <span class="layer-switch" aria-hidden="true"></span>
             </label>
             <label class="layer-item" for="layer-team">
               <input type="checkbox" id="layer-team" data-layer="team" checked onchange="setMapLayer('team', this.checked)">
-              <span class="layer-ico" aria-hidden="true"><i class="layer-dot layer-dot-tm"></i></span>
+              <span class="layer-dot layer-dot-tm"></span>
               <span class="layer-text"><span class="layer-name">Команда</span><span class="layer-hint">Тиммейты на карте</span></span>
-              <span class="layer-switch" aria-hidden="true"></span>
             </label>
-            <div class="map-layers-foot">
-              <span><kbd>Колесо</kbd> масштаб</span>
-              <span><kbd>Перетаскивание</kbd> сдвиг карты</span>
-              <span><kbd>Двойной клик</kbd> сброс вида</span>
-              <span class="map-layers-saved muted">Выбор слоёв и режим сохраняются</span>
-            </div>
+            <p class="map-layers-note">Выбор слоёв и режим карты сохраняются. Колесо мыши — зум, перетаскивание — сдвиг, двойной клик — сброс.</p>
           </aside>
         </div>
       </div>
@@ -1263,8 +1257,8 @@
   <div id="about" class="tab">
     <h2>О программе</h2>
     <div class="card about-hero">
-      <div class="about-logo"><span class="logo-mark"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><circle cx="16" cy="16" r="10"/><line x1="16" y1="1.5" x2="16" y2="7.5"/><line x1="16" y1="24.5" x2="16" y2="30.5"/><line x1="1.5" y1="16" x2="7.5" y2="16"/><line x1="24.5" y1="16" x2="30.5" y2="16"/><circle cx="16" cy="16" r="3.2" fill="currentColor" stroke="none"/></svg></span> RUST<span>COPILOT</span></div>
-      <div class="about-version">v1.0.2</div>
+      <div class="about-logo"><span class="logo-mark"><img src="assets/app-icon.png" alt="" width="22" height="22" draggable="false"></span> RUST<span>COPILOT</span></div>
+      <div class="about-version">v1.0.3</div>
       <p class="muted" style="margin:0 auto; max-width:480px;">Компаньон для Rust: Rust+, умная электрика, рейды, V-Vision</p>
     </div>
     <div class="card">

@@ -4130,10 +4130,10 @@ async function loadProfile(name) {
 }
 
 // ---------- версия, changelog, «Что нового» ----------
-const APP_VERSION = '1.0.2';
+const APP_VERSION = '1.0.3';
 const CHANGELOG_DATA = [
   {
-    version: '1.0.2',
+    version: '1.0.3',
     date: '2027-01-01',
     groups: [
       ['Добавлено', [
@@ -4145,7 +4145,7 @@ const CHANGELOG_DATA = [
       ]],
       ['Изменено', [
         'Liquid Glass: по-настоящему прозрачное окно без нативного acrylic, тёмное стекло по умолчанию.',
-        'Версия приложения 1.0.2.'
+        'Версия приложения 1.0.3.'
       ]]
     ]
   },
